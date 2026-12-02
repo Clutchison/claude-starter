@@ -32,12 +32,15 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
   - `gitignore`: concatenated into `.gitignore`'s managed block (`# starter:begin` / `# starter:end`).
 - **`_tracker/local/`, `_tracker/github/`** (core only): files for the chosen issue tracker; treated as plain files of the layer.
 - **`scripts/check.d/NN-name`**: executable steps. `scripts/check` (code layer) runs them all in name order and fails if any fails. Ranges: `00–29` code layer, `30–49` full, `50–79` overlays, `80–99` project-owned (put in `_seed/` or added by the project).
+- **`scripts/setup.d/NN-name`**: executable steps that install dependencies; `scripts/setup` (code layer) runs them in order. CI runs `scripts/setup` then `scripts/check`, and so must every fresh worktree (a worktree without setup silently tests the main checkout's stale build).
+- **Skills**: `template/core/.agents/skills/` is the pristine upstream copy and is not copied as plain files; `bin/starter` copies it and then runs the project's `scripts/update-skills --from <pristine dir>`, which applies `.claude/skill-patches/*.patch` (managed) then `.claude/skill-patches.local/*.patch` (owned). `.claude/skills/<name>` are relative symlinks into `.agents/skills/<name>`.
+- **Branch rules** live once, in `docs/agents/issue-tracker.md` under the heading `## Branch rules`; skills and other docs point there, never restate them.
 - Executables keep their mode bit; scripts are Python 3.10 stdlib or POSIX sh, no other runtime dependencies.
 
 A project records what it was built from in `.claude/starter.json`:
 
 ```json
-{"source": "/home/skhutch/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>"}
+{"source": "/home/skhutch/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
 ```
 
 ## Working here

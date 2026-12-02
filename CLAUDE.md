@@ -48,3 +48,5 @@ A project records what it was built from in `.claude/starter.json`:
 - Run `scripts/check` before every push.
 - Upstream skills are pristine under `template/core/.agents/skills/`; every local change is a patch in `template/core/.claude/skill-patches/` (ADR 0001). Never edit a vendored skill in place.
 - Every lesson added to a layer gets a `LESSONS.md` entry with its enforcement.
+
+- Overlays install packages, so `tests/test_e2e.py` leaves them out: after changing an overlay, build a project with it (`bin/starter new <scratch dir> ... --overlay <name>`) and run its `scripts/setup` and `scripts/check`.

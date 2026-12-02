@@ -1,0 +1,31 @@
+# Implementer brief
+
+The steps an implementer follows to build one ticket of a spec, in order. The orchestrator fills the slots and points the implementer here; it doesn't write the brief again. Each step names the rule it comes from: that rule is the source of truth, so read it there.
+
+Slots:
+
+- `<ticket>`: the ticket being built.
+- `<spec>`: its spec, whose spec branch is `<PREFIX>-<spec>`.
+- `<worktree>`: `.claude/worktrees/<PREFIX>-<ticket>`, on branch `<PREFIX>-<ticket>`.
+- `<helpers>`: shared helpers and constants earlier tickets added, by path, or "none".
+- `<squash order>`: the spec's squash order and this ticket's predecessor, or "none".
+
+## Steps
+
+1. **Work only in `<worktree>`.** Rule: **Branches** in `spec-workflow.md`. Done when `git -C <worktree> branch --show-current` prints `<PREFIX>-<ticket>` and every repo path you edit is under `<worktree>`.
+2. **Run `scripts/setup` in `<worktree>`.** Rule: **The loop** in `git-workflow.md`. Done when it exits 0.
+3. **Confirm the branch is based on the spec branch.** Done when, after `git fetch origin`, `git merge-base --is-ancestor origin/<PREFIX>-<spec> HEAD` exits 0. If it doesn't and the branch has no commits of its own, reset it onto `origin/<PREFIX>-<spec>`; once it has work, merge the tip in instead.
+4. **Read the ticket, the spec and the rules.** The ticket and spec as JSON with comments (**Reading** in `docs/agents/issue-tracker.md`; the latest comment wins), the hand-backs on tickets it is blocked by, then `implementing.md`, `git-workflow.md` and `CODING_STANDARDS.md` if present. Done when you can name the evidence each acceptance criterion needs.
+5. **Build with `tdd`, reusing each helper in `<helpers>`.** Rule: **Building a ticket** in `implementing.md`. A docs ticket is written with the `writing-for-agents` skill instead. Done when every criterion, and every path and surface the ticket names, has its evidence in hand.
+6. **Commit on `<PREFIX>-<ticket>`.** Done when `git status` is clean.
+7. **Merge the spec tip in once your predecessor has landed.** Rule: **Starting a spec** in `implementing.md`. It has landed when `gh issue view <n> --json state` prints `CLOSED`. With no predecessor, or one still open when you get here, merge the current tip, go on, and say so in the hand-back; when the orchestrator says it landed, merge again and repeat steps 8 and 9. Done when `git merge-base --is-ancestor origin/<PREFIX>-<spec> HEAD` exits 0 after a fresh fetch.
+8. **Get `scripts/check` passing.** Rule: **Green** in `git-workflow.md`. Done when it passes on the merged branch with no commits after it.
+9. **Push and wait for CI.** `git push -u origin <PREFIX>-<ticket>`, then wait as **Waiting on CI** in `git-workflow.md` says. The push is how the ticket lands: `scripts/squash-ticket` refuses a branch without a green run on its exact tip. Done when that run passed on your tip.
+10. **Post your hand-back on the ticket.** Rule: **Hand-backs and found bugs** in `docs/agents/issue-tracker.md`. Draft it in your scratchpad as `handback-<PREFIX>-<ticket>.md`, and put `<PREFIX>-<ticket>` in the name of every scratch file of yours, so parallel implementers never write one another's files. Done when the comment is posted, naming the issue filed for each real bug you found outside the ticket. Leave the ticket open; `scripts/squash-ticket` closes it.
+11. **Report to the orchestrator** in a few lines: the commit, the CI run, anything the hand-back flags. Done when it has the report and no background command of yours is still running.
+
+Squashing into the spec branch and merging into `main` are the orchestrator's, never yours.
+
+## The review-fix variant
+
+Same steps, with `<ticket>` replaced by `<spec>-review` in the branch, worktree and scratch names. The work is the numbered fix list on the spec issue (**Review before the PR to `main`** in `implementing.md`); the hand-back goes on the spec issue and cites one list item per fix.

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Link the user layer into ~/.claude. Existing real files are moved aside to *.pre-starter.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+link() {
+  src=$1 dest=$2
+  if [ -L "$dest" ]; then rm "$dest"
+  elif [ -e "$dest" ]; then mv "$dest" "$dest.pre-starter"; echo "moved aside: $dest.pre-starter"
+  fi
+  mkdir -p "$(dirname "$dest")"
+  ln -s "$src" "$dest"
+  echo "linked $dest -> $src"
+}
+link "$here/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+for skill in "$here"/skills/*/; do
+  name=$(basename "$skill")
+  link "${skill%/}" "$HOME/.claude/skills/$name"
+done

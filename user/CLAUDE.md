@@ -1,0 +1,32 @@
+# Every project
+
+Rules for every project on this machine. Why each exists: `~/code/claude-starter/LESSONS.md`. This file is managed in `~/code/claude-starter/user/`; edit it there.
+
+## Data and publishing
+
+- Production data is untouchable. Anything that empties, truncates, migrates, seeds or drops data reads its target from its own env var (never the app's `DATABASE_URL`), writes only to a database it created, and refuses a non-local host. When a decision of the user's would put prod data at risk, keep the guard, say so, and propose the safe alternative.
+- Writes through a connector to the user's own accounts (calendar, drive, mail) go to a named sandbox where one exists, and each write is confirmed with the user first.
+- A new project that ingests third-party content starts with a feasibility check on one real sample: can the content be fetched, and do the site's terms allow it? Scaffold only after that answer.
+
+## Hand-offs
+
+- Results that must outlive the session go somewhere durable (a ticket comment, a committed file). Subagent reports and scratchpad files get cleared.
+- Before handing the user a step, run its read-only commands yourself and give them only what needs their hands.
+- Settings files: agents cannot write `.claude/settings.json`; hand the user the exact JSON. After any settings edit, confirm the file still parses.
+
+## Waiting
+
+- A Bash call caps at 10 minutes, so every wait is bounded and repeated: `timeout 580 gh run watch <id> --exit-status`, rerun on exit 124.
+- Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish.
+
+## This machine
+
+A WSL2 VM shared by up to four agents, with `earlyoom` killing the largest process when RAM and swap run low.
+
+- Cap test workers in config, around 4 (vitest `maxWorkers`, pytest-xdist `-n 4`); uncapped runners start a worker per core (24 here).
+- A command that dies with exit 137/143 or `Killed` and no error of its own was likely earlyoom: confirm with `journalctl -u earlyoom --since "15 min ago" --no-pager | grep -iE "sending|killed"`. Then check `git status` for half-written files, check `free -h`, and rerun smaller (one spec, fewer workers). Killed again with memory free: stop and tell the user.
+- earlyoom's config and `.wslconfig` belong to the user; ask rather than change them, and leave other agents' processes alone.
+
+## New projects
+
+Start one with `/new-project`. Projects built from claude-starter keep `.claude/starter.json`; their managed files are fixed upstream in `~/code/claude-starter`, then `bin/starter update`.

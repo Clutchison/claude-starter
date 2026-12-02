@@ -1,0 +1,22 @@
+[project]
+name = "{{project}}"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+# Tooling, installed by `uv sync` (scripts/setup) and run with `uv run`.
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Managed by claude-starter and checked there; linting them here would fail a
+# project on an upstream file it may not edit.
+extend-exclude = [".agents", ".claude", "scripts/tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

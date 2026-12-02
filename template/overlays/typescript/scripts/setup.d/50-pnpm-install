@@ -1,0 +1,9 @@
+#!/bin/sh
+# Install node_modules into this checkout. With a lockfile, install exactly
+# it; the first run creates pnpm-lock.yaml, which is committed.
+set -eu
+cd "$(dirname "$0")/../.."
+if [ -f pnpm-lock.yaml ]; then
+	exec pnpm install --frozen-lockfile
+fi
+exec pnpm install --no-frozen-lockfile

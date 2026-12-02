@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(scripts/check)",
+      "Bash(scripts/check *)",
+      "Bash(scripts/setup)",
+      "Bash(scripts/merge-pr *)",
+      "Bash(gh issue view *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run watch *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/git_guardrails.py"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/catch_up.py",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

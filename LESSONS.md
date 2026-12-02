@@ -1,0 +1,200 @@
+# Lessons
+
+Every rule the starter carries, why it exists, where it came from, and what enforces it. A lesson whose **Enforced** line says _doc only_ is a sentence an agent can skip; turning it into a check is always welcome.
+
+New lessons arrive as issues labelled `lesson` on this repo (filed by `/retro` in any starter project). To add one: land the rule in the right layer, then add an entry here in the same change.
+
+Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **python**, **typescript** = `template/…`.
+
+## Git and merging
+
+### Every change reaches main through a pull request, docs and chores included
+- **Why:** Direct-to-main doc commits made main diverge from what CI had checked, and one stale memory still told an agent to do it after the rule changed.
+- **Origin:** poker-coach & issue_hud `docs/agents/git-workflow.md`; contradicted by swantisserie a-3 memory `docs-changes-straight-to-main.md` (deleted 2026-12-02).
+- **Enforced:** code `git_guardrails.py` (blocks commits on main); core `docs/agents/issue-tracker.md` → Branch rules.
+
+### Research, glossary changes and ADRs ride on the branch of the spec or ticket that needs them
+- **Why:** User decision 2026-12-02: keeps a spec's reasoning reviewable with the spec, and keeps main PR-only.
+- **Origin:** claude-starter design session; swantisserie a-1 `37a6d13`, `04ecb6b` (branch rules in skills).
+- **Enforced:** core Branch rules; skill patches for `triage`, `grill-with-docs`, `research` point there.
+
+### Only `scripts/merge-pr` merges into main, only when the user says so, never via a subagent
+- **Why:** "Merge with `--auto` and stop" left an agent asked to clean up writing its own wait loop.
+- **Origin:** issue_hud spec #199 → `821ed87` (#216); poker-coach `docs/agents/git-workflow.md:109` (subagent rule). ADR 0003.
+- **Enforced:** code `git_guardrails.py` blocks bare `gh pr merge` on main-targeted PRs; ruleset (squash only, strict `check`, no bypass) via `scripts/apply-ruleset`. Permission itself: doc only.
+
+### A merge on main fast-forwards only, with `--ff-only` as the last ff flag
+- **Why:** git obeys the last of `--ff-only`/`--no-ff`; `--ff-only --no-ff` made a merge commit on main.
+- **Origin:** issue_hud `821ed87`.
+- **Enforced:** code `git_guardrails.py`.
+
+### Never force-push, never rebase a pushed branch, never `--no-verify`
+- **Why:** Rewritten pushed history broke sibling worktrees; `--no-verify` skipped the one definition of green.
+- **Origin:** poker-coach `git-guardrails.py`, `docs/agents/git-workflow.md`.
+- **Enforced:** code `git_guardrails.py`.
+
+### Required checks are strict: a PR must be up to date with main to merge
+- **Why:** A non-strict check let PRs merge onto a moved main; main stayed red from spec #6 to spec #181 unnoticed.
+- **Origin:** issue_hud `docs/agents/implementing.md:27`.
+- **Enforced:** code `.github/ruleset.json`; `merge-pr` runs `gh pr update-branch`.
+
+### Check main's CI before starting work; never stack work on a red tip
+- **Origin:** poker-coach & issue_hud `implementing.md`.
+- **Enforced:** code `docs/agents/git-workflow.md`; full `squash-ticket` refuses red CI. Starting on red: doc only.
+
+### When GitHub Actions is unavailable, local `scripts/check` is green
+- **Why:** Out of Actions minutes, PR checks never run and every CI wait hangs.
+- **Origin:** horse-whisperer session 2026-11-27.
+- **Enforced:** code `merge-pr --local-green` and full `squash-ticket --local-green` run `scripts/check` and post the `check` status.
+
+### After a merge, catch up: fast-forward main, prune merged worktrees, keep dirty or unpushed ones
+- **Origin:** issue_hud `internal/prune`, `scripts/prune-merged`; poker-coach `catch-up.py`.
+- **Enforced:** code `catch_up.py` (SessionStart) and `merge-pr`.
+
+## Green
+
+### `scripts/check` is the one definition of green; pre-commit and CI both run it
+- **Origin:** poker-coach & issue_hud `CLAUDE.md`, `.githooks/pre-commit`.
+- **Enforced:** code `.githooks/pre-commit`, `.github/workflows/check.yml`.
+
+### A standard that can be a check becomes a check
+- **Why:** "A check can fail; a sentence can't."
+- **Origin:** poker-coach `coding-standards` skill; `glossary-avoid.txt`.
+- **Enforced:** code `check.d/25-glossary-avoid`; `coding-standards` skill's filter, rung 1.
+
+### A fresh worktree runs `scripts/setup` before anything else
+- **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
+- **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.
+- **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
+
+### Hooks are tested against a sandbox repo with a fake `gh`
+- **Why:** Hook regressions block every session; they were caught only by hand before tests existed.
+- **Origin:** issue_hud `.claude/hooks/test_*.py`; poker-coach `tests/gitsandbox.py`.
+- **Enforced:** code `check.d/10-hook-tests`.
+
+### A SessionStart change is proven only in a new Claude process, and again after `/clear`; its matcher is `startup|resume|clear|compact`
+- **Origin:** issue_hud #88, #93; `~/.claude/hooks/go-path.sh`.
+- **Enforced:** code settings fragment (matcher); proof: doc only (`git-workflow.md`).
+
+### Settings JSON must still parse after every edit; agents hand settings changes to the user
+- **Why:** The permission classifier refuses agent writes to `.claude/settings.json`; a broken file silently drops every hook.
+- **Origin:** poker-coach `docs/agents/implementing.md`.
+- **Enforced:** code `check.d/00-settings-json`; user `CLAUDE.md`.
+
+## Skills
+
+### Local skill mods are patch files over pristine upstream
+- **Why:** Four divergent `code-review`s and four `implement`s across repos; mods silently lost on update.
+- **Origin:** skill inventory 2026-12-02. ADR 0001.
+- **Enforced:** code `check.d/20-skill-patches` (`update-skills --check`).
+
+### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
+- **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
+- **Enforced:** core skill patch `code-review`.
+
+### Implementers read `CODING_STANDARDS.md` before writing code
+- **Why:** User decision 2026-12-02: catching a known rule in review means rework.
+- **Origin:** claude-starter design session.
+- **Enforced:** core skill patch `implement`; code `coding-standards` skill.
+
+### Read issues and PRs as JSON; the latest comment wins
+- **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
+- **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.
+- **Enforced:** core skill patches; `issue-tracker.md`.
+
+## Tickets and specs (full process)
+
+### Ticket-writing rules
+Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story and solution bullet to a criterion.
+- **Why:** Each rule traces to a ticket that passed its criteria and still shipped the bug.
+- **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
+- **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
+
+### Hand-backs go on the ticket; bugs found outside the ticket get filed with `needs-triage`
+- **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
+- **Origin:** poker-coach & issue_hud `implementer-brief.md`.
+- **Enforced:** core `issue-tracker.md`; `implement-spec` patch.
+
+### `squash-ticket` merges a ticket into its spec branch only on green CI at the exact tip, then closes the ticket
+- **Origin:** poker-coach `scripts/squash-ticket`.
+- **Enforced:** full `scripts/squash-ticket`.
+
+### Parallel orchestrators keep their worktrees until their PR merges; implementers get distinct scratch names
+- **Why:** A pruned orchestrator worktree could not be resumed; shared scratch names clobbered each other.
+- **Origin:** swantisserie a-1 memory `multi-spec-runs.md`; poker-coach `implementer-brief.md`.
+- **Enforced:** code `catch_up.py` keeps unmerged worktrees; names: doc only.
+
+### Post a decision comment and run a merge as separate commands
+- **Why:** Auto mode blocked `gh pr merge` when combined with a comment in one command.
+- **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.
+- **Enforced:** doc only (code `docs/agents/git-workflow.md`, Waiting on CI).
+
+### Lessons that would help every project go back to the starter
+- **Why:** Lessons learned in one repo never reached the others; this file had to be assembled by hand.
+- **Origin:** claude-starter design session.
+- **Enforced:** core skill patch `retro` (files a `lesson` issue on claude-starter).
+
+## Editing
+
+### Patch with Edit after Read; run formatters only right before committing
+- **Why:** Formatter reflow broke later exact-string patches.
+- **Origin:** swantisserie memory `patch-with-edit-not-prettier-reflow.md`.
+- **Enforced:** doc only (`git-workflow.md`, `implement` patch).
+
+### Read whole files only where you will edit them
+- **Why:** Token waste reading files end to end for context.
+- **Origin:** swantisserie `27920fd` (ST-241 retro, #249).
+- **Enforced:** core skill patch `implement`.
+
+### When a domain term collides with a document name, rename the document in speech
+- **Example:** say "the project plan", not "the plan", for `PLAN.md`.
+- **Origin:** swantisserie memory `project-plan-naming.md`.
+- **Enforced:** doc only (core `docs/agents/domain.md`).
+
+## Data, publishing, the machine (user layer)
+
+### Production data is untouchable; destructive tooling reads its own env var and refuses non-local hosts
+- **Origin:** swantisserie triage memory `never-wipe-prod-data.md` (#307, 2026-11-04); `local-dev-database.md`.
+- **Enforced:** user `CLAUDE.md`. Doc only.
+
+### Connector writes go to a sandbox and are confirmed first
+- **Origin:** claude-research memory `google-calendar-ground-rules.md`.
+- **Enforced:** user `CLAUDE.md`. Doc only.
+
+### Private folders are gitignored and never sent to external services
+- **Origin:** sean_jobhunt_2027 `CLAUDE.md` (`applications/`, `contacts/`).
+- **Enforced:** per project `.gitignore`; doc only.
+
+### Data folders hold data only: no tooling in a synced folder, edits on explicit request, formatting and line endings preserved
+- **Origin:** obsidian `CLAUDE.md`.
+- **Enforced:** per project; doc only.
+
+### Check a third-party content source before scaffolding a project around it
+- **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.
+- **Origin:** horse-whisperer session 2026-11-27.
+- **Enforced:** user `new-project` skill step 2; user `CLAUDE.md`.
+
+### Every wait is bounded: `timeout 580 gh run watch --exit-status`, rerun on 124
+- **Why:** A Bash call caps at 10 minutes.
+- **Origin:** poker-coach `docs/agents/implementer-brief.md`.
+- **Enforced:** code `merge-pr`, full `squash-ticket` (bounded internally); user `CLAUDE.md`.
+
+### Usage gate: no new work at ≥90% of the five-hour limit
+- **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
+- **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. Doc only.
+
+### Cap test workers; recognise and recover from earlyoom kills
+- **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
+- **Origin:** `swantisserie/CLAUDE.md`. The old CLI-flag form (`--maxWorkers=4`) was superseded by config in a-1 (`ng test` rejects the flag).
+- **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); user `CLAUDE.md`.
+
+## Working with the user
+
+### Every grilling question carries a recommendation worded so "yes" accepts it
+- **Why:** The user accepts most recommendations and engages on exceptions.
+- **Origin:** horse-whisperer and claude-starter sessions.
+- **Enforced:** user memory (`~/.claude/projects/-home-skhutch-code/memory/grilling-recommended-answers.md`); the `grilling` skill's format.
+
+### Commits in data/vault projects may skip the ask; code projects ask
+- **Origin:** obsidian `CLAUDE.md` (vault changes committed without asking).
+- **Enforced:** per project `CLAUDE.md` section; doc only.

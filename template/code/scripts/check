@@ -1,0 +1,39 @@
+#!/bin/sh
+# The one definition of green: the pre-commit hook and CI's `check` job both run it.
+# Runs every executable in scripts/check.d in name order, printing each step, and
+# fails if any fails (it runs them all, then names the failures). Run it before
+# every push:
+#
+#   scripts/check
+#
+# Steps: 00-29 code layer, 30-49 full, 50-79 overlays, 80-99 the project's own.
+# A non-executable file there fails the check: a lost mode bit would skip it.
+
+# A git hook runs with these set; left set they point every git call at the wrong repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
+root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+cd "$root" || exit 1
+
+failed=""
+for step in scripts/check.d/*; do
+	[ -e "$step" ] || continue # an empty dir leaves the glob unexpanded
+	name=${step##*/}
+	if [ ! -f "$step" ] || [ ! -x "$step" ]; then
+		echo "==> $name: not an executable file" >&2
+		failed="$failed $name"
+		continue
+	fi
+	echo "==> $name"
+	if ! "$step"; then
+		echo "--> $name FAILED" >&2
+		failed="$failed $name"
+	fi
+done
+
+echo
+if [ -n "$failed" ]; then
+	echo "check FAILED:$failed" >&2
+	exit 1
+fi
+echo "check passed"

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Move the local tracker's issues (.scratch/**/issues/NN-slug.md) to GitHub issues,
+then switch .claude/starter.json's tracker to github. It publishes, so without --yes
+it only says what it would create.
+
+    scripts/migrate-issues-to-github          dry run (the default): change nothing
+    scripts/migrate-issues-to-github --yes    create the issues, then switch tracker
+
+Each file becomes one issue: its title from the first `# ` heading (else the slug),
+its body the rest of the file, less the `Status:` line, plus a line naming the file
+and status. A status of resolved, done, closed or wontfix closes the issue after
+creating it (wontfix as "not planned"); a triage status (needs-triage, needs-info,
+ready-for-agent, ready-for-human) becomes a label. Each file created is marked with a
+`Migrated: <url>` line as soon as it is created, so a re-run after a failure doesn't
+create it again (it only retries the close). The tracker is switched
+only once every file has migrated; then run `starter update` to swap the tracker docs.
+Exit: 0 done (or dry run), 1 failed, 2 usage.
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CLOSED = {"resolved": "completed", "done": "completed", "closed": "completed",
+          "wontfix": "not planned"}
+LABELS = {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human"}
+
+
+class Failed(Exception):
+    pass
+
+
+def root():
+    out = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                         text=True)
+    return Path(out.stdout.strip()) if out.returncode == 0 else Path.cwd()
+
+
+def issue_files(top):
+    found = [p for p in (top / ".scratch").glob("**/issues/*.md")
+             if re.match(r"\d+-", p.name)]
+    return sorted(found, key=lambda p: (str(p.parent), int(p.name.split("-", 1)[0])))
+
+
+def read(path):
+    """(title, status, body, migrated url or None) of one issue file."""
+    lines = path.read_text().splitlines()
+    title = status = migrated = None
+    body = []
+    for line in lines:
+        if title is None and line.startswith("# "):
+            title = line[2:].strip()
+            continue
+        m = re.match(r"(Status|Migrated):\s*(.*)", line)
+        if m and m.group(1) == "Status" and status is None:
+            status = m.group(2).strip()
+            continue
+        if m and m.group(1) == "Migrated":
+            migrated = m.group(2).strip()
+            continue
+        body.append(line)
+    if title is None:
+        title = path.stem.split("-", 1)[-1].replace("-", " ")
+    return title, (status or "").lower(), "\n".join(body).strip(), migrated
+
+
+def gh(top, *args):
+    out = subprocess.run(["gh", *args], cwd=top, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise Failed(f"`gh {' '.join(args[:3])} ...` failed: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def main(argv):
+    if argv not in ([], ["--dry-run"], ["--yes"]):
+        print("usage: scripts/migrate-issues-to-github [--dry-run | --yes]", file=sys.stderr)
+        return 2
+    act = argv == ["--yes"]
+    top = root()
+    starter = top / ".claude" / "starter.json"
+    try:
+        settings = json.loads(starter.read_text())
+    except (OSError, ValueError) as why:
+        print(f"migrate-issues-to-github: can't read {starter}: {why}", file=sys.stderr)
+        return 1
+    if settings.get("tracker") == "github":
+        print("The tracker is already github; nothing to do.")
+        return 0
+    files = issue_files(top)
+    print(f"{'Migrating' if act else 'Would migrate'} {len(files)} issue file(s) to GitHub:")
+    labels_made = set()
+    try:
+        for path in files:
+            rel = path.relative_to(top)
+            title, status, body, migrated = read(path)
+            close = CLOSED.get(status)
+            if migrated:
+                print(f"  {rel}: already migrated ({migrated})"
+                      + (", closing it" if close and act else ""))
+                if close and act:
+                    gh(top, "issue", "close", migrated, "--reason", close)
+                continue
+            label = status if status in LABELS else None
+            what = (f"  {rel}: {title!r}" + (f" [label {label}]" if label else "")
+                    + (f", then close ({close})" if close else ""))
+            print(what)
+            if not act:
+                continue
+            full = (f"{body}\n\n---\nMigrated from `{rel}`"
+                    + (f" (Status: {status})" if status else "") + ".")
+            args = ["issue", "create", "--title", title, "--body", full]
+            if label:
+                if label not in labels_made:
+                    subprocess.run(["gh", "label", "create", label], cwd=top,
+                                   capture_output=True)  # fails if it exists: fine
+                    labels_made.add(label)
+                args += ["--label", label]
+            url = gh(top, *args).splitlines()[-1]
+            with path.open("a") as f:  # before closing: a re-run must not create it again
+                f.write(f"\nMigrated: {url}\n")
+            print(f"    -> {url}")
+            if close:
+                gh(top, "issue", "close", url, "--reason", close)
+    except (Failed, OSError) as why:
+        print(f"migrate-issues-to-github: {why}; the tracker is still "
+              f"{settings.get('tracker')!r}. Fix it and re-run: migrated files are "
+              "skipped.", file=sys.stderr)
+        return 1
+    if not act:
+        print("Nothing changed. Re-run with --yes to create these issues and switch the "
+              "tracker to github.")
+        return 0
+    settings["tracker"] = "github"
+    starter.write_text(json.dumps(settings, indent=2) + "\n")
+    print("Switched .claude/starter.json's tracker to github; run `starter update` to "
+          "swap the tracker docs.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

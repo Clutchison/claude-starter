@@ -1,0 +1,70 @@
+# Implementing, reviewing and retros
+
+The rules for writing a spec's tickets, building them, squashing them in, reviewing the spec and running its retro. The order of the steps is [`spec-workflow.md`](spec-workflow.md). **These rules override the vendored skills** (`to-tickets`, `implement-spec`, `implement`, `tdd`, `code-review`, `retro`) wherever they disagree.
+
+## Writing tickets
+
+Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
+
+- **A ticket names the existing modules, types and test helpers the work should use**, by path, not only prior art to copy. The implementer has the least room to go looking, and one not told about an existing helper rebuilds it. A pattern already written once is named as a helper to extract, so the second use is the extraction rather than a second copy.
+- **Each acceptance criterion states the invariant its mechanism serves**, so the implementer can tell when the mechanism falls short. A copied mechanism without its reason lets a partial build pass.
+- **A ticket names every other path that could break its invariant**, beyond the one it builds: other callers, other entry points, other keys or commands that reach the same state. When the work wraps an existing function's errors, each of its error branches is a path; name one input per branch.
+  - **Each path it names, and each surface its "What to build" lists, gets its own acceptance criterion**, with the evidence that proves the invariant there. An invariant holds only on the paths its criteria test; untested paths are where review later finds the gaps.
+- **A criterion that names a command as its evidence names one that runs the changed code.** Read what the command runs before naming it; a check that never reaches the change passes whatever the change does.
+- **Each criterion's evidence is something an agent can produce.** Evidence only the user can produce goes in the spec's `ready-for-human` ticket.
+- **When an input takes two forms, the ticket names the inputs both forms read and which form wins**, and checks each criterion against it.
+- **Check each criterion against the research the ticket cites, the spec's rules for every ticket, the ticket's other criteria and `CODING_STANDARDS.md`**, and reword it until they agree. A criterion that contradicts any of them can't pass.
+- **Run every example input and every claim about a tool's behaviour through the tool before filing.** An unrun claim becomes a criterion that can't pass, or sends the implementer to the wrong code.
+- **A field, helper or call that two tickets need has one owner ticket**; the other is blocked by it or names it. Otherwise both build it.
+- **A ticket cites research by path**, so the implementer can open it.
+- **After slicing, map every Solution bullet and every user story to the criterion that proves it**, and post the map on the spec issue for the Spec reviewer.
+  - A bullet or story with no criterion gets one.
+  - A criterion mapped to a story carries the story's demand, not a weaker paraphrase: when the story says what the user sees, the criterion pins that text.
+  - Where the spec's Solution and its Implementation Decisions disagree, settle it with the user before filing.
+
+## Planning a spec
+
+- **Every number and output line in a grilling question or a spec comes from running the code**, not memory. A wrong example in grilling becomes a wrong expected value in a ticket.
+- **What grilling settles is committed to the spec branch as soon as the spec issue exists**: glossary terms, ADRs and research, in `.claude/worktrees/<PREFIX>-<spec>` cut from `origin/main`, then pushed. Written in the main checkout before the spec number is known, they move to that worktree and the main checkout is restored. Left uncommitted, they are lost or land on the wrong branch.
+- **Work moved to another spec is struck from the old spec's body** by whoever moves it (`~~…~~` plus "(moved to #<n>)"). A comment alone leaves the body stating the old scope, and the Spec reviewer reviews against the body.
+
+## Starting a spec
+
+- **When the spec branch already exists, build on it**, locally or on `origin`, merging in `origin/main` if it is behind; `implement-spec`'s "create the integration branch" would drop what grilling committed there.
+- **When frontier tickets share files, set their squash order before any of them starts**: the ticket that touches least goes first. Post the order on the spec issue and fill each implementer's `<squash order>` slot. **A ticket's predecessor is the latest earlier ticket in the order that shares a file, fake or helper with it**; one that shares none has no predecessor and is squashed as soon as its CI is green. Without an order, implementers re-merge once per sibling squash.
+- **At the start of the spec, give the user each `ready-for-human` ticket's exact steps** (run the read-only ones first: **Steps for the user** in `git-workflow.md`). A step that runs the spec's new code runs it from the spec branch's worktree, because `main` lacks it until the PR merges, and ends by stopping what it started. Agent tickets go ahead meanwhile.
+
+## Building a ticket
+
+- **The orchestrator points each implementer at [`implementer-brief.md`](implementer-brief.md)** with its slots filled, rather than writing a brief of its own.
+  - **Before starting the next implementer, read the earlier hand-backs' notes for later tickets** and fill `<helpers>` with each new shared helper or constant, by path. A helper is reused only by an implementer told it exists.
+- **Test seams come from the ticket.** Tests drive the real code through the seam the ticket names and assert what the outside sees.
+- **A ticket lands by push, with no PR**: pushed only with `scripts/check` passing after merging the spec tip in, then CI on that push must pass. The spec's draft PR is its only PR.
+- **A hand-back is done only when every path and surface the ticket names has its evidence.** One left uncovered means the ticket isn't done, whatever the hand-back says. Hand-back contents and filing found bugs: **Hand-backs and found bugs** in `docs/agents/issue-tracker.md`.
+- **Parallel implementers use distinct scratch file names**, each containing the branch name, so none overwrites another's.
+
+## Squashing into the spec branch
+
+- **The orchestrator squashes each ticket itself** with `scripts/squash-ticket`, never through a merger subagent. A conflict it can't resolve, or a red check, goes back to the implementer, or to a fresh one on a fresh branch.
+- **Before squashing, read the hand-back against every path and surface the ticket names**, and squash only when each has its evidence. A deviation from the spec's wording counts as a gap. A gap goes back to the same implementer, which still has the context. A gap is deferred only when the user agrees, recorded as a comment on both the ticket and the spec, where the Spec reviewer finds it.
+- **Never stack a ticket on a red spec tip.** If the pushed tip's CI goes red, stop and fix it on a new branch before squashing or starting anything else from that tip.
+- **Squash in the order set under Starting a spec.** After each squash, tell the implementer whose predecessor just landed, so it merges the new tip.
+
+## Review before the PR to `main`
+
+- **Run `/code-review` on the whole spec** (spec branch against `main`) before marking the PR ready, all three axes: Standards, Spec, Correctness. The Spec reviewer gets the spec issue's comments, so recorded decisions and deferrals count.
+- **Post a numbered fix list on the spec issue** before starting the fixer: each finding with its axis, then a "Not to fix" section with the reason for each declined finding.
+- **One fresh implementer fixes the whole list** on `<PREFIX>-<spec>-review`, via the brief's review-fix variant, and posts its hand-back on the spec issue citing one list item per fix.
+- **A real finding outside the spec's scope is filed** (`--label needs-triage`) before the PR is marked ready, and linked from the PR body. A finding that is wrong is answered in the PR body, not fixed.
+- **The PR body summarises the review**: findings per axis, what was fixed, what was declined and why, the issues filed. It ends `Closes #<spec>`.
+
+## Retro
+
+- **After the spec's PR merges, run `/retro`** on the spec's sessions, then `/coding-standards` in harvest mode on the spec, its hand-backs and the review.
+- **Each lesson the user accepts lands in one place:**
+  - a judgement call about code: `CODING_STANDARDS.md`, through `/coding-standards`;
+  - a rule about writing tickets, building, squashing or reviewing in this project: a project-owned doc, or upstream when it is in a managed file;
+  - a rule that would help every project: a `lesson` issue on claude-starter (the retro skill files it);
+  - a mechanical check, a tool or a fix: its own small ticket.
+- **The retro's edits reach `main` like any change**, on their own branch and PR (**Branch rules**).
+- **Every few specs, the retro adds a repo-wide sweep** for duplication and shallow modules (`/improve-codebase-architecture`), filed as tickets.

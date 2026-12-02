@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run the tests once. The worker cap is in vitest.config.ts, not a flag.
+set -eu
+cd "$(dirname "$0")/../.."
+exec pnpm exec vitest run

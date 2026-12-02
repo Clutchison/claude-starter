@@ -1,0 +1,83 @@
+---
+name: coding-standards
+description: "Edit CODING_STANDARDS.md, mine a session for rules the reviewer should enforce, or audit the file."
+disable-model-invocation: true
+---
+
+`CODING_STANDARDS.md` at the repo root holds the **judgement calls** about this project's code that no linter, type or test can fail on. Implementers read it before writing code (`CLAUDE.md` points there); `/code-review` finds it by name and hands it to its Standards reviewer. Keep it at that path, under that name, and **lean**: every implementer loads it whole, so each line costs on every ticket.
+
+Pick the branch from what the user asked:
+
+- **Edit**: they named a rule to add, change or remove. Run it through _The filter_, then _Writing a rule_.
+- **Harvest**: they invoked this at the end of a session or a spec's `/retro`, or asked what a session taught. Run _Harvest_.
+- **Audit**: they asked to prune, tidy or check the file as a whole. Run _Audit_.
+
+If the file is missing, create it first from _Skeleton_, then carry on with the branch.
+
+## The filter
+
+Every candidate goes through these in order and lands at the first rung that fits:
+
+1. **Mechanical** (a fixed pattern, a banned API or import, a banned word, a file location, a module boundary): propose a check that fails, not a sentence. First read `scripts/check` and every step in `scripts/check.d/`, the linter config they run (`[tool.ruff]` in `pyproject.toml`, `.oxlintrc.json`, or the stack's equivalent), and any architecture tests. An existing check that is unwired or too narrow is the finding. A check can fail; a sentence can't. A new check is a project-owned step `scripts/check.d/80–99-<name>`, or an upstream change to claude-starter when it would help every project.
+2. **Generic**: advice the model follows unprompted, or a Fowler smell `/code-review` already carries as its baseline ("clear names", "small functions"). Drop it.
+3. **A term**: belongs in `GLOSSARY.md`, through the `domain-modeling` skill.
+4. **A decision** with alternatives and a rationale: an ADR in `docs/adr/` (`docs/agents/adrs.md`). If one exists, the standards file points at it.
+5. **Already documented** in `docs/agents/` or an ADR: add or sharpen a pointer, never a copy. One meaning, one source of truth.
+6. **Needed up front**: the implementer must know it before writing the code (which seam a test goes through, which module owns a helper), so catching it in review means rework. Make it a _Hard._ rule (_Writing a rule_), worded for the implementer as much as the reviewer.
+7. **A judgement call** a reviewer can check against a diff (where logic lives, which module owns a concept, how a change is verified): a rule. Go to _Writing a rule_.
+
+## Writing a rule
+
+- **Rule**: one imperative sentence as the `###` heading, specific enough that a reviewer can point at the hunk that breaks it. Use `GLOSSARY.md` terms.
+- **Weight**: _Hard._ (a breach blocks) or _Judgement._ (flag and discuss), opening the body. Default to judgement; mark hard when the user says so or the rule came from rung 6.
+- **Why**: one sentence. The reason lets the reader judge a new case or spot a legitimate exception.
+- **Example**: a `BAD` / `GOOD` pair in the project's language when the sentence alone isn't obvious, taken from real code in this repo.
+- **Origin**: the issue where the reviewer missed it or the rule was decided (`Origin: #123`), so a later prune can tell whether it still bears on the code.
+- **Place**: under the area heading it governs (`## Tests`, `## Module boundaries`, `## Verification`); make a new heading only when no area fits.
+
+Before adding, read the whole file: when an existing rule covers the case, sharpen that rule instead. When a change makes a rule stale (a check now enforces it, the code it governs is gone, an ADR superseded it), remove the rule in the same edit. When a rule contradicts an ADR, say so to the user before writing it.
+
+Keep the file under about 200 lines; past that, move an area to `docs/agents/` behind a one-line pointer.
+
+## Harvest
+
+Read the session the user names, from the start: a session log under `~/.claude/projects/` for an earlier or cleared session, the current conversation otherwise. For a spec's retro, also read the spec issue, its tickets' hand-backs and the review PR. List every **signal**:
+
+- a correction from the user ("no, do it this way", a reverted approach);
+- a `/code-review` finding, on any axis, that was acted on;
+- a mistake found late, in tests, CI or review, that an earlier read of the right doc would have prevented;
+- an existing rule the session showed to be wrong, vague or ignored.
+
+Run each signal through _The filter_. The step is done when every signal has a landing: a new rule, a change to an existing rule, a removal, a check, a glossary entry, an ADR, a pointer, or _drop_ with a one-line reason. One-off slips no rule would generalise from land in _drop_. A landing that would help every project is also a `lesson` for claude-starter (`docs/agents/triage-labels.md`).
+
+Present the list as a table (signal, landing, the proposed text or check), most consequential first. Write only what the user approves, then follow _Writing a rule_ for each approved rule.
+
+## Audit
+
+Read the whole file, then put every rule and pointer through these questions:
+
+- **Live**: does the code it governs still exist? Search for it.
+- **Mechanical now**: does a linter rule, test or `scripts/check.d/` step already fail on it?
+- **Superseded**: does an ADR now decide it, or contradict it?
+- **Duplicated**: does another rule, `docs/agents/` doc or `GLOSSARY.md` already say it?
+- **Still a judgement call**: rerun it through _The filter_; a rule that lands above rung 6 moves there.
+- **Pointer**: does the path, test name or heading it names still resolve?
+
+The step is done when every rule and pointer has a verdict: _keep_, _sharpen_ (with the new text), _move_ (and where), or _remove_ (and why). Present the verdicts as a table, removals and moves first. Apply only what the user approves.
+
+## Skeleton
+
+```markdown
+# Coding standards
+
+Judgement calls about this project's code: implementers follow them, the reviewer enforces them. `scripts/check` enforces the rest; anything it already fails on stays out of this file.
+
+Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, and its origin.
+
+## Where else standards live
+
+- Names: `GLOSSARY.md` terms, never those under _Avoid_.
+- Decisions: the ADRs in `docs/adr/`.
+```
+
+Check each pointer still resolves before writing the skeleton; drop any that doesn't.

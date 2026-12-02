@@ -1,0 +1,3 @@
+#!/bin/sh
+# Every local skill mod (.claude/skill-patches*/) is still applied (ADR 0001).
+exec "$(dirname "$0")/../update-skills" --check

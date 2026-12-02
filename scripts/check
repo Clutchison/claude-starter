@@ -1,0 +1,17 @@
+#!/bin/sh
+# Green for claude-starter: its own tests, every layer's tests, shell lint, JSON parse.
+set -eu
+cd "$(dirname "$0")/.."
+fail=0
+step() { printf '== %s\n' "$1"; shift; "$@" || { echo "FAILED: $*"; fail=1; }; }
+
+step "bin/starter + end-to-end tests" python3 -m unittest discover -s tests -t tests -q
+for d in $(find template -type d -name tests -not -path '*/.agents/*' | sort); do
+  step "layer tests: $d" python3 -m unittest discover -s "$d" -t "$d" -q
+done
+step "JSON parses" sh -c 'find template user -name "*.json" -not -path "*/.agents/*" -print0 | xargs -0 -n1 python3 -m json.tool >/dev/null'
+if command -v shellcheck >/dev/null; then sc=shellcheck
+else sc="uvx --from shellcheck-py==0.10.0.1 shellcheck"; fi
+# shellcheck disable=SC2086
+step "shellcheck" sh -c "grep -rlE '^#!/bin/(ba)?sh' scripts user template --exclude-dir=.agents | xargs -r $sc"
+exit $fail

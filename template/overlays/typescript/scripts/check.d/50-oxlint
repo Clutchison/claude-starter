@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lint with oxlint; rules in .oxlintrc.json.
+set -eu
+cd "$(dirname "$0")/../.."
+exec pnpm exec oxlint --deny-warnings

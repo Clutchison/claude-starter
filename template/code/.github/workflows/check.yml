@@ -1,0 +1,41 @@
+name: check
+
+# The one definition of green, run on GitHub: scripts/setup then scripts/check, as
+# every fresh worktree and the pre-commit hook do. The job's name, `check`, is the
+# required status check in .github/ruleset.json; renaming it blocks every merge.
+# workflow_dispatch lets squash-ticket's CI gate run on a ticket branch:
+#   gh workflow run check.yml --ref <branch>
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      # pnpm's version comes from package.json's `packageManager` field.
+      - if: hashFiles('package.json') != ''
+        uses: pnpm/action-setup@v4
+      - if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - if: hashFiles('pyproject.toml') != ''
+        uses: astral-sh/setup-uv@v6
+      - run: scripts/setup
+      - run: scripts/check

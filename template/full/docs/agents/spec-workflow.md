@@ -1,0 +1,41 @@
+# Spec workflow
+
+The order a spec is built in, from grilling to retro, and the git side of each step. The rules each step applies are in [`implementing.md`](implementing.md); branch names and who may merge are **Branch rules** in `docs/agents/issue-tracker.md`; worktrees, green and CI waits are in `git-workflow.md`. These override `implement-spec` and `implement` wherever they disagree.
+
+## Branches
+
+```
+main
+ └── <PREFIX>-<spec>             spec branch: the spec's integration branch
+      ├── <PREFIX>-<ticket>      ticket branch, one per ticket, cut from the spec branch
+      └── <PREFIX>-<spec>-review review-fix branch, one per spec
+```
+
+- Each branch has one worktree at `.claude/worktrees/<branch>`; the main checkout stays on `main`.
+- **Always squash.** A ticket lands on the spec branch as one commit; the spec lands on `main` as one commit. Git does not record a squash as a merge, so a squashed branch takes no more pushes and its name is retired.
+
+## Steps
+
+1. **Plan.** Grill the spec, then file it with `/to-spec`. Commit what grilling settled to the spec branch as soon as the spec issue exists (**Planning a spec** in `implementing.md`).
+2. **Start.** Check `main`'s CI (**The loop** in `git-workflow.md`). Build on `<PREFIX>-<spec>` if it exists, locally or on `origin`; otherwise cut it from `origin/main`. Its worktree is `.claude/worktrees/<PREFIX>-<spec>`. Open the spec's draft PR once the branch has a commit ahead of `main` (`gh pr create --draft --base main --head <PREFIX>-<spec>`, unless `gh pr list --head <PREFIX>-<spec>` shows one); its body ends `Closes #<spec>`. Details: **Starting a spec** in `implementing.md`.
+3. **Slice** into tickets with `/to-tickets`, by **Writing tickets** in `implementing.md`, and post the coverage map and any squash order on the spec issue.
+4. **Build each frontier ticket.** The orchestrator creates the ticket's worktree before starting its implementer, from the main checkout:
+
+   ```sh
+   git fetch origin
+   git worktree add --no-track -b <PREFIX>-<ticket> .claude/worktrees/<PREFIX>-<ticket> origin/<PREFIX>-<spec>
+   ```
+
+   `--no-track` leaves the branch without an upstream; the implementer sets its own on first push. A fresh implementer subagent per ticket follows [`implementer-brief.md`](implementer-brief.md): it builds, merges the spec tip in, gets green, pushes and waits for the push's CI run, and posts its hand-back. The ticket gets no PR.
+5. **Squash each ticket in**, as the orchestrator, from the main checkout: `scripts/squash-ticket <ticket>`. It refuses unless CI's newest run on the ticket branch's exact tip is a finished pass, squashes the branch into the spec branch as one commit, runs `scripts/check`, pushes, comments the squash on the ticket and closes it. Read the hand-back first (**Squashing into the spec branch** in `implementing.md`). Each squash can open new frontier tickets: back to step 4.
+6. **Review** once every ticket is in: `/code-review` on `<PREFIX>-<spec>` against `main`, all three axes (Standards, Spec, Correctness). One fresh implementer fixes the findings on `<PREFIX>-<spec>-review`, cut from the spec tip like a ticket branch; squash it in with `scripts/squash-ticket --review <spec>`. Details: **Review before the PR to `main`** in `implementing.md`.
+7. **PR.** Write the review summary into the PR body, mark it ready, and wait for its CI. Merge only as **Branch rules** say: when the user says so, through `scripts/merge-pr <PR>`.
+8. **Retro.** After the merge, run `/retro` (**Retro** in `implementing.md`). A spec isn't finished until its retro has run.
+
+## Keeping branches current
+
+Merge `main` into the spec branch, and the spec tip into a ticket branch, when they fall behind (never rebase: **Branch rules**). A ticket branch merges the tip once, after its predecessor lands, not each time the tip moves (**Starting a spec** in `implementing.md`).
+
+## Fixes after a squash
+
+A fix to a ticket already squashed in gets a new issue and its own branch off the current spec tip, squashed in like any ticket. The old ticket's branch is retired.

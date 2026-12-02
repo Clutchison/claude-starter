@@ -1,0 +1,9 @@
+# Managed by claude-starter and formatted there; checking them here would fail
+# a project on an upstream file it may not edit.
+.agents/
+.claude/
+docs/agents/
+.github/
+scripts/tests/
+CLAUDE.md
+pnpm-lock.yaml

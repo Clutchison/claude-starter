@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Squash a finished ticket branch into its spec's integration branch.
+
+    scripts/squash-ticket [--local-green] <ticket#>
+    scripts/squash-ticket [--local-green] --review <spec#>
+
+The first form squashes <PREFIX>-<ticket#> into <PREFIX>-<spec#>, where the spec is the
+ticket's parent issue (PREFIX from .claude/starter.json). `--review` squashes the
+spec's review-fix branch <PREFIX>-<spec#>-review instead. Run it from the main checkout
+or any worktree. In order it:
+
+1. refuses, changing nothing, when the ticket has no parent (it is a spec, which
+   reaches main through its own PR and scripts/merge-pr), when `--review` is given a
+   ticket, or when the spec branch's PR has already merged;
+2. refuses when a worktree is dirty (for the squashed branch's worktree, which step 9
+   removes, ignored files other than build output count too), when
+   .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
+   squash doesn't exist locally;
+3. refuses unless CI's newest `check.yml` run on the branch's exact tip passed. The
+   workflow runs on PRs and main only, so start one on a ticket branch with
+   `gh workflow run check.yml --ref <branch>`. With --local-green (GitHub Actions
+   unavailable), it instead runs scripts/setup and scripts/check on the tip in a
+   throwaway worktree and posts commit status `check` = success on it;
+4. brings the spec branch's worktree up to date with origin (creating it if needed)
+   and squashes the branch in as one commit, `<ticket title> (#n)` or
+   `Review fixes for spec #n`, keeping the branch's Co-Authored-By trailers;
+5. runs that worktree's scripts/check on the result;
+6. pushes the spec branch;
+7. comments the squash commit's SHA on the ticket and closes it (`--review`: comments
+   on the spec, which its PR closes); if either fails it stops, exit 1, keeping the
+   branch everywhere and printing what to run by hand;
+8. deletes the squashed branch from origin (it is now finished);
+9. removes the squashed branch's worktree and local branch (unless you are inside it:
+   then it prints the commands).
+
+Steps 8 and 9 are best-effort: a failure is a warning, exit status stays 0. A conflict,
+a failed commit, a red check or a failed push resets the spec branch to where it was,
+so the fix goes on the ticket branch and the command is simply run again. Exit status:
+0 done, 1 refused or failed, 2 usage.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
+import workflow  # noqa: E402
+
+USAGE = ("usage: scripts/squash-ticket [--local-green] <ticket#>\n"
+         "       scripts/squash-ticket [--local-green] --review <spec#>")
+WORKFLOW = "check.yml"
+
+
+class Refused(Exception):
+    """Why the squash stopped; printed to stderr, exit 1."""
+
+
+def run(args, cwd, check=True):
+    out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace")
+    if check and out.returncode != 0:
+        raise Refused(f"`{' '.join(args)}` failed: {out.stderr.strip() or out.stdout.strip()}")
+    return out
+
+
+def git(cwd, *args, check=True):
+    return run(["git", *args], cwd, check).stdout.strip()
+
+
+def gh_json(cwd, *args):
+    out = run(["gh", *args], cwd, check=False)
+    if out.returncode != 0:
+        raise Refused(f"`gh {' '.join(args)}` failed: {out.stderr.strip()}")
+    return json.loads(out.stdout)
+
+
+def say(line):
+    print(line, flush=True)
+
+
+def parse(argv):
+    """(local_green, review, number) from the arguments, or None."""
+    argv = list(argv)
+    local_green = "--local-green" in argv
+    if local_green:
+        argv.remove("--local-green")
+    review = argv[:1] == ["--review"]
+    rest = argv[1:] if review else argv
+    if len(rest) != 1 or not rest[0].isdigit() or int(rest[0]) == 0:
+        return None
+    return local_green, review, int(rest[0])
+
+
+def worktrees(main):
+    """{path: branch or None (detached)} for every worktree of the repo."""
+    found, path = {}, None
+    for line in git(main, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.split(" ", 1)[1])
+            found[path] = None
+        elif line.startswith("branch refs/heads/"):
+            found[path] = line[len("branch refs/heads/"):]
+    return found
+
+
+def require_clean(wt, ignored=False):
+    if ignored:
+        dirty = workflow.changes(str(wt), untracked_all=True)
+    else:
+        dirty = git(wt, "-c", "core.quotePath=false", "status", "--porcelain",
+                    "--untracked-files=all").splitlines()
+    if dirty:
+        files = ", ".join(line[3:] for line in dirty)
+        raise Refused(f"{wt} has uncommitted changes ({files}); commit or remove them first")
+
+
+class Target(NamedTuple):
+    source: str
+    spec: int
+    ticket: Optional[int]
+    subject: str
+
+
+def target(main, prefix, review, n):
+    issue = gh_json(main, "issue", "view", str(n), "--json", "number,title,parent")
+    parent = issue.get("parent")
+    if review:
+        if parent:
+            raise Refused(f"#{n} has parent #{parent['number']}, so it is a ticket, not a "
+                          f"spec: --review takes the spec's number")
+        return Target(f"{prefix}-{n}-review", n, None, f"Review fixes for spec #{n}")
+    if not parent:
+        raise Refused(f"#{n} has no parent spec, so it isn't a ticket: a spec reaches main "
+                      f"through its own PR and scripts/merge-pr")
+    return Target(f"{prefix}-{n}", parent["number"], n, f"{issue['title']} (#{n})")
+
+
+def require_spec_open(main, spec_branch):
+    merged = gh_json(main, "pr", "list", "--head", spec_branch, "--state", "merged",
+                     "--json", "number,url")
+    if merged:
+        raise Refused(f"{spec_branch}'s PR #{merged[0]['number']} has merged, so a commit on "
+                      f"it would never reach main: open a new issue and branch instead")
+
+
+def require_green(main, branch, tip):
+    runs = gh_json(main, "run", "list", "--branch", branch, "--workflow", WORKFLOW,
+                   "--json", "databaseId,headSha,status,conclusion,url", "--limit", "20")
+    on_tip = [r for r in runs if r.get("headSha") == tip]
+    if not on_tip:
+        raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: push {branch}, start one "
+                      f"with `gh workflow run {WORKFLOW} --ref {branch}`, wait for it to "
+                      f"pass, then re-run (or use --local-green if Actions is unavailable)")
+    newest = on_tip[0]
+    where = newest.get("url") or f"run {newest.get('databaseId')}"
+    if newest.get("status") != "completed":
+        raise Refused(f"CI on {branch}'s tip is still running ({where}): wait for it, then "
+                      f"re-run")
+    if newest.get("conclusion") != "success":
+        raise Refused(f"CI on {branch}'s tip ended {newest.get('conclusion')!r} ({where}): "
+                      f"fix it on {branch}, push, and re-run once it is green")
+    say(f"CI passed on {branch}'s tip: {where}")
+
+
+def require_local_green(main, branch, tip):
+    if not workflow.check_locally(str(main), tip, say):
+        raise Refused(f"scripts/check failed locally on {branch}'s tip {tip[:12]}: fix it "
+                      f"on {branch} and re-run")
+    why = workflow.post_check_status(str(main), tip, "scripts/check passed locally "
+                                                     "(squash-ticket --local-green)")
+    if why:
+        raise Refused(f"posting status check on {tip[:12]} failed: {why}")
+    say(f"scripts/check passed locally on {branch}'s tip {tip[:12]}; posted status check")
+
+
+def co_authors(wt, spec_branch, source):
+    lines = git(wt, "log", "--format=%(trailers:key=Co-Authored-By)",
+                f"{spec_branch}..{source}").splitlines()
+    seen = []
+    for line in (raw.strip() for raw in lines):
+        if line and line not in seen:
+            seen.append(line)
+    return seen
+
+
+def squash(local_green, review, n):
+    here = Path.cwd()
+    main = Path(workflow.main_checkout(str(here)))
+    prefix = workflow.config(str(here)).get("prefix")
+    if not prefix:
+        raise Refused(".claude/starter.json names no ticket prefix")
+    source, spec, ticket, subject = target(main, prefix, review, n)
+    spec_branch = f"{prefix}-{spec}"
+    require_spec_open(main, spec_branch)
+
+    trees = worktrees(main)
+    spec_wt = main / ".claude" / "worktrees" / spec_branch
+    if spec_wt in trees:
+        if trees[spec_wt] != spec_branch:
+            raise Refused(f"{spec_wt} is on {trees[spec_wt] or 'a detached HEAD'}, not "
+                          f"{spec_branch}")
+        require_clean(spec_wt)
+    elif spec_branch in trees.values():
+        elsewhere = next(p for p, b in trees.items() if b == spec_branch)
+        raise Refused(f"{spec_branch} is checked out at {elsewhere}, not {spec_wt}")
+    if git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{source}",
+           check=False) == "":
+        raise Refused(f"there is no local branch {source} to squash")
+    source_wt = next((p for p, b in trees.items() if b == source), None)
+    if source_wt:
+        require_clean(source_wt, ignored=True)
+    tip = git(main, "rev-parse", source)
+    if local_green:
+        require_local_green(main, source, tip)
+    else:
+        require_green(main, source, tip)
+
+    git(main, "fetch", "--quiet", "origin", spec_branch)
+    remote = f"refs/remotes/origin/{spec_branch}"
+    local = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{spec_branch}",
+                check=False) != ""
+    if local and run(["git", "merge-base", "--is-ancestor", spec_branch, remote], main,
+                     check=False).returncode != 0:
+        raise Refused(f"{spec_branch} has commits that aren't on origin; push or drop them "
+                      f"first")
+
+    # Every refusal is above this line; from here on the repo changes.
+    if not local:
+        git(main, "worktree", "add", "--quiet", "--track", "-b", spec_branch, str(spec_wt),
+            remote)
+        say(f"created {spec_branch} from origin at {spec_wt}")
+    elif spec_wt not in trees:
+        git(main, "worktree", "add", "--quiet", str(spec_wt), spec_branch)
+        say(f"created {spec_wt}")
+    git(spec_wt, "merge", "--quiet", "--ff-only", remote)
+    base = git(spec_wt, "rev-parse", "HEAD")
+    message = "\n\n".join([subject, "\n".join(co_authors(spec_wt, spec_branch, source))])
+
+    def undo(why):
+        git(spec_wt, "reset", "--quiet", "--hard", base)
+        return Refused(f"{why}; {spec_branch} is reset to {base[:12]} and nothing was "
+                       f"pushed. Fix it on {source}, push, wait for CI, and re-run")
+
+    merged = run(["git", "merge", "--squash", source], spec_wt, check=False)
+    if merged.returncode != 0:
+        conflicts = git(spec_wt, "diff", "--name-only", "--diff-filter=U").split()
+        raise undo(f"squashing {source} into {spec_branch} conflicts in "
+                   f"{', '.join(conflicts) or merged.stderr.strip()}; merge {spec_branch} "
+                   f"into {source} and resolve it there")
+    if run(["git", "diff", "--cached", "--quiet"], spec_wt, check=False).returncode == 0:
+        raise undo(f"{spec_branch} already holds all of {source}'s changes")
+    # --no-verify: the pre-commit hook runs scripts/check, which runs next anyway.
+    committed = run(["git", "commit", "--quiet", "--no-verify", "-m", message.strip()],
+                    spec_wt, check=False)
+    if committed.returncode != 0:
+        raise undo(f"committing the squash failed: "
+                   f"{committed.stderr.strip() or committed.stdout.strip()}")
+    sha = git(spec_wt, "rev-parse", "HEAD")
+    say(f"committed {subject!r} on {spec_branch} as {sha}")
+
+    say(f"running scripts/check in {spec_wt}")
+    try:
+        checked = subprocess.run([str(spec_wt / "scripts" / "check")], cwd=spec_wt).returncode
+    except OSError as error:
+        checked = error
+    if checked != 0:
+        raise undo(f"scripts/check failed on the squash ({checked})")
+    pushed = run(["git", "push", "--quiet", "origin", spec_branch], spec_wt, check=False)
+    if pushed.returncode != 0:
+        raise undo(f"pushing {spec_branch} failed: {pushed.stderr.strip()}")
+    say(f"pushed {spec_branch}")
+
+    issue = ticket or spec
+    body = (f"Squashed into {spec_branch} as {sha}." if ticket
+            else f"Review fixes squashed into {spec_branch} as {sha}.")
+    calls = [["gh", "issue", "comment", str(issue), "--body", body]]
+    if ticket:
+        calls.append(["gh", "issue", "close", str(ticket), "--reason", "completed"])
+    failed = next((call for call in calls if run(call, main, check=False).returncode != 0),
+                  None)
+    remove = (f"git worktree remove {source_wt} && " if source_wt else "") + \
+        f"git branch -D {source}"
+    if failed:
+        raise Refused(f"{spec_branch} is pushed with {sha}, but `{' '.join(failed)}` "
+                      f"failed; run it by hand, then finish the cleanup: "
+                      f"git push origin --delete {source} && {remove}")
+    say(f"commented {sha[:12]} on #{issue}" + (f" and closed #{ticket}" if ticket else ""))
+
+    listed = run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{source}"], main,
+                 check=False)
+    if listed.returncode != 0 or listed.stdout.strip():
+        deleted = run(["git", "push", "--quiet", "origin", "--delete", source], main,
+                      check=False)
+        if deleted.returncode == 0:
+            say(f"deleted {source} from origin")
+        else:
+            print(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but "
+                  f"deleting {source} from origin failed "
+                  f"({deleted.stderr.strip() or deleted.stdout.strip()}); delete it by "
+                  f"hand: git push origin --delete {source}", file=sys.stderr)
+
+    if source_wt and here.resolve().is_relative_to(source_wt.resolve()):
+        say(f"you are inside {source_wt}, so it is kept; from elsewhere, remove it with: "
+            f"{remove}")
+    else:
+        try:
+            if source_wt:
+                git(main, "worktree", "remove", str(source_wt))
+            git(main, "branch", "--quiet", "-D", source)
+            say(f"removed {source}'s worktree and branch")
+        except Refused as why:
+            print(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but removing "
+                  f"{source}'s worktree and branch failed ({why}); remove them by hand: "
+                  f"{remove}", file=sys.stderr)
+
+
+def main(argv):
+    workflow.clean_git_env()
+    parsed = parse(argv)
+    if parsed is None:
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        squash(*parsed)
+    except (Refused, RuntimeError) as why:
+        print(f"squash-ticket: {why}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

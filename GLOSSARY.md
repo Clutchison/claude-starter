@@ -1,0 +1,53 @@
+# Claude Starter
+
+The template every new project starts from, and the home where lessons from working with Claude across projects collect.
+
+## Layers
+
+**User layer**:
+The rules and settings that apply to every project on this machine, living outside any one repo.
+_Avoid_: global config, home config
+
+**Starter**:
+The template repo a new project is created from; it holds only what belongs inside a repo.
+_Avoid_: boilerplate, scaffold, template project
+
+**Core**:
+The part of the **Starter** every project gets, code or not: agent conventions, glossary, ADRs, the issue process.
+_Avoid_: base, common
+
+**Code layer**:
+The part of the **Starter** only software projects get: the green check, hooks, the branch-and-PR workflow.
+_Avoid_: dev layer
+
+**Overlay**:
+A stack-specific addition on top of the **Code layer**, such as one for Python or TypeScript.
+_Avoid_: flavor, variant
+
+**Light process**:
+The default way a **Code layer** project works: an issue, one branch and one pull request per change, and the green check.
+_Avoid_: simple mode, basic mode
+
+**Full process**:
+The opt-in way a **Code layer** project works once it works through specs: a **Spec branch**, tickets, review, and a retro.
+_Avoid_: software factory, heavy mode
+
+## Lessons
+
+**Lesson**:
+A rule learned from something that went wrong or was corrected in a real project, kept with its reason and its origin.
+_Avoid_: tip, best practice
+
+**Local mod**:
+A deliberate change a project makes to a **Vendored skill**, which must survive upstream updates.
+_Avoid_: patch, fork, customisation
+
+**Vendored skill**:
+A skill copied into a repo from an upstream skill collection and pinned to an upstream commit.
+_Avoid_: installed skill, third-party skill
+
+## Work
+
+**Spec branch**:
+The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.
+_Avoid_: feature branch, epic branch

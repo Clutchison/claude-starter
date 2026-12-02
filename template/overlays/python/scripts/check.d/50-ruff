@@ -1,0 +1,7 @@
+#!/bin/sh
+# Lint, then confirm formatting. Format with `uv run ruff format` right
+# before committing, never mid-task.
+set -eu
+cd "$(dirname "$0")/../.."
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .

@@ -1,0 +1,50 @@
+# Git workflow
+
+How a change is built and landed. Branch names, who may merge and what never to do to history: **Branch rules** in `docs/agents/issue-tracker.md`. These rules override any skill's own. Projects on the full process build specs as `docs/agents/spec-workflow.md` says; everything here still applies.
+
+## The loop
+
+1. **Issue.** Every change starts from one (file it first if needed).
+2. **Check `main` before starting**: `gh run list --branch main --limit 5`. If its latest finished run failed, tell the user, naming the run, before building anything: work stacked on a red tip inherits the failure and hides its own.
+3. **Branch and worktree.** From the main checkout, after `git fetch origin`:
+
+   ```sh
+   git worktree add -b <branch> .claude/worktrees/<branch> origin/main
+   ```
+
+   The main checkout stays on `main`; branch work happens only in a worktree. Then **run `scripts/setup` in the worktree**, since a worktree without it tests the main checkout's stale build.
+4. **Build** with `tdd`, to `CODING_STANDARDS.md` when it exists.
+5. **Green**: `scripts/check` passes on the branch. Commit, push with `git push -u origin <branch>`.
+6. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting on CI**).
+7. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
+
+Never stack work on a red tip, local or CI: fix it on a new branch first.
+
+## Green
+
+`scripts/check` is the one definition of green. It runs every step in `scripts/check.d/` in name order; the pre-commit hook and the CI `check` job run the same script. A failing check is fixed, not reported as done, and not skipped (`--no-verify` only moves the failure to CI).
+
+## Waiting on CI
+
+A Bash call is capped at 10 minutes, so every wait is bounded and in the foreground:
+
+```sh
+id=$(gh run list --branch <branch> --limit 1 --json databaseId -q '.[0].databaseId')
+timeout 580 gh run watch "$id" --exit-status
+```
+
+Repeat the `gh run watch` while it exits 124 (timed out). Done when it exits 0 and `gh run view "$id" --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: it waits up to 9 minutes and exits 3 while the PR is still open, so rerun it on 3.
+
+Run a merge as its own command, never chained with a comment or another write (`gh pr comment … && scripts/merge-pr …`): auto mode's classifier blocks the combined command.
+
+## Editing files
+
+- Patch with Edit after a Read of the current file.
+- Run formatters only right before committing: a reflow mid-task breaks later string patches against the old text.
+
+## Steps for the user
+
+- **Before handing the user a step, run each of its commands that only reads**, from the directory they will run it in, and fix what fails. Untested hand-over commands have failed for the user on the first try.
+- **Agents cannot write `.claude/settings.json`**: the permission classifier refuses. Hand the user the exact JSON to paste, and where.
+- **After any settings JSON edit, check it parses**: `python3 -m json.tool <file> >/dev/null`. A file that doesn't parse silently drops every setting in it.
+- **A change that loads at session start** (a `SessionStart` hook, a settings `env` entry) **is proven only in a new Claude Code process** (a later `ps -o lstart= -p $PPID`) **and again after `/clear`**, which starts a new session in the same process with source `clear`. A hook whose matcher misses `clear` loses its effect after a `/clear`.

@@ -1,0 +1,172 @@
+"""scripts/merge-pr, run as a process in a throwaway repo with a fake gh.
+
+The sandbox repo holds merge-pr, the hooks' workflow.py and a scripts/check that
+fails when a file FAIL exists. PR #5's branch XX-5 is pushed, in its worktree."""
+import sys
+import unittest
+from pathlib import Path
+
+_root = Path(__file__).resolve().parents[2]
+for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
+    if _p.is_dir():
+        sys.path.insert(0, str(_p))
+        break
+from gitsandbox import GitSandbox  # noqa: E402
+
+CHECK = "#!/bin/sh\necho checking\ntest ! -e FAIL\n"
+
+
+class MergePr(unittest.TestCase):
+    def setUp(self):
+        s = self.s = GitSandbox()
+        self.addCleanup(s.close)
+        s.install(".claude/hooks/workflow.py", "scripts/merge-pr",
+                  extra={"scripts/check": CHECK})
+        self.wt = s.worktree("XX-5", start="main")
+        self.tip = s.commit("work", {"XX-5.txt": "w"}, cwd=self.wt)
+        s.git("push", "--quiet", "origin", "XX-5", cwd=self.wt)
+
+    def pr(self, **more):
+        self.s.set_gh(prs=[self.s.pr(5, "XX-5", head=self.tip, **more)])
+
+    def merge(self, *args):
+        return self.s.run([self.s.repo / "scripts" / "merge-pr", "--interval", "0.05",
+                           *args, "5"])
+
+    def calls(self, *prefix):
+        return [c for c in self.s.gh_calls() if c[:len(prefix)] == list(prefix)]
+
+    def main_sha(self):
+        return self.s.git("rev-parse", "main")
+
+
+class Paths(MergePr):
+    def test_merged_after_waiting_catches_up(self):
+        landed = self.s.land_on_origin("squash", {"XX-5.txt": "w"})
+        self.pr(states=["OPEN", "OPEN", "OPEN", "MERGED"])
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.calls("pr", "merge"), [["pr", "merge", "5", "--squash", "--auto"]])
+        self.assertIn("PR #5: merged", out.stdout)
+        self.assertEqual(self.main_sha(), landed)
+        self.assertIn("XX-5: removed worktree and branch", out.stdout)
+        self.assertFalse(self.wt.exists())
+
+    def test_already_merged_only_catches_up(self):
+        self.s.land_on_origin("squash", {"XX-5.txt": "w"})
+        self.pr(state="MERGED")
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("already merged", out.stdout)
+        self.assertEqual(self.calls("pr", "merge"), [])
+        self.assertFalse(self.wt.exists())
+
+    def test_closed_exits_1_changing_nothing(self):
+        self.s.land_on_origin()
+        before = self.main_sha()
+        self.pr(state="CLOSED")
+        out = self.merge()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("closed without merging", out.stderr)
+        self.assertEqual(self.calls("pr", "merge"), [])
+        self.assertEqual(self.main_sha(), before)
+        self.assertTrue(self.wt.exists())
+
+    def test_closed_while_waiting_exits_1(self):
+        self.pr(states=["OPEN", "OPEN", "CLOSED"])
+        out = self.merge()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("closed without merging", out.stderr)
+        self.assertTrue(self.wt.exists())
+
+    def test_timeout_exits_3_changing_nothing(self):
+        self.s.land_on_origin()
+        before = self.main_sha()
+        self.pr()
+        out = self.merge("--timeout", "0.3")
+        self.assertEqual(out.returncode, 3)
+        self.assertIn("has not merged within 0.3s", out.stderr)
+        self.assertEqual(self.main_sha(), before)
+        self.assertTrue(self.wt.exists())
+
+    def test_no_wait_stops_once_auto_merge_is_on(self):
+        self.s.land_on_origin()
+        before = self.main_sha()
+        self.pr(states=["OPEN", "MERGED"])
+        out = self.merge("--no-wait")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(len(self.calls("pr", "merge")), 1)
+        self.assertEqual(len(self.calls("pr", "view")), 1)
+        self.assertEqual(self.main_sha(), before)
+
+    def test_refuses_a_pr_that_does_not_target_main(self):
+        self.pr(base="XX-1")
+        out = self.merge()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("targets XX-1, not main", out.stderr)
+        self.assertEqual(self.calls("pr", "merge"), [])
+
+    def test_a_pr_behind_main_is_updated_first_and_again_while_waiting(self):
+        self.pr(statuses=["BEHIND", "BLOCKED", "BEHIND", "CLEAN"],
+                states=["OPEN", "OPEN", "OPEN", "OPEN", "MERGED"])
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(len(self.calls("pr", "update-branch", "5")), 2)
+        names = [c[1] for c in self.s.gh_calls() if c[0] == "pr"]
+        self.assertLess(names.index("update-branch"), names.index("merge"))
+
+    def test_a_conflicting_pr_stops_the_wait(self):
+        self.pr(statuses=["CLEAN", "DIRTY"])
+        out = self.merge()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("conflicts with main", out.stderr)
+
+
+class RetriedReads(MergePr):
+    def test_reads_failing_in_the_wait_loop_are_said_and_retried(self):
+        self.pr(states=["OPEN", "OPEN", "MERGED"])
+        # merge-pr's own first read happens before `pr merge`; fail the next two
+        wrapper = self.s.bin / "gh-real"
+        (self.s.bin / "gh").rename(wrapper)
+        (self.s.bin / "gh").write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1 $2\" = 'pr merge' ]; then\n"
+            f"  {sys.executable} -c \"import json;p='{self.s.gh_state}';"
+            "s=json.load(open(p));s['fail_times']={'pr view':2};json.dump(s,open(p,'w'))\"\n"
+            "fi\n"
+            f"exec {wrapper} \"$@\"\n")
+        (self.s.bin / "gh").chmod(0o755)
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.count("reading PR #5 failed: gh: fake failure; trying again"), 2)
+        self.assertIn("PR #5: merged", out.stdout)
+
+
+class LocalGreen(MergePr):
+    def test_green_locally_posts_the_check_status_then_merges(self):
+        self.pr(states=["OPEN", "MERGED"])
+        out = self.merge("--local-green")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("checking", out.stdout)  # scripts/check's own output
+        posts = self.calls("api", "--method", "POST")
+        self.assertEqual(len(posts), 1)
+        self.assertIn(f"repos/{{owner}}/{{repo}}/statuses/{self.tip}", posts[0])
+        self.assertIn("context=check", posts[0])
+        self.assertIn("state=success", posts[0])
+        names = [c[:2] for c in self.s.gh_calls()]
+        self.assertLess(names.index(["api", "--method"]), names.index(["pr", "merge"]))
+        self.assertEqual(self.s.git("worktree", "list").count("\n"), 0)  # temp one gone
+
+    def test_red_locally_posts_nothing_and_does_not_merge(self):
+        self.tip = self.s.commit("break", {"FAIL": "x"}, cwd=self.wt)
+        self.s.git("push", "--quiet", "origin", "XX-5", cwd=self.wt)
+        self.pr()
+        out = self.merge("--local-green")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("scripts/check failed locally", out.stderr)
+        self.assertEqual(self.calls("api"), [])
+        self.assertEqual(self.calls("pr", "merge"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

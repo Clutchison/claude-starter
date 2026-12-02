@@ -1,0 +1,16 @@
+# Why: Lessons that would help every project are filed on the starter repo, so they reach every project instead of staying in one.
+# Origin: claude-starter design (LESSONS.md).
+
+diff --git a/.agents/skills/retro/SKILL.md b/.agents/skills/retro/SKILL.md
+index 12149ac..8ce40f1 100644
+--- a/.agents/skills/retro/SKILL.md
++++ b/.agents/skills/retro/SKILL.md
+@@ -24,6 +24,8 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
+ 
+ 4. Present these candidates to the user, in order of severity.
+ 
++5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json` and run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
++
+ ## Reference
+ 
+ ### Implementation vs Review

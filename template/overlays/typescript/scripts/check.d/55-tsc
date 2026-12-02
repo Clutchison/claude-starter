@@ -1,0 +1,5 @@
+#!/bin/sh
+# Type-check without emitting.
+set -eu
+cd "$(dirname "$0")/../.."
+exec pnpm exec tsc --noEmit

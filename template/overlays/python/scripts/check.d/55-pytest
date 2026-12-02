@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run the test suite. pytest exits 5 when it collects no tests, which a new
+# project has none of yet; that passes with a note rather than failing.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+# Without tests/, pytest would recurse into the starter's own script tests.
+if [ ! -d tests ]; then
+	echo "pytest: no tests/ directory yet"
+	exit 0
+fi
+uv run --frozen pytest -q
+status=$?
+if [ "$status" -eq 5 ]; then
+	echo "pytest: no tests collected"
+	exit 0
+fi
+exit "$status"

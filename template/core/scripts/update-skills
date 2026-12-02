@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Refresh the vendored skills and reapply the local mods (ADR 0001).
+
+    scripts/update-skills [--root DIR] [--ref REF] [--add NAME ...]
+    scripts/update-skills [--root DIR] --from DIR
+    scripts/update-skills [--root DIR] --check
+
+Default: clone each upstream named in skills-lock.json at --ref (default: its
+default branch HEAD), replace .agents/skills/<name> for every locked skill with
+the upstream dir, and record the new commit in skills-lock.json. New upstream
+skills come in only with --add NAME.
+
+--from DIR: take the pristine skills from DIR instead (used by bin/starter);
+skills-lock.json is left alone.
+
+Then apply .claude/skill-patches/*.patch, then .claude/skill-patches.local/*.patch,
+in name order, and make sure .claude/skills/<name> links to every skill.
+
+--check: verify every patch is applied; exit 1 naming the ones that are not.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SKILLS = Path(".agents/skills")
+LINKS = Path(".claude/skills")
+LOCK = "skills-lock.json"
+PATCH_DIRS = (Path(".claude/skill-patches"), Path(".claude/skill-patches.local"))
+
+
+class Fail(Exception):
+    pass
+
+
+def patches(root: Path) -> list[Path]:
+    out = []
+    for d in PATCH_DIRS:
+        if (root / d).is_dir():
+            out += sorted((root / d).glob("*.patch"))
+    return out
+
+
+def git_apply(root: Path, patch: Path, *flags: str) -> subprocess.CompletedProcess:
+    # Patch paths are relative to the project root. Stop git from finding a repo
+    # above root (it would resolve paths from that repo's top), so this works in
+    # a project that is a repo, one that is not yet, and a dir nested in another repo.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
+    return subprocess.run(
+        ["git", "apply", *flags, str(patch)],
+        cwd=root, env=env, capture_output=True, text=True,
+    )
+
+
+def apply_patches(root: Path) -> None:
+    for p in patches(root):
+        r = git_apply(root, p)
+        if r.returncode:
+            rel = p.relative_to(root)
+            raise Fail(
+                f"skill patch failed to apply: {rel}\n{r.stderr.rstrip()}\n"
+                f"Upstream changed under this mod. Re-port it: read the '# Why:' header in {rel},\n"
+                f"make the same change by hand against the new upstream file, then regenerate the patch\n"
+                f"(diff the pristine copy against your edit). Patches after it were not applied."
+            )
+        print(f"applied {p.relative_to(root)}")
+
+
+def check(root: Path) -> int:
+    missing = []
+    for p in patches(root):
+        if git_apply(root, p, "--reverse", "--check").returncode:
+            missing.append(p.relative_to(root))
+    for m in missing:
+        print(f"skill patch not applied: {m}", file=sys.stderr)
+    if missing:
+        print("Run scripts/update-skills to reapply, or re-port the mod (see its '# Why:' header).",
+              file=sys.stderr)
+        return 1
+    print(f"all {len(patches(root))} skill patches applied")
+    return 0
+
+
+def ensure_links(root: Path) -> None:
+    links = root / LINKS
+    links.mkdir(parents=True, exist_ok=True)
+    for skill in sorted((root / SKILLS).iterdir()):
+        if not skill.is_dir():
+            continue
+        link = links / skill.name
+        target = Path("../..") / SKILLS / skill.name
+        if link.is_symlink():
+            if Path(link.readlink()) == target:
+                continue
+            link.unlink()
+        elif link.exists():
+            continue  # a real dir of the project's own (e.g. coding-standards)
+        link.symlink_to(target)
+
+
+def replace_skill(root: Path, name: str, src: Path) -> None:
+    if not (src / "SKILL.md").is_file():
+        raise Fail(f"no upstream skill at {src}")
+    dest = root / SKILLS / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest, symlinks=False)
+
+
+def from_dir(root: Path, pristine: Path, names: list[str]) -> None:
+    pristine = pristine.resolve()
+    if pristine == (root / SKILLS).resolve():
+        return  # already in place (bin/starter copies it first)
+    for name in names:
+        replace_skill(root, name, pristine / name)
+
+
+def run(cmd: list[str], **kw) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise Fail(f"{' '.join(cmd)} failed:\n{r.stderr.rstrip()}")
+    return r.stdout.strip()
+
+
+def find_skill(clone: Path, name: str) -> str:
+    hits = sorted(p.relative_to(clone).as_posix() for p in clone.glob(f"skills/**/{name}/SKILL.md"))
+    if not hits:
+        raise Fail(f"--add {name}: no skills/**/{name}/SKILL.md upstream")
+    return hits[0]
+
+
+def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
+    skills = lock["skills"]
+    sources = sorted({e["source"] for e in skills.values()} or {"mattpocock/skills"})
+    with tempfile.TemporaryDirectory() as tmp:
+        clones = {}
+        for i, source in enumerate(sources):
+            clone = Path(tmp) / str(i)
+            run(["git", "clone", "--quiet", "--filter=blob:none", f"https://github.com/{source}.git", str(clone)])
+            if ref:
+                run(["git", "-C", str(clone), "checkout", "--quiet", ref])
+            clones[source] = (clone, run(["git", "-C", str(clone), "rev-parse", "HEAD"]))
+        for name in add:
+            if name in skills:
+                continue
+            source = sources[0]
+            skills[name] = {"commit": "", "skillPath": find_skill(clones[source][0], name),
+                            "source": source, "sourceType": "github"}
+        for name, entry in sorted(skills.items()):
+            clone, commit = clones[entry["source"]]
+            replace_skill(root, name, (clone / entry["skillPath"]).parent)
+            entry["commit"] = commit
+            print(f"updated {name} @ {commit[:12]}")
+    lock["skills"] = dict(sorted(skills.items()))
+    (root / LOCK).write_text(json.dumps(lock, indent=2) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
+                    help="project root (default: the project this script lives in)")
+    ap.add_argument("--ref", help="upstream ref to fetch (default: default branch HEAD)")
+    ap.add_argument("--add", action="append", default=[], metavar="NAME",
+                    help="also vendor this new upstream skill (repeatable)")
+    ap.add_argument("--from", dest="from_dir", type=Path, metavar="DIR",
+                    help="take pristine skills from DIR instead of fetching")
+    ap.add_argument("--check", action="store_true", help="only verify every patch is applied")
+    a = ap.parse_args(argv)
+    root = a.root.resolve()
+    try:
+        if a.check:
+            return check(root)
+        lock = json.loads((root / LOCK).read_text())
+        if a.from_dir:
+            if a.ref or a.add:
+                raise Fail("--ref and --add need a fetch; drop --from")
+            from_dir(root, a.from_dir, sorted(lock["skills"]))
+        else:
+            fetch(root, lock, a.ref, a.add)
+        apply_patches(root)
+        ensure_links(root)
+    except Fail as e:
+        print(f"update-skills: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

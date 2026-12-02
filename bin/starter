@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Build and update projects from claude-starter.
+
+    starter new DIR --project NAME --prefix PX [--code] [--process light|full]
+                    [--overlay python|typescript ...] [--tracker local|github]
+    starter update  [--root DIR] [--source DIR]
+    starter upgrade [--root DIR] [--process full] [--overlay NAME] [--tracker github]
+
+The layer contract lives in claude-starter/CLAUDE.md; this file is its only
+implementation. Managed files are overwritten on every update; owned files
+(from _seed/) are written once and never touched again (ADR 0002).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+STARTER = Path(__file__).resolve().parent.parent
+TEMPLATE = STARTER / "template"
+MANIFEST = ".claude/starter.json"
+SPECIAL = {"_fragments", "_seed", "_tracker"}
+SKILLS = Path(".agents/skills")
+CLAUDE_BEGIN, CLAUDE_END = "<!-- starter:begin -->", "<!-- starter:end -->"
+IGNORE_BEGIN, IGNORE_END = "# starter:begin", "# starter:end"
+
+
+class StarterError(Exception):
+    pass
+
+
+# ---------- layers ----------
+
+def layer_dirs(cfg: dict, template: Path) -> list[Path]:
+    names = ["core"]
+    if "code" in cfg["layers"]:
+        names.append("code")
+    if cfg.get("process") == "full":
+        names.append("full")
+    names += [f"overlays/{o}" for o in cfg.get("overlays", [])]
+    dirs = [template / n for n in names]
+    for d in dirs:
+        if not d.is_dir():
+            raise StarterError(f"no such layer: {d.relative_to(template)}")
+    return dirs
+
+
+def walk(root: Path):
+    """Yield (abs_path, rel_path) for files and symlinks under root."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dp = Path(dirpath)
+        # symlinked dirs (e.g. .claude/skills/x) are yielded as entries, not descended
+        for d in list(dirnames):
+            if (dp / d).is_symlink():
+                dirnames.remove(d)
+                filenames.append(d)
+        for f in filenames:
+            p = dp / f
+            yield p, p.relative_to(root)
+
+
+def plain_files(layer: Path, template: Path, tracker: str):
+    """Managed files of a layer: (src, rel_dest)."""
+    for src, rel in walk(layer):
+        top = rel.parts[0]
+        if top in SPECIAL:
+            continue
+        if layer.name == "core" and rel.parts[:2] == SKILLS.parts:
+            continue
+        yield src, rel
+    if layer.name == "core" and layer.parent == template:
+        tdir = layer / "_tracker" / tracker
+        if not tdir.is_dir():
+            raise StarterError(f"no tracker variant: {tracker}")
+        yield from walk(tdir)
+
+
+def copy_entry(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    elif dest.is_dir():
+        shutil.rmtree(dest)
+    if src.is_symlink():
+        os.symlink(os.readlink(src), dest)
+    else:
+        shutil.copy2(src, dest)
+
+
+def substitute(text: str, cfg: dict) -> str:
+    return text.replace("{{project}}", cfg["project"]).replace("{{prefix}}", cfg["prefix"])
+
+
+# ---------- fragments ----------
+
+def deep_merge(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = deep_merge(out[k], v) if k in out else v
+        return out
+    if isinstance(a, list) and isinstance(b, list):
+        return a + [x for x in b if x not in a]
+    return b
+
+
+def fragments(layers: list[Path], name: str) -> list[str]:
+    out = []
+    for layer in layers:
+        f = layer / "_fragments" / name
+        if f.is_file():
+            out.append(f.read_text())
+    return out
+
+
+def replace_block(text: str, begin: str, end: str, body: str, path: str) -> str:
+    if begin not in text or end not in text:
+        raise StarterError(f"{path}: missing {begin} / {end} markers")
+    head, rest = text.split(begin, 1)
+    _, tail = rest.split(end, 1)
+    return f"{head}{begin}\n{body.strip()}\n{end}{tail}"
+
+
+# ---------- build ----------
+
+def source_version(source: Path) -> str:
+    try:
+        sha = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(source), "status", "--porcelain"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return sha + ("-dirty" if dirty else "")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "unknown"
+
+
+def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
+    """seed: 'new' (all seeds, refuse to overwrite), 'absent' (only missing seeds), 'none'."""
+    template = source / "template"
+    if cfg.get("process") == "full" and cfg["tracker"] != "github":
+        raise StarterError("the full process runs on GitHub issues (squash-ticket, hand-backs); add --tracker github")
+    layers = layer_dirs(cfg, template)
+    old_managed = set(cfg.get("managed", []))
+    managed: list[str] = []
+
+    for layer in layers:
+        for src, rel in plain_files(layer, template, cfg["tracker"]):
+            copy_entry(src, root / rel)
+            managed.append(str(rel))
+        seed_dir = layer / "_seed"
+        if seed_dir.is_dir() and seed != "none":
+            for src, rel in walk(seed_dir):
+                dest = root / rel
+                if dest.exists() and seed == "absent":
+                    continue
+                if dest.exists():
+                    raise StarterError(f"{rel} already exists; refusing to overwrite an owned file")
+                copy_entry(src, dest)
+                if not src.is_symlink():
+                    try:
+                        dest.write_text(substitute(dest.read_text(), cfg))
+                    except UnicodeDecodeError:
+                        pass
+
+    # CLAUDE.md managed block
+    claude = root / "CLAUDE.md"
+    if not claude.exists():
+        raise StarterError("CLAUDE.md missing; core/_seed should create it")
+    body = substitute("\n\n".join(f.strip() for f in fragments(layers, "CLAUDE.md")), cfg)
+    claude.write_text(replace_block(claude.read_text(), CLAUDE_BEGIN, CLAUDE_END, body, "CLAUDE.md"))
+
+    # settings.json, merged
+    settings: dict = {}
+    for frag in fragments(layers, "settings.json"):
+        settings = deep_merge(settings, json.loads(frag))
+    sp = root / ".claude/settings.json"
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(settings, indent=2) + "\n")
+    managed.append(".claude/settings.json")
+
+    # .gitignore managed block
+    gi = root / ".gitignore"
+    block = "\n".join(f.strip() for f in fragments(layers, "gitignore"))
+    text = gi.read_text() if gi.exists() else ""
+    if IGNORE_BEGIN not in text:
+        text = f"{IGNORE_BEGIN}\n{IGNORE_END}\n" + text
+    gi.write_text(replace_block(text, IGNORE_BEGIN, IGNORE_END, block, ".gitignore"))
+
+    # stale managed files from a previous version
+    for rel in sorted(old_managed - set(managed)):
+        p = root / rel
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+
+    # skills: pristine copy, then the project's own update-skills applies patches
+    pristine = template / "core" / SKILLS
+    dest = root / SKILLS
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(pristine, dest, symlinks=False)
+    us = root / "scripts/update-skills"
+    if us.exists():
+        r = subprocess.run([str(us), "--root", str(root), "--from", str(pristine)])
+        if r.returncode:
+            raise StarterError("scripts/update-skills failed; a skill patch no longer applies (see above)")
+
+    cfg = dict(cfg, source=str(source), version=source_version(source), managed=sorted(set(managed)))
+    (root / MANIFEST).write_text(json.dumps(cfg, indent=2) + "\n")
+    return cfg
+
+
+def load(root: Path) -> dict:
+    m = root / MANIFEST
+    if not m.exists():
+        raise StarterError(f"{m} not found; not a starter project")
+    return json.loads(m.read_text())
+
+
+# ---------- commands ----------
+
+def cmd_new(a) -> dict:
+    root = Path(a.dir).resolve()
+    if root.exists() and any(root.iterdir()):
+        raise StarterError(f"{root} is not empty")
+    root.mkdir(parents=True, exist_ok=True)
+    code = a.code or a.process == "full" or bool(a.overlay)
+    cfg = {
+        "project": a.project, "prefix": a.prefix,
+        "layers": ["core", "code"] if code else ["core"],
+        "process": a.process if code else "none",
+        "overlays": a.overlay or [],
+        "tracker": a.tracker or ("github" if code else "local"),
+        "starter_repo": a.starter_repo or "",
+    }
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    cfg = build(root, cfg, Path(a.source).resolve(), seed="new")
+    if code and (root / ".githooks").is_dir():
+        subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=True)
+    return cfg
+
+
+def cmd_update(a) -> dict:
+    root = Path(a.root).resolve()
+    cfg = load(root)
+    source = Path(a.source or cfg["source"]).resolve()
+    return build(root, cfg, source, seed="none")
+
+
+def cmd_upgrade(a) -> dict:
+    root = Path(a.root).resolve()
+    cfg = load(root)
+    if a.process == "full" or a.overlay:
+        if "code" not in cfg["layers"]:
+            cfg["layers"].append("code")
+            if cfg.get("process") in (None, "none"):
+                cfg["process"] = "light"
+    if a.process:
+        cfg["process"] = a.process
+    for o in a.overlay or []:
+        if o not in cfg["overlays"]:
+            cfg["overlays"].append(o)
+    if a.tracker:
+        cfg["tracker"] = a.tracker
+    source = Path(a.source or cfg["source"]).resolve()
+    out = build(root, cfg, source, seed="absent")
+    if "code" in out["layers"] and (root / ".githooks").is_dir():
+        subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=False)
+    return out
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="starter", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    n = sub.add_parser("new")
+    n.add_argument("dir")
+    n.add_argument("--project", required=True)
+    n.add_argument("--prefix", required=True, help="ticket branch prefix, e.g. PC")
+    n.add_argument("--code", action="store_true")
+    n.add_argument("--process", choices=["light", "full"], default="light")
+    n.add_argument("--overlay", action="append", choices=["python", "typescript"])
+    n.add_argument("--tracker", choices=["local", "github"])
+    n.add_argument("--starter-repo", help="owner/name of claude-starter on GitHub, for lesson issues")
+    n.add_argument("--source", default=str(STARTER))
+
+    u = sub.add_parser("update")
+    u.add_argument("--root", default=".")
+    u.add_argument("--source")
+
+    g = sub.add_parser("upgrade")
+    g.add_argument("--root", default=".")
+    g.add_argument("--process", choices=["light", "full"])
+    g.add_argument("--overlay", action="append", choices=["python", "typescript"])
+    g.add_argument("--tracker", choices=["local", "github"])
+    g.add_argument("--source")
+
+    a = p.parse_args(argv)
+    try:
+        cfg = {"new": cmd_new, "update": cmd_update, "upgrade": cmd_upgrade}[a.cmd](a)
+    except StarterError as e:
+        print(f"starter: {e}", file=sys.stderr)
+        return 1
+    print(f"starter: {a.cmd} done — layers {cfg['layers']}, process {cfg['process']}, "
+          f"overlays {cfg['overlays']}, tracker {cfg['tracker']}, version {cfg['version'][:12]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

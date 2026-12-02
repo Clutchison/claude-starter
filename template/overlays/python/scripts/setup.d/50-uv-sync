@@ -1,0 +1,10 @@
+#!/bin/sh
+# Install the Python environment into this checkout's .venv.
+# With a lockfile, install exactly it (--locked fails when pyproject.toml has
+# drifted from uv.lock); the first run creates uv.lock, which is committed.
+set -eu
+cd "$(dirname "$0")/../.."
+if [ -f uv.lock ]; then
+	exec uv sync --locked
+fi
+exec uv sync

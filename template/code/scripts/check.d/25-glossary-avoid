@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Words GLOSSARY.md says to avoid (its `_Avoid_:` lines) appear in no tracked file
+other than docs: *.md, docs/ and vendored skills (.agents/, which aren't ours to
+rename) are skipped. Matches whole words, case-insensitively. No GLOSSARY.md: pass."""
+import os
+import re
+import subprocess
+import sys
+
+EXCLUDE = [":(exclude)*.md", ":(exclude)docs/", ":(exclude).agents/",
+           ":(exclude).claude/skills/", ":(exclude).claude/skill-patches/",
+           ":(exclude).claude/skill-patches.local/"]
+
+
+def avoided(text):
+    terms = []
+    for line in text.splitlines():
+        m = re.match(r"\s*_Avoid_\s*:\s*(.*)", line)
+        if m:
+            for term in m.group(1).split(","):
+                term = term.strip().strip("`\"'*_").rstrip(".").strip()
+                if term and term.lower() not in (t.lower() for t in terms):
+                    terms.append(term)
+    return terms
+
+
+def main():
+    if not os.path.exists("GLOSSARY.md"):
+        return 0
+    with open("GLOSSARY.md") as f:
+        terms = avoided(f.read())
+    hits = []
+    for term in terms:
+        out = subprocess.run(["git", "grep", "-n", "-w", "-i", "-F", "-e", term, "--",
+                              ".", *EXCLUDE], capture_output=True, text=True)
+        if out.returncode > 1:
+            print(f"git grep failed: {out.stderr.strip()}", file=sys.stderr)
+            return 1
+        hits += [f"{line}   <- avoid {term!r}" for line in out.stdout.splitlines()]
+    if hits:
+        print("GLOSSARY.md says to avoid these words; use the glossary's term instead:",
+              file=sys.stderr)
+        print("\n".join(hits), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

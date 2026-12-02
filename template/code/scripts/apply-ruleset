@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Apply .github/ruleset.json to this repo on GitHub, and the repo settings merge-pr
+relies on. It publishes, so it prints what it will do and acts only with --yes.
+
+    scripts/apply-ruleset          say what it would do; change nothing
+    scripts/apply-ruleset --yes    do it
+
+It sets the repo's merge settings (squash only, auto-merge on, delete branch on merge)
+with `gh api --method PATCH repos/<owner>/<repo>`, then creates the ruleset named in
+ruleset.json, or updates the one of that name. Exit: 0 done (or dry run), 1 failed.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RULESET = ROOT / ".github" / "ruleset.json"
+SETTINGS = {
+    "allow_squash_merge": "true",
+    "allow_merge_commit": "false",
+    "allow_rebase_merge": "false",
+    "allow_auto_merge": "true",
+    "delete_branch_on_merge": "true",
+}
+
+
+class Failed(Exception):
+    pass
+
+
+def gh(*args, stdin=None):
+    out = subprocess.run(["gh", *args], cwd=ROOT, input=stdin, capture_output=True,
+                         text=True)
+    if out.returncode != 0:
+        raise Failed(f"`gh {' '.join(args)}` failed: {out.stderr.strip()}")
+    return out.stdout
+
+
+def main(argv):
+    if argv not in ([], ["--yes"]):
+        print("usage: scripts/apply-ruleset [--yes]", file=sys.stderr)
+        return 2
+    act = argv == ["--yes"]
+    try:
+        ruleset = json.loads(RULESET.read_text())
+        repo = json.loads(gh("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
+        existing = [r for r in json.loads(gh("api", f"repos/{repo}/rulesets"))
+                    if r.get("name") == ruleset["name"]]
+        settings = [f"{k}={v}" for k, v in SETTINGS.items()]
+        if existing:
+            rid = existing[0]["id"]
+            plan = (f"update ruleset {ruleset['name']!r} (id {rid})", "PUT",
+                    f"repos/{repo}/rulesets/{rid}")
+        else:
+            plan = (f"create ruleset {ruleset['name']!r}", "POST", f"repos/{repo}/rulesets")
+        print(f"On GitHub repo {repo} it will:")
+        print(f"  1. set repo settings: {', '.join(settings)}")
+        print(f"  2. {plan[0]} from {RULESET.relative_to(ROOT)}: squash only, required "
+              "status check 'check' (strict: up to date with main), no bypass, no "
+              "deletion or force-push of main")
+        if not act:
+            print("Nothing changed. Re-run with --yes to apply.")
+            return 0
+        gh("api", "--method", "PATCH", f"repos/{repo}",
+           *(arg for s in settings for arg in ("-F", s)))
+        print("  done: repo settings")
+        gh("api", "--method", plan[1], plan[2], "--input", "-", stdin=json.dumps(ruleset))
+        print(f"  done: {plan[0]}")
+    except (Failed, OSError, ValueError, KeyError) as why:
+        print(f"apply-ruleset: {why}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,469 @@
+"""What the hooks and the merge scripts share: the git workflow, as code.
+
+Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr and
+scripts/squash-ticket import it from this directory. Rules it encodes are the Branch
+rules in docs/agents/issue-tracker.md:
+
+- ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
+  spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
+- each lives in a worktree at `.claude/worktrees/<branch>`; the main checkout stays on
+  main;
+- a branch is *finished* (assess()) when its PR has merged, when it is a ticket (an
+  issue with a parent spec) whose issue is closed, or when it is a review branch whose
+  spec issue is closed or whose spec branch's PR has merged. A finished branch is never
+  pushed again (git_guardrails.py) and its worktree is pruned (catch_up()).
+
+catch_up() is the one catch-up: the SessionStart hook runs it for PRs merged in the
+web UI, and scripts/merge-pr runs it once its PR has merged.
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from typing import NamedTuple, Optional
+
+MAIN = "main"
+RULES = "Branch rules in docs/agents/issue-tracker.md"
+WORKTREES = os.path.join(".claude", "worktrees")
+# Set inside a git hook; they would point every git call at the wrong repo.
+GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
+           "GIT_OBJECT_DIRECTORY")
+# ignored paths that are only build or install output, so removing them loses nothing
+CACHES = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "node_modules",
+          ".venv")
+# the commit status merge-pr --local-green posts; the ruleset requires it
+CHECK_CONTEXT = "check"
+
+
+def clean_git_env():
+    for var in GIT_ENV:
+        os.environ.pop(var, None)
+
+
+# --- processes -------------------------------------------------------------------
+
+def run(argv, cwd, timeout=None):
+    """Run argv in cwd; return (returncode, stdout, stderr). On timeout kill its whole
+    process group and return returncode None; one that can't start returns 127."""
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                errors="replace", start_new_session=True)
+    except OSError as e:
+        return 127, "", str(e)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return None, "", ""
+    return proc.returncode, out, err
+
+
+def git(cwd, *args, timeout=None):
+    return run(["git", *args], cwd, timeout)
+
+
+def git_out(cwd, *args):
+    """git's stdout, stripped; raise RuntimeError on failure."""
+    code, out, err = git(cwd, *args)
+    if code != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {one_line(err)}")
+    return out.strip()
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def main_checkout(here):
+    """The main checkout of the repo holding here (from any worktree)."""
+    common = git_out(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.dirname(common)
+
+
+def config(here):
+    """The project's .claude/starter.json, read from its main checkout; {} if none."""
+    try:
+        root = main_checkout(here)
+    except (RuntimeError, OSError):
+        return {}
+    try:
+        with open(os.path.join(root, ".claude", "starter.json")) as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def branch_of(directory):
+    code, out, _ = git(directory, "symbolic-ref", "--quiet", "--short", "HEAD", timeout=5)
+    return out.strip() if code == 0 else ""
+
+
+# --- GitHub lookups --------------------------------------------------------------
+
+class Failed(NamedTuple):
+    """A gh lookup that gave no answer, and why."""
+    why: str
+
+
+def look_up(directory, wanted, seconds):
+    """{name: gh's JSON answer, or Failed} for each {name: gh argv} in wanted, all run
+    at once in directory and sharing one deadline of seconds."""
+    deadline = time.monotonic() + seconds
+    procs = {}
+    for name, argv in wanted.items():
+        try:
+            procs[name] = subprocess.Popen(
+                ["gh", *argv], cwd=directory, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                errors="replace", start_new_session=True)
+        except OSError as e:
+            procs[name] = Failed(f"failed: {one_line(e)}")
+    answers = {}
+    for name, proc in procs.items():
+        if isinstance(proc, Failed):
+            answers[name] = proc
+            continue
+        try:
+            out, err = proc.communicate(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            # kill the whole group: a child of gh holding the pipes would keep us waiting
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            answers[name] = Failed(f"stopped at the {seconds}s deadline")
+            continue
+        if proc.returncode != 0:
+            answers[name] = Failed(f"failed: {one_line(err) or 'exit ' + str(proc.returncode)}")
+            continue
+        try:
+            answers[name] = json.loads(out)
+        except ValueError:
+            answers[name] = Failed("failed: gh gave no JSON")
+    return answers
+
+
+# --- finished branches -----------------------------------------------------------
+
+def numbered(prefix, branch):
+    """(n, is_review) for <prefix>-<n> or <prefix>-<n>-review, else None."""
+    if not prefix:
+        return None
+    m = re.fullmatch(rf"{re.escape(prefix)}-(\d+)(-review)?", branch)
+    return (m.group(1), bool(m.group(2))) if m else None
+
+
+def guarded(prefix, branch):
+    """Whether branch is a ticket branch of this project (<prefix>-*)."""
+    return bool(prefix) and branch.startswith(f"{prefix}-")
+
+
+def lookups(prefix, branch, issues=True):
+    """{name: gh argv} of what assess() needs for branch. issues=False (a local
+    tracker) skips the issue lookups: only the branch's PR can finish it."""
+    found = {"prs": ["pr", "list", "--head", branch, "--state", "all",
+                     "--json", "number,state,url,headRefOid"]}
+    parts = numbered(prefix, branch)
+    if parts and issues:
+        n, review = parts
+        found["issue"] = ["issue", "view", n, "--json", "number,state,parent"]
+        if review:
+            found["spec prs"] = ["pr", "list", "--head", f"{prefix}-{n}", "--state",
+                                 "merged", "--json", "number,url"]
+    return found
+
+
+class Holder(NamedTuple):
+    name: str  # as output names it, e.g. "origin/XX-17"
+    ref: str
+
+
+class Finished(NamedTuple):
+    signal: str  # e.g. "PR #12 merged"
+    why: str  # for a block reason, e.g. "its PR #12 has merged (<url>)"
+    reopen: Optional[str]  # the issue to reopen instead, if any
+    by_pr: bool  # finished by its own merged PR
+    holders: list  # Holders its commits may have landed on
+
+
+class Unknown(Exception):
+    """A lookup the decision needs gave no answer."""
+
+
+MAIN_HOLDER = Holder(f"origin/{MAIN}", f"refs/remotes/origin/{MAIN}")
+
+
+def assess(prefix, branch, answers):
+    """Finished if branch is finished, else a str saying why not. answers holds
+    look_up()'s answers to lookups(prefix, branch); raise Unknown naming a needed one
+    that failed."""
+    def answer(name, what):
+        got = answers.get(name)
+        if got is None:
+            return None
+        if isinstance(got, Failed):
+            raise Unknown(f"looking up {what} {got.why}")
+        return got
+
+    prs = answer("prs", "its PR")
+    opened = [p for p in prs if p.get("state") == "OPEN"]
+    if opened:
+        return f"PR #{opened[0].get('number')} is open"
+    merged = sorted((p for p in prs if p.get("state") == "MERGED"),
+                    key=lambda p: p.get("number") or 0)
+    if merged:
+        pr = merged[-1]
+        head = pr.get("headRefOid") or ""
+        held = [Holder("the PR's head", head)] if head else []
+        return Finished(f"PR #{pr.get('number')} merged",
+                        f"its PR #{pr.get('number')} has merged ({pr.get('url')})",
+                        None, True, held + [MAIN_HOLDER])
+    why_not = f"PR #{prs[0].get('number')} is {str(prs[0].get('state')).lower()}" \
+        if prs else "no PR"
+    parts = numbered(prefix, branch)
+    issue = answer("issue", f"issue #{parts[0]}") if parts else None
+    if issue is None:
+        return why_not
+    n, review = parts
+    if review:
+        spec = n
+    elif issue.get("parent"):
+        spec = str(issue["parent"]["number"])
+    else:
+        return why_not  # a spec, or an issue with no spec: its PR alone decides
+    holders = [Holder(f"origin/{prefix}-{spec}", f"refs/remotes/origin/{prefix}-{spec}"),
+               MAIN_HOLDER]
+    if issue.get("state") == "CLOSED":
+        return Finished(f"issue #{n} closed", f"issue #{n} is closed", n, False, holders)
+    if review:
+        spec_prs = answer("spec prs", f"{prefix}-{spec}'s PR")
+        if spec_prs:
+            pr = spec_prs[0]
+            return Finished(f"{prefix}-{spec}'s PR #{pr.get('number')} merged",
+                            f"{prefix}-{spec}'s PR #{pr.get('number')} has merged "
+                            f"({pr.get('url')})", None, False, holders)
+    return f"{why_not}, and issue #{n} is open"
+
+
+# --- catch-up --------------------------------------------------------------------
+
+def fast_forward(main, seconds):
+    """Fetch origin and fast-forward main if it safely can; return what happened."""
+    if git(main, "remote", "get-url", "origin")[0] != 0:
+        return "no origin remote yet; nothing to catch up"
+    code, _, err = git(main, "fetch", "--quiet", "origin", timeout=seconds)
+    if code is None:
+        return f"not fast-forwarded: fetching origin stopped at the {seconds}s deadline"
+    if code != 0:
+        return f"not fast-forwarded: fetching origin failed: {one_line(err)}"
+    target = git_out(main, "rev-parse", f"refs/remotes/origin/{MAIN}")
+    branch = branch_of(main)
+    if not branch:
+        return "not fast-forwarded: the main checkout has no branch checked out"
+    if branch != MAIN:
+        return f"not fast-forwarded: the main checkout is on {branch}, not {MAIN}"
+    changes = git_out(main, "status", "--porcelain", "--untracked-files=no").splitlines()
+    if changes:
+        listed = ", ".join(c.strip() for c in changes)
+        return f"not fast-forwarded: the main checkout has uncommitted changes: {listed}"
+    if git_out(main, "rev-parse", f"refs/heads/{MAIN}") == target:
+        return f"up to date with origin/{MAIN} at {target[:7]}"
+    ahead = git_out(main, "rev-list", "--abbrev-commit", f"refs/heads/{MAIN}",
+                    "--not", target)
+    if ahead:
+        return (f"not fast-forwarded: {MAIN} has commits origin/{MAIN} lacks: "
+                f"{', '.join(ahead.split())}")
+    git_out(main, "merge", "--ff-only", "--quiet", target)
+    return f"fast-forwarded to origin/{MAIN} at {target[:7]}"
+
+
+def worktrees(main, prefix):
+    """(path, branch) of each worktree under .claude/worktrees on a <prefix>-* branch."""
+    root = os.path.realpath(os.path.join(main, WORKTREES))
+    found, path = [], None
+    for line in git_out(main, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line.startswith("branch refs/heads/"):
+            branch = line[len("branch refs/heads/"):]
+            if guarded(prefix, branch) and \
+                    os.path.dirname(os.path.realpath(path)) == root:
+                found.append((path, branch))
+    return found
+
+
+def within(directory, path):
+    return path == directory or path.startswith(directory + os.sep)
+
+
+def working_in(directory):
+    """'pid <n> (<name>)' of each other process whose working directory is in
+    directory. Reads /proc; where there is none (macOS) it finds none."""
+    found = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return found
+    for pid in pids:
+        if int(pid) == os.getpid():
+            continue
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+        except OSError:
+            continue  # gone, or not ours to read
+        if within(directory, cwd):
+            found.append(f"pid {pid} ({name})")
+    return found
+
+
+def regenerable(line):
+    """Whether a `git status --porcelain --ignored=matching` line is ignored build or
+    install output, which removing a worktree loses nothing by deleting."""
+    path = line[3:].rstrip("/")
+    return line.startswith("!! ") and (path.endswith(".pyc") or any(
+        part in CACHES or part.endswith(".egg-info") for part in path.split("/")))
+
+
+def changes(path, untracked_all=False):
+    """Uncommitted changes, untracked and ignored files in path, but not build output."""
+    extra = ["--untracked-files=all"] if untracked_all else []
+    # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
+    return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
+                                     "--porcelain", "--ignored=matching",
+                                     *extra).splitlines()
+            if not regenerable(line)]
+
+
+def is_commit(main, ref):
+    return bool(ref) and git(main, "cat-file", "-e", f"{ref}^{{commit}}")[0] == 0
+
+
+def holds_content(main, holder, branch):
+    """Whether merging branch into holder changes nothing (as after a squash merge);
+    None when that merge conflicts, so it can't tell."""
+    code, out, err = git(main, "merge-tree", "--write-tree", holder, f"refs/heads/{branch}")
+    if code == 1:
+        return None
+    if code != 0:
+        raise RuntimeError(f"git merge-tree {holder} {branch}: {one_line(err)}")
+    return out.split()[:1] == [git_out(main, "rev-parse", f"{holder}^{{tree}}")]
+
+
+def prune_one(main, here, path, branch, done):
+    """Remove path's worktree and branch, finished by done, unless that loses work."""
+    dirty = changes(path)
+    if dirty:
+        listed = ", ".join(c.strip() for c in dirty)
+        return f"kept: {done.signal}, but it has uncommitted changes: {listed}"
+    holders = [h for h in done.holders if is_commit(main, h.ref)]
+    unheld = git_out(main, "rev-list", "--abbrev-commit", f"refs/heads/{branch}",
+                     "--not", *(h.ref for h in holders))
+    held = {h.name: holds_content(main, h.ref, branch) for h in holders} if unheld else {}
+    if unheld and True not in held.values():
+        conflicted = [name for name, holds in held.items() if holds is None]
+        if conflicted:
+            return (f"kept: {done.signal}, but merging it into {' or '.join(conflicted)} "
+                    "conflicts, so it can't confirm its commits landed. If its work is "
+                    f"in, remove it by hand: git worktree remove {path} && "
+                    f"git branch -D {branch}")
+        names = [h.name for h in done.holders]
+        where = f"neither {' nor '.join(names)}" if len(names) > 1 else f"not {names[0]}"
+        return (f"kept: {done.signal}, but it has unpushed commits, in {where}: "
+                f"{', '.join(unheld.split())}")
+    directory = os.path.realpath(path)
+    if within(directory, os.path.realpath(here)):
+        return f"kept: {done.signal}, but you are inside it"
+    running = working_in(directory)
+    if running:
+        return (f"kept: {done.signal}, but a running process is working in it: "
+                f"{', '.join(running)}")
+    git_out(main, "worktree", "remove", path)
+    git_out(main, "branch", "--quiet", "-D", branch)
+    return f"removed worktree and branch: {done.signal}"
+
+
+def catch_up(here, seconds):
+    """Fetch origin, fast-forward main in the main checkout when nothing can be lost,
+    then prune finished <prefix>-* worktrees under .claude/worktrees. The fetch and the
+    GitHub lookups share seconds. Returns one line per step: main, then each worktree.
+    Never changes a ref other than main and the pruned branches."""
+    started = time.monotonic()
+
+    def left():
+        return max(0.0, seconds - (time.monotonic() - started))
+
+    main = main_checkout(here)
+    settings = config(here)
+    prefix = settings.get("prefix")
+    lines = []
+    try:
+        lines.append("main: " + fast_forward(main, seconds))
+    except Exception as e:
+        lines.append(f"main: not fast-forwarded: {one_line(e)}")
+    if not prefix:
+        lines.append("worktrees: none pruned: .claude/starter.json names no ticket prefix")
+        return lines
+    trees = worktrees(main, prefix)
+    issues = settings.get("tracker") != "local"
+    wanted = {(branch, name): argv for _, branch in trees
+              for name, argv in lookups(prefix, branch, issues).items()}
+    answers = look_up(main, wanted, left()) if wanted else {}
+    for path, branch in trees:
+        mine = {name: a for (b, name), a in answers.items() if b == branch}
+        try:
+            done = assess(prefix, branch, mine)
+            if isinstance(done, str):
+                lines.append(f"{branch}: left alone: {done}")
+            else:
+                lines.append(f"{branch}: " + prune_one(main, here, path, branch, done))
+        except Unknown as e:
+            lines.append(f"{branch}: left alone: {e}")
+        except Exception as e:
+            lines.append(f"{branch}: kept: {one_line(e)}")
+    return lines
+
+
+# --- local green -----------------------------------------------------------------
+
+def check_locally(main, sha, say=print):
+    """Run scripts/setup (if any) then scripts/check on commit sha, in a throwaway
+    worktree; return whether both passed. Their output goes to this process's."""
+    tmp = tempfile.mkdtemp(prefix="local-green-")
+    path = os.path.join(tmp, "tree")
+    try:
+        git_out(main, "worktree", "add", "--quiet", "--detach", path, sha)
+        for step in ("scripts/setup", "scripts/check"):
+            exe = os.path.join(path, step)
+            if not os.path.exists(exe):
+                if step == "scripts/check":
+                    say(f"local green: {sha[:12]} has no scripts/check")
+                    return False
+                continue
+            say(f"local green: running {step} on {sha[:12]}")
+            if subprocess.run([exe], cwd=path).returncode != 0:
+                say(f"local green: {step} failed on {sha[:12]}")
+                return False
+        return True
+    finally:
+        git(main, "worktree", "remove", "--force", path)
+        shutil.rmtree(tmp, ignore_errors=True)
+        git(main, "worktree", "prune")
+
+
+def post_check_status(main, sha, why):
+    """Post commit status `check` = success on sha; return None, or why it failed."""
+    code, out, err = run(["gh", "api", "--method", "POST",
+                          f"repos/{{owner}}/{{repo}}/statuses/{sha}",
+                          "-f", "state=success", "-f", f"context={CHECK_CONTEXT}",
+                          "-f", f"description={why}"], main, timeout=60)
+    if code != 0:
+        return one_line(err or out) or "gh api timed out"
+    return None

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Confirm formatting. Format with `pnpm exec prettier . --write` right before
+# committing, never mid-task.
+set -eu
+cd "$(dirname "$0")/../.."
+exec pnpm exec prettier . --check

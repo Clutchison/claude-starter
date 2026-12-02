@@ -40,7 +40,7 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
 A project records what it was built from in `.claude/starter.json`:
 
 ```json
-{"source": "/home/skhutch/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
+{"source": "~/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
 ```
 
 ## Working here

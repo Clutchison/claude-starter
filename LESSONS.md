@@ -162,7 +162,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** user `CLAUDE.md`. Doc only.
 
 ### Private folders are gitignored and never sent to external services
-- **Origin:** sean_jobhunt_2027 `CLAUDE.md` (`applications/`, `contacts/`).
+- **Origin:** a personal planning repo's `CLAUDE.md`.
 - **Enforced:** per project `.gitignore`; doc only.
 
 ### Data folders hold data only: no tooling in a synced folder, edits on explicit request, formatting and line endings preserved
@@ -193,7 +193,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Every grilling question carries a recommendation worded so "yes" accepts it
 - **Why:** The user accepts most recommendations and engages on exceptions.
 - **Origin:** horse-whisperer and claude-starter sessions.
-- **Enforced:** user memory (`~/.claude/projects/-home-skhutch-code/memory/grilling-recommended-answers.md`); the `grilling` skill's format.
+- **Enforced:** user memory (`grilling-recommended-answers`); the `grilling` skill's format.
 
 ### Commits in data/vault projects may skip the ask; code projects ask
 - **Origin:** obsidian `CLAUDE.md` (vault changes committed without asking).

@@ -10,13 +10,21 @@ A **retro** looks back at a session, or at a spec after it merges, for what to c
 
 ### 1. Pin the input
 
-The input is whatever the user named: a session (a log under `~/.claude/projects/`), or a spec (the spec issue, its tickets' hand-backs and the review PR, plus the sessions that built it). Default to the current session. Resolve each piece to a path, issue number or PR number now, so a missing log fails here and not inside two subagents.
+The input is whatever the user named: a session, or a spec (the spec issue, its tickets' hand-backs and the review PR, plus the sessions that built it). Default to the current session. The subagents start with fresh context and cannot see this conversation, so every session goes to them as a log path.
 
-Done when every piece of the input is a concrete reference both subagents can open.
+Session logs live in `~/.claude/projects/<slug>*/`, where `<slug>` is the project's absolute path with every character other than a letter or digit replaced by `-` (`/home/me/code/app` → `-home-me-code-app`). The `*` takes in the project's worktrees, whose folders share that prefix. Each session is a `<id>.jsonl` file; the subagents it started, implementers included, are `<id>/subagents/*.jsonl`.
+
+- **The current session**: the newest `.jsonl` under those folders that contains this `/retro-for-spec` invocation (`grep -l`, then the newest by modification time). Up to four agents share this machine, so the newest file alone can be another agent's.
+- **A spec**: every `.jsonl` under those folders, main logs and `subagents/` alike, that mentions the spec branch `<PREFIX>-<spec>` or any of its tickets' branches, each as a whole word so `ON-1` misses `ON-12` (`grep -rlw`; `prefix` in `.claude/starter.json`; the tickets are the spec issue's sub-issues). Also resolve the spec issue, each ticket's hand-back comment, and the review PR to their numbers.
+- **A session the user named**: its log path.
+
+Resolve everything now, so a missing log fails here and not inside two subagents.
+
+Done when every piece of the input is a log path, issue number or PR number both subagents can open.
 
 ### 2. Run both halves in parallel
 
-Start two subagents in one message, each with a fresh context window and the input from step 1:
+Start two `general-purpose` subagents in one message (each needs Bash, `gh` and the Skill tool), each with a fresh context window and the full list from step 1. They read the logs themselves, in full:
 
 - **Retro**: read `.claude/skills/retro/SKILL.md` and follow it through presenting candidates.
 - **Standards**: read `.claude/skills/coding-standards/SKILL.md` and follow its _Harvest_ branch through the table.

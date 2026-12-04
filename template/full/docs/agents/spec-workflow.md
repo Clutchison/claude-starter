@@ -30,7 +30,7 @@ main
 5. **Squash each ticket in**, as the orchestrator, from the main checkout: `scripts/squash-ticket <ticket>`. It refuses unless CI's newest run on the ticket branch's exact tip is a finished pass, squashes the branch into the spec branch as one commit, runs `scripts/check`, pushes, comments the squash on the ticket and closes it. Read the hand-back first (**Squashing into the spec branch** in `implementing.md`). Each squash can open new frontier tickets: back to step 4.
 6. **Review** once every ticket is in: `/code-review` on `<PREFIX>-<spec>` against `main`, all three axes (Standards, Spec, Correctness). One fresh implementer fixes the findings on `<PREFIX>-<spec>-review`, cut from the spec tip like a ticket branch; squash it in with `scripts/squash-ticket --review <spec>`. Details: **Review before the PR to `main`** in `implementing.md`.
 7. **PR.** Write the review summary into the PR body, mark it ready, and wait for its CI. Merge only as **Branch rules** say: when the user says so, through `scripts/merge-pr <PR>`.
-8. **Retro.** After the merge, run `/retro` (**Retro** in `implementing.md`). A spec isn't finished until its retro has run.
+8. **Retro.** After the merge, run `/retro-for-spec` (**Retro** in `implementing.md`). A spec isn't finished until its retro has run, unless it is a retro's own spec and the user skips it.
 
 ## Keeping branches current
 

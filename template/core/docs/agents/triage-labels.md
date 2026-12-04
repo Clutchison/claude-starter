@@ -13,4 +13,4 @@ The skills speak of five triage roles; this tracker uses the role names as its l
 Two more labels, outside the triage roles:
 
 - **`spec`**: a parent issue written by `/to-spec`. Its sub-issues are its tickets. Specs sit side by side, never one inside another.
-- **`lesson`**: a rule learned in a real project that would help every project. Filed on the claude-starter repo, not this one, by `/retro`; claude-starter turns each into a change to the template.
+- **`lesson`**: a rule learned in a real project that would help every project. Filed on the claude-starter repo, not this one, by `/retro` or by a ticket of a `/retro-for-spec` spec; claude-starter turns each into a change to the template.

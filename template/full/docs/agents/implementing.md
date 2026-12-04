@@ -60,11 +60,12 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 
 ## Retro
 
-- **After the spec's PR merges, run `/retro`** on the spec's sessions, then `/coding-standards` in harvest mode on the spec, its hand-backs and the review.
+- **After the spec's PR merges, run `/retro-for-spec`** on the spec, its sessions, its hand-backs and the review. It runs `/retro` and the `/coding-standards` harvest together and writes nothing; the user strikes rows, then runs `/to-spec`, and that spec carries every accepted lesson.
+- **A spec whose Further Notes say "Source: `/retro-for-spec`"** is a retro's own spec: ask the user whether to run its retro. Every other spec's retro is required.
 - **Each lesson the user accepts lands in one place:**
   - a judgement call about code: `CODING_STANDARDS.md`, through `/coding-standards`;
   - a rule about writing tickets, building, squashing or reviewing in this project: a project-owned doc, or upstream when it is in a managed file;
-  - a rule that would help every project: a `lesson` issue on claude-starter (the retro skill files it);
+  - a rule that would help every project: a `lesson` issue on claude-starter, filed by one ticket of the retro's spec;
   - a mechanical check, a tool or a fix: its own small ticket.
 - **The retro's edits reach `main` like any change**, on their own branch and PR (**Branch rules**).
 - **Every few specs, the retro adds a repo-wide sweep** for duplication and shallow modules (`/improve-codebase-architecture`), filed as tickets.

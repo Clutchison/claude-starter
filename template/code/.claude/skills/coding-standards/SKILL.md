@@ -9,7 +9,7 @@ disable-model-invocation: true
 Pick the branch from what the user asked:
 
 - **Edit**: they named a rule to add, change or remove. Run it through _The filter_, then _Writing a rule_.
-- **Harvest**: they invoked this at the end of a session or a spec's `/retro`, or asked what a session taught. Run _Harvest_.
+- **Harvest**: they invoked this at the end of a session or a spec's retro, or asked what a session taught. Run _Harvest_.
 - **Audit**: they asked to prune, tidy or check the file as a whole. Run _Audit_.
 
 If the file is missing, create it first from _Skeleton_, then carry on with the branch.

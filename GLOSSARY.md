@@ -48,6 +48,10 @@ _Avoid_: installed skill, third-party skill
 
 ## Work
 
+**Retro**:
+A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.
+_Avoid_: review, post-mortem
+
 **Spec branch**:
 The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.
 _Avoid_: feature branch, epic branch

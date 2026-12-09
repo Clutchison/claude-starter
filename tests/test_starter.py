@@ -162,6 +162,11 @@ class StarterTest(unittest.TestCase):
         finally:
             os.environ["HOME"] = old
 
+    def test_bytecode_in_the_template_is_not_copied(self):
+        write(self.src / "template/code/scripts/tests/__pycache__/t.cpython-310.pyc", "x")
+        self.new("--code")
+        self.assertFalse((self.proj / "scripts/tests/__pycache__").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

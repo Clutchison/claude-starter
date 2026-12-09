@@ -56,7 +56,9 @@ def walk(root: Path):
         dp = Path(dirpath)
         # symlinked dirs (e.g. .claude/skills/x) are yielded as entries, not descended
         for d in list(dirnames):
-            if (dp / d).is_symlink():
+            if d == "__pycache__":  # bytecode from running the layer's tests here
+                dirnames.remove(d)
+            elif (dp / d).is_symlink():
                 dirnames.remove(d)
                 filenames.append(d)
         for f in filenames:

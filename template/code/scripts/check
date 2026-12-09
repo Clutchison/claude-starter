@@ -8,6 +8,8 @@
 #
 # Steps: 00-29 code layer, 30-49 full, 50-79 overlays, 80-99 the project's own.
 # A non-executable file there fails the check: a lost mode bit would skip it.
+# A step named in `skip_checks` in .claude/starter.json is skipped, and says so; use it
+# only for a managed step that cannot fit the project (a project-owned step is deleted).
 
 # A git hook runs with these set; left set they point every git call at the wrong repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -15,10 +17,20 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$root" || exit 1
 
+# One step name per line; none when there is no manifest or no skip_checks.
+skips=$(python3 -c 'import json,sys
+try: m=json.load(open(".claude/starter.json"))
+except FileNotFoundError: sys.exit()
+print("\n".join(m.get("skip_checks", [])))') || exit 1
+
 failed=""
 for step in scripts/check.d/*; do
 	[ -e "$step" ] || continue # an empty dir leaves the glob unexpanded
 	name=${step##*/}
+	if printf '%s\n' "$skips" | grep -qxF -- "$name"; then
+		echo "==> $name: skipped (skip_checks in .claude/starter.json)"
+		continue
+	fi
 	if [ ! -f "$step" ] || [ ! -x "$step" ]; then
 		echo "==> $name: not an executable file" >&2
 		failed="$failed $name"

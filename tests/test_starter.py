@@ -36,6 +36,7 @@ def make_source(root: Path) -> Path:
     os.symlink("../../.agents/skills/tdd", t / "core/.claude/skills/tdd")
     write(t / "code/scripts/check", "#!/bin/sh\n", 0o755)
     write(t / "code/.githooks/pre-commit", "#!/bin/sh\n", 0o755)
+    write(t / "code/.github/workflows/check.yml", "name: check")
     write(t / "code/_fragments/CLAUDE.md", "code rules")
     write(t / "code/_fragments/settings.json", json.dumps({"permissions": {"allow": ["A", "B"]}, "hooks": {"x": 1}}))
     write(t / "full/docs/agents/spec-workflow.md", "spec")
@@ -128,6 +129,38 @@ class StarterTest(unittest.TestCase):
         rc = starter.main(["new", str(self.proj), "--project", "d", "--prefix", "D",
                            "--source", str(self.src)])
         self.assertEqual(rc, 1)
+
+    def set_manifest(self, **changes):
+        m = self.proj / ".claude/starter.json"
+        m.write_text(json.dumps(dict(json.loads(m.read_text()), **changes)))
+
+    def test_ci_own_drops_the_starter_workflow_and_keeps_the_projects(self):
+        self.new("--code")
+        ci = self.proj / ".github/workflows/check.yml"
+        self.assertTrue(ci.exists())
+        self.set_manifest(ci="own")
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        self.assertFalse(ci.exists())
+        write(self.proj / ".github/workflows/ci.yml", "the project's own")
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        self.assertFalse(ci.exists())
+        self.assertTrue((self.proj / ".github/workflows/ci.yml").exists())
+        cfg = json.loads((self.proj / ".claude/starter.json").read_text())
+        self.assertEqual(cfg["ci"], "own")
+        self.assertNotIn(".github/workflows/check.yml", cfg["managed"])
+
+    def test_update_expands_a_tilde_in_the_manifest_source(self):
+        self.new("--code")
+        home = self.tmp / "home"
+        home.mkdir()
+        os.symlink(self.src, home / "starter")
+        self.set_manifest(source="~/starter")
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        finally:
+            os.environ["HOME"] = old
 
 
 if __name__ == "__main__":

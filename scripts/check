@@ -13,5 +13,5 @@ step "JSON parses" sh -c 'find template user -name "*.json" -not -path "*/.agent
 if command -v shellcheck >/dev/null; then sc=shellcheck
 else sc="uvx --from shellcheck-py==0.10.0.1 shellcheck"; fi
 # shellcheck disable=SC2086
-step "shellcheck" sh -c "grep -rlE '^#!/bin/(ba)?sh' scripts user template --exclude-dir=.agents | xargs -r $sc"
+step "shellcheck" sh -c "grep -rlE '^#!/bin/(ba)?sh' scripts user template --exclude-dir=.agents --exclude-dir=__pycache__ | xargs -r $sc"
 exit $fail

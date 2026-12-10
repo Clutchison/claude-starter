@@ -43,6 +43,13 @@ A project records what it was built from in `.claude/starter.json`:
 {"source": "~/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
 ```
 
+Two optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
+
+- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status.
+- `"skip_checks": ["25-glossary-avoid"]`: `scripts/check` skips these managed `check.d` steps by exact name and prints that it did. A project-owned step is deleted instead of skipped.
+
+Adopting an existing repo: there is no `adopt` command. Add the `CLAUDE.md` markers, write `.claude/starter.json` by hand (`"managed": []`), then run `bin/starter upgrade`; it seeds only files that are absent, but overwrites every managed file, so first move what the project changed in a managed file into a file of its own.
+
 ## Working here
 
 - Run `scripts/check` before every push.

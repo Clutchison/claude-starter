@@ -23,6 +23,7 @@ from pathlib import Path
 STARTER = Path(__file__).resolve().parent.parent
 TEMPLATE = STARTER / "template"
 MANIFEST = ".claude/starter.json"
+STARTER_CI = Path(".github/workflows/check.yml")  # skipped when the manifest says "ci": "own"
 SPECIAL = {"_fragments", "_seed", "_tracker"}
 SKILLS = Path(".agents/skills")
 CLAUDE_BEGIN, CLAUDE_END = "<!-- starter:begin -->", "<!-- starter:end -->"
@@ -55,7 +56,9 @@ def walk(root: Path):
         dp = Path(dirpath)
         # symlinked dirs (e.g. .claude/skills/x) are yielded as entries, not descended
         for d in list(dirnames):
-            if (dp / d).is_symlink():
+            if d == "__pycache__":  # bytecode from running the layer's tests here
+                dirnames.remove(d)
+            elif (dp / d).is_symlink():
                 dirnames.remove(d)
                 filenames.append(d)
         for f in filenames:
@@ -149,6 +152,8 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
 
     for layer in layers:
         for src, rel in plain_files(layer, template, cfg["tracker"]):
+            if cfg.get("ci") == "own" and rel == STARTER_CI:
+                continue  # the project keeps its own CI, whose required job is named `check`
             copy_entry(src, root / rel)
             managed.append(str(rel))
         seed_dir = layer / "_seed"
@@ -213,6 +218,10 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
     return cfg
 
 
+def source_dir(a, cfg: dict) -> Path:
+    return Path(a.source or cfg["source"]).expanduser().resolve()
+
+
 def load(root: Path) -> dict:
     m = root / MANIFEST
     if not m.exists():
@@ -246,8 +255,7 @@ def cmd_new(a) -> dict:
 def cmd_update(a) -> dict:
     root = Path(a.root).resolve()
     cfg = load(root)
-    source = Path(a.source or cfg["source"]).resolve()
-    return build(root, cfg, source, seed="none")
+    return build(root, cfg, source_dir(a, cfg), seed="none")
 
 
 def cmd_upgrade(a) -> dict:
@@ -265,8 +273,7 @@ def cmd_upgrade(a) -> dict:
             cfg["overlays"].append(o)
     if a.tracker:
         cfg["tracker"] = a.tracker
-    source = Path(a.source or cfg["source"]).resolve()
-    out = build(root, cfg, source, seed="absent")
+    out = build(root, cfg, source_dir(a, cfg), seed="absent")
     if "code" in out["layers"] and (root / ".githooks").is_dir():
         subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=False)
     return out

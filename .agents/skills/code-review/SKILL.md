@@ -19,6 +19,8 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
+When the caller also names a ref to review (a branch such as `origin/<PREFIX>-<ticket>`), review by ref from where you are, and use these instead of the commands below: the diff is `git diff <fixed-point>...<ref>`, with no untracked files, since a ref has none; list the commits with `git log <fixed-point>..<ref> --oneline`; confirm both refs resolve (`git rev-parse <fixed-point>` and `git rev-parse <ref>`). Read every file with `git show <ref>:<path>`, not from the working tree. Never check the ref out, and never run anything in the reviewed branch's worktree: its implementer may still be working there. In step 4, pass these by-ref commands and the `git show` rule to every sub-agent, in place of the commands below.
+
 The diff is `git diff --merge-base <fixed-point>` plus the untracked files (`git ls-files --others --exclude-standard`). List the commits with `git log <fixed-point>..HEAD --oneline`.
 
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside three parallel sub-agents.

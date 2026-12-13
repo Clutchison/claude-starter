@@ -73,7 +73,8 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 
 ## Review before the PR to `main`
 
-- **Run `/code-review` on the whole spec** (spec branch against `main`) before marking the PR ready, all three axes: Standards, Spec, Correctness. The Spec reviewer gets the spec issue's comments, so recorded decisions and deferrals count.
+- **Run `/code-review` on the whole spec** before marking the PR ready, all three axes: Standards, Spec, Correctness. The Spec reviewer gets the spec issue's comments, so recorded decisions and deferrals count.
+- **Review by ref, from the main checkout**: run `git fetch origin`, then give `/code-review` the fixed point `origin/main` and the ref `origin/<PREFIX>-<spec>`, so the diff, the commit list and every file read go through the ref (`git show origin/<PREFIX>-<spec>:<path>`). Never check the spec branch out, and never review in the spec worktree.
 - **Post a numbered fix list on the spec issue** before starting the fixer: each finding with its axis, then a "Not to fix" section with the reason for each declined finding.
 - **One fresh implementer fixes the whole list** on `<PREFIX>-<spec>-review`, via the brief's review-fix variant, and posts its hand-back on the spec issue citing one list item per fix.
 - **A real finding outside the spec's scope is filed** (`--label needs-triage`) before the PR is marked ready, and linked from the PR body. A finding that is wrong is answered in the PR body, not fixed.

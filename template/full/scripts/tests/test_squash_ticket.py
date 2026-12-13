@@ -149,6 +149,30 @@ class Refusals(SquashTicket):
         self.refused(self.squash("21"), "uncommitted changes", "stray.txt")
 
 
+class Labels(SquashTicket):
+    """#9: a bug filed with --label needs-triage needs that label on the tracker."""
+
+    def setUp(self):
+        super().setUp()
+        self.s.install("docs/agents/triage-labels.md")
+        self.s.git("merge", "--quiet", "main", cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+
+    def test_refuses_early_naming_the_missing_labels_and_the_fix(self):
+        self.s.set_gh(labels=["ready-for-agent", "ready-for-human", "wontfix", "spec"])
+        before = self.state()
+        out = self.squash("21")
+        self.refused(out, "needs-triage", "needs-info", "scripts/apply-ruleset --yes")
+        self.assertEqual(self.state(), before)
+        self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
+
+    def test_squashes_when_every_label_exists(self):
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+
 
 # scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails
 # unless what is installed matches deps.txt, as tsc fails on a stale node_modules.

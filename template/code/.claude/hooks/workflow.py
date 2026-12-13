@@ -19,6 +19,8 @@ web UI, and scripts/merge-pr runs it once its PR has merged.
 set_up() is the one way a script sets up a worktree it is about to check or leave
 checked out (scripts/setup, as CI runs it before scripts/check).
 
+triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
+
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
 can be regenerable, so a listed name never hides a file git would commit.
@@ -109,6 +111,23 @@ def config(here):
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")
+_LABEL_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*$")
+
+
+def triage_labels(root):
+    """[(label, meaning)] for every row of a table in root's docs/agents/triage-labels.md
+    whose first cell is a backquoted label, in order; None if the doc is absent. The
+    doc is the one list of the tracker's labels: scripts/apply-ruleset creates them and
+    scripts/squash-ticket refuses while one is missing."""
+    try:
+        with open(os.path.join(root, TRIAGE_LABELS)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return [(m.group(1), m.group(2)) for m in map(_LABEL_ROW.match, lines) if m]
 
 
 def branch_of(directory):

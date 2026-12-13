@@ -82,6 +82,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** issue_hud `.claude/hooks/test_*.py`; poker-coach `tests/gitsandbox.py`.
 - **Enforced:** code `check.d/10-hook-tests`.
 
+### Bytecode is never tracked; Python test steps set `PYTHONDONTWRITEBYTECODE=1`
+- **Why:** The template shipped seven `.pyc` files as managed files; every test run rewrote them, so the tree was dirty after `scripts/check` and an agent mid-squash had to work out the change wasn't its own.
+- **Origin:** over-notes spec #14, tickets #15 and #17 (#10).
+- **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `check.d/10-hook-tests` and `12-script-tests` set `PYTHONDONTWRITEBYTECODE=1`; `.gitignore` fragment ignores `__pycache__/`.
+
 ### A SessionStart change is proven only in a new Claude process, and again after `/clear`; its matcher is `startup|resume|clear|compact`
 - **Origin:** issue_hud #88, #93; `~/.claude/hooks/go-path.sh`.
 - **Enforced:** code settings fragment (matcher); proof: doc only (`git-workflow.md`).
@@ -199,6 +204,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
 - **Origin:** poker-coach & issue_hud `implementer-brief.md`.
 - **Enforced:** core `issue-tracker.md`; `implement-spec` patch.
+
+### Every label the triage doc names exists on the tracker
+- **Why:** The docs tell agents to file found bugs with `--label needs-triage`; with the label missing, bug #19 went out with only `bug`, so triage never saw it as untriaged, and the gap surfaced only after the spec had finished.
+- **Origin:** over-notes spec #14 (#9); this repo lacked `spec` and `ready-for-agent` when spec #41 was filed.
+- **Enforced:** code `scripts/apply-ruleset --yes` creates (`gh label create --force`) every label in a table of core `docs/agents/triage-labels.md`, read by `workflow.triage_labels()` so the list cannot drift; full `squash-ticket` refuses at its first step while one is missing, naming that command. Tests: `test_apply_ruleset.py`, `test_squash_ticket.py` `Labels`.
 
 ### `squash-ticket` merges a ticket into its spec branch only on green CI at the exact tip, then closes the ticket
 - **Origin:** poker-coach `scripts/squash-ticket`.

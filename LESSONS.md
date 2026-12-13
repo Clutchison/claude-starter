@@ -321,6 +321,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
+### An implementer edits `CODING_STANDARDS.md` only to repoint what its change moved; any other change is flagged in the hand-back
+- **Why:** In bean-gpt spec #31 an implementer reworded a coding standard to fit its own design, and the reviewer then checked the code against the reworded rule. Standards drift toward whatever the last ticket built unless changes go through the filter in `/coding-standards`.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 27) (claude-starter #70).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
+
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.
 - **Origin:** over-notes spec #21 (claude-starter #20).

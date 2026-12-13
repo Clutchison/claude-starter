@@ -1,0 +1,15 @@
+# Why: Avoid lines held phrases, so the one word that drifted into names passed 25-glossary-avoid.
+# Origin: Clutchison/bean-gpt#16 (retro of bean-gpt spec #1); claude-starter #37.
+
+diff --git a/.agents/skills/domain-modeling/GLOSSARY-FORMAT.md b/.agents/skills/domain-modeling/GLOSSARY-FORMAT.md
+index 09f5f79..c4644fa 100644
+--- a/.agents/skills/domain-modeling/GLOSSARY-FORMAT.md
++++ b/.agents/skills/domain-modeling/GLOSSARY-FORMAT.md
+@@ -25,6 +25,7 @@ _Avoid_: Client, buyer, account
+ ## Rules
+ 
+ - **Be opinionated.** When multiple words exist for the same concept, pick the best one and list the others under `_Avoid_`.
++- **Avoid the single word that drifts.** When one word keeps drifting into names (a synonym for a defined state, a looser word for a defined thing), put that word on the _Avoid_ line on its own, not only the phrase it came in. `scripts/check.d/25-glossary-avoid` fails on each _Avoid_ word in code and Markdown; for a word that is also an external literal you cannot rename, see `docs/agents/domain.md`.
+ - **Keep definitions tight.** One or two sentences max. Define what it IS, not what it does.
+ - **Bold other glossary terms inside a definition.** When a definition mentions another term, write it as `**Order**`, and let the sentence around it say how the two relate.
+ - **Only include terms specific to this project's context.** General programming concepts (timeouts, error types, utility patterns) don't belong even if the project uses them extensively. Before adding a term, ask: is this a concept unique to this context, or a general programming concept? Only the former belongs.

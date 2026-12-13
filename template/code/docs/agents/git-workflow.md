@@ -26,6 +26,13 @@ Never stack work on a red tip, local or CI: fix it on a new branch first.
 
 A heavy suite (browser e2e, real-engine or model tests) goes in `scripts/check.d/ci/` as a CI-only step, named like any other (`90-e2e`), so the pre-commit hook stays fast. `scripts/check` runs those steps after the rest only when `CI` is set, and names each one it skips otherwise. CI sets `CI`, and so does `--local-green`, so both run everything; to run them yourself, `CI=1 scripts/check`. Never guard a step with its own `if [ -z "$CI" ]`: then nothing says it was skipped.
 
+## Workflows that write
+
+A workflow that writes (tags, releases, comments, uploads) keeps its token away from project code, because a job that runs `scripts/setup` or the build runs every dependency's install script:
+
+- Top-level `permissions: {}`, and `persist-credentials: false` on every `actions/checkout` (`check.d/22-workflow-permissions` enforces both once any job grants a `write` scope).
+- Write scope goes only to a job that runs no project code: it downloads the other jobs' artifacts and publishes them. Build and test jobs get `contents: read`. No check can see this part; review does.
+
 ## Waiting on CI
 
 A Bash call is capped at 10 minutes, so every wait is bounded and in the foreground:

@@ -1,42 +1,96 @@
 #!/usr/bin/env python3
-"""Words GLOSSARY.md says to avoid (its `_Avoid_:` lines) appear in no tracked file
-other than docs: *.md, docs/ and vendored skills (.agents/, which aren't ours to
-rename) are skipped. Matches whole words, case-insensitively. No GLOSSARY.md: pass."""
+"""Words GLOSSARY.md says to avoid (its `_Avoid_:` lines) appear in no tracked file,
+Markdown included. Exempt, because they must quote the words: every GLOSSARY.md,
+docs/research/ and the vendored skills (.agents/, .claude/skills/, the skill-patch
+folders). A term matches in any case with its words joined by space, `-`, `_` or
+nothing, at word or identifier boundaries: "Foo bar" matches `FooBar`, `fooBar`,
+`foo-bar`, `FOO_BAR`, but not `food bars`. An entry may name external literals
+(an API field, a library identifier) it does not cover, in backquotes after
+"except": `_Avoid_: foo key (except `x-foo-key`, `FOO_KEY`)`. Text equal to a
+literal (case-sensitive) is skipped. Syntax: docs/agents/domain.md.
+No GLOSSARY.md: pass."""
 import os
 import re
 import subprocess
 import sys
 
-EXCLUDE = [":(exclude)*.md", ":(exclude)docs/", ":(exclude).agents/",
-           ":(exclude).claude/skills/", ":(exclude).claude/skill-patches/",
-           ":(exclude).claude/skill-patches.local/"]
+EXEMPT = [":(exclude,glob)**/GLOSSARY.md", ":(exclude)docs/research/",
+          ":(exclude).agents/", ":(exclude).claude/skills/",
+          ":(exclude).claude/skill-patches/", ":(exclude).claude/skill-patches.local/"]
+
+# Where an identifier may start or end: next to a non-alphanumeric, at a
+# lower-to-upper step (fooBar), or before the last capital of an acronym (HTTPFoo).
+START = r"(?:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))"
+END = r"(?:(?![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))"
+
+
+def entries(item):
+    """Split an _Avoid_ line on commas outside parentheses."""
+    depth, cur = 0, ""
+    for ch in item:
+        if ch == "," and depth == 0:
+            yield cur
+            cur = ""
+            continue
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        cur += ch
+    yield cur
 
 
 def avoided(text):
-    terms = []
+    """[(term, [literal, ...]), ...] from the _Avoid_ lines."""
+    terms, seen = [], set()
     for line in text.splitlines():
         m = re.match(r"\s*_Avoid_\s*:\s*(.*)", line)
-        if m:
-            for term in m.group(1).split(","):
-                term = term.strip().strip("`\"'*_").rstrip(".").strip()
-                if term and term.lower() not in (t.lower() for t in terms):
-                    terms.append(term)
+        if not m:
+            continue
+        for entry in entries(m.group(1)):
+            exc = re.search(r"\(\s*except\b(.*)\)", entry)
+            literals = re.findall(r"`([^`]+)`", exc.group(1)) if exc else []
+            term = entry[:exc.start()] if exc else entry
+            term = term.strip().strip("`\"'*_").rstrip(".").strip()
+            if term and term.lower() not in seen:
+                seen.add(term.lower())
+                terms.append((term, literals))
     return terms
+
+
+def pattern(term):
+    words = [re.escape(w) for w in re.split(r"[\s_-]+", term) if w]
+    return re.compile(START + "(?i:" + r"(?:[ \t]+|[-_])?".join(words) + ")" + END)
+
+
+def tracked():
+    out = subprocess.run(["git", "ls-files", "-z", "--", ".", *EXEMPT],
+                         capture_output=True)
+    if out.returncode:
+        sys.exit(f"git ls-files failed: {out.stderr.decode().strip()}")
+    return [p for p in out.stdout.decode().split("\0") if p]
 
 
 def main():
     if not os.path.exists("GLOSSARY.md"):
         return 0
-    with open("GLOSSARY.md") as f:
-        terms = avoided(f.read())
+    with open("GLOSSARY.md", encoding="utf-8") as f:
+        terms = [(t, pattern(t), lits) for t, lits in avoided(f.read())]
+    if not terms:
+        return 0
     hits = []
-    for term in terms:
-        out = subprocess.run(["git", "grep", "-n", "-w", "-i", "-F", "-e", term, "--",
-                              ".", *EXCLUDE], capture_output=True, text=True)
-        if out.returncode > 1:
-            print(f"git grep failed: {out.stderr.strip()}", file=sys.stderr)
-            return 1
-        hits += [f"{line}   <- avoid {term!r}" for line in out.stdout.splitlines()]
+    for path in tracked():
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:  # a symlink to a directory, a deleted file
+            continue
+        if b"\0" in data:
+            continue
+        for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+            for term, rx, literals in terms:
+                text = line
+                for lit in literals:
+                    text = text.replace(lit, "\x01")  # a boundary, not a separator
+                if rx.search(text):
+                    hits.append(f"{path}:{n}:{line.strip()}   <- avoid {term!r}")
     if hits:
         print("GLOSSARY.md says to avoid these words; use the glossary's term instead:",
               file=sys.stderr)

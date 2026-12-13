@@ -174,6 +174,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** spec #54 (claude-starter#58).
 - **Enforced:** code `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply, not that each pointer names the right doc and heading; `check.d/83-self-hosted-in-sync`. Pointer targets are checked at review.
 
+### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
+- **Why:** Upstream `handoff` and `claude-handoff` save only to the temp directory, which breaks the user layer's rule that results outliving a session go somewhere durable (`user/CLAUDE.md` › Hand-offs); the article's end-of-session progress summary is what the next session resumes from. The skills point to the owners (**Spec log**, **Branch rules**, the tracker doc) rather than restating them, and redact before posting, since an issue comment is public to the repo.
+- **Origin:** `docs/research/long-running-harnesses.md` (the article's `claude-progress.txt` summary at the end of each session); spec #54 (claude-starter#60).
+- **Enforced:** core skill patches 0016 (`handoff`) and 0017 (`claude-handoff`); code `check.d/20-skill-patches` proves they apply, `check.d/83-self-hosted-in-sync`. The destinations themselves are doc only.
+
 ### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
 - **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
 - **Enforced:** core skill patch `code-review`.

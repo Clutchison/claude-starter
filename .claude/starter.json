@@ -38,6 +38,8 @@
     ".claude/skill-patches/0013-domain-modeling-avoid-single-words.patch",
     ".claude/skill-patches/0014-to-tickets-paths-pointer.patch",
     ".claude/skill-patches/0015-tdd-ticket-seams-pointer.patch",
+    ".claude/skill-patches/0016-handoff-durable-destination.patch",
+    ".claude/skill-patches/0017-claude-handoff-durable-destination.patch",
     ".claude/skills/ask-matt",
     ".claude/skills/chief-of-staff",
     ".claude/skills/claude-handoff",

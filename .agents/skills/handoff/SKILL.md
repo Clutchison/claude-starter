@@ -16,3 +16,12 @@ Do not duplicate content already captured in other artifacts (specs, plans, ADRs
 Redact any sensitive information, such as API keys, passwords, or personally identifiable information.
 
 If the user passed arguments, treat them as a description of what the next session will focus on and tailor the doc accordingly.
+
+Last, once the document is written and redacted, post it to the first destination that applies, since the temporary directory is cleared and an issue comment is public to the repo:
+
+1. **You are the spec's orchestrator** (not an implementer on a ticket or review-fix branch), and the project has `scripts/spec-log`: read the current Spec log with `scripts/spec-log <spec>`, then write a new full one holding both what `docs/agents/spec-workflow.md` → `## Spec log` says it holds and the handoff's content.
+2. **The branch builds an issue**, as `docs/agents/issue-tracker.md` → `## Branch rules` names branches: comment the document on that issue as that doc says.
+   - An implementer on a ticket branch posts here.
+   - A review-fix implementer posts where `docs/agents/implementer-brief.md` → `## The review-fix variant` puts its hand-back.
+   - On the local tracker, the issue is its file under `.scratch/`; with no such file, go to 3.
+3. **Otherwise** (`main`, `docs/<slug>`, a repo without these docs): keep the file only, and tell the user it is not durable.

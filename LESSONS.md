@@ -261,6 +261,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #32).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
+### A ticket that adds or changes an async call lists what can arrive while it waits, each with a criterion
+- **Why:** No ticket asked what can arrive while a call waits, so every late-answer race was found by the Correctness reviewer instead. The worst: a refusal from the old, over-budget key arriving after a successful import of a new one would have put the app to sleep for a month on a working key. The background-save and new-state rules cover lifecycle events and a new state's surfaces; neither covers an in-flight request.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 13), from bean-gpt#31 review item 1, bean-gpt#35 and bean-gpt spec #1 review item 7 (claude-starter #66).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### "As X does" names the helper to extract and the module it moves to
 - **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
 - **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).

@@ -10,11 +10,15 @@ _Avoid_: global config, home config
 
 **Starter**:
 The template repo a new project is created from; it holds only what belongs inside a repo.
-_Avoid_: boilerplate, scaffold, template project
+_Avoid_: boilerplate, project scaffold, template project
+
+**Self-hosted Starter**:
+A project built from its own `template/`: its manifest source is `.`, so `update` installs the root's working tree into the root, and the managed copies are committed and must match `template/`. The **Starter** is one.
+_Avoid_: dogfooding, meta-project
 
 **Core**:
 The part of the **Starter** every project gets, code or not: agent conventions, glossary, ADRs, the issue process.
-_Avoid_: base, common
+_Avoid_: base layer, common layer
 
 **Code layer**:
 The part of the **Starter** only software projects get: the green check, hooks, the branch-and-PR workflow.
@@ -22,7 +26,7 @@ _Avoid_: dev layer
 
 **Overlay**:
 A stack-specific addition on top of the **Code layer**, such as one for Python or TypeScript.
-_Avoid_: flavor, variant
+_Avoid_: flavor, stack variant
 
 **Light process**:
 The default way a **Code layer** project works: an issue, one branch and one pull request per change, and the green check.
@@ -30,17 +34,17 @@ _Avoid_: simple mode, basic mode
 
 **Full process**:
 The opt-in way a **Code layer** project works once it works through specs: a **Spec branch**, tickets, review, and a retro.
-_Avoid_: software factory, heavy mode
+_Avoid_: software factory (except `software-factory`), heavy mode
 
 ## Lessons
 
 **Lesson**:
 A rule learned from something that went wrong or was corrected in a real project, kept with its reason and its origin.
-_Avoid_: tip, best practice
+_Avoid_: pro tip, best practice
 
 **Local mod**:
 A deliberate change a project makes to a **Vendored skill**, which must survive upstream updates.
-_Avoid_: patch, fork, customisation
+_Avoid_: forked skill, customisation
 
 **Vendored skill**:
 A skill copied into a repo from an upstream skill collection and pinned to an upstream commit.
@@ -50,7 +54,7 @@ _Avoid_: installed skill, third-party skill
 
 **Retro**:
 A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.
-_Avoid_: review, post-mortem
+_Avoid_: review meeting, post-mortem
 
 **Spec branch**:
 The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.

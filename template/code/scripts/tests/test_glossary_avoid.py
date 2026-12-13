@@ -115,6 +115,22 @@ class GlossaryAvoid(unittest.TestCase):
                     ".claude/skill-patches.local/0001-y.patch"]:
             self.assertPasses(rel, "the wib card\n")
 
+    # #44: in the Starter the vendored trees sit under template/<layer>/
+    def test_nested_vendored_skills_are_exempt(self):
+        for rel in ["template/core/.agents/skills/x/SKILL.md",
+                    "template/core/.claude/skills/y/SKILL.md",
+                    "template/core/.claude/skill-patches/0001-x.patch",
+                    "template/full/.claude/skill-patches.local/0001-y.patch"]:
+            self.assertPasses(rel, "the wib card\n")
+
+    def test_nested_markdown_outside_the_vendored_trees_fails(self):
+        self.assertFails("template/core/docs/agents/domain.md", "the wib card\n",
+                         "Wib card")
+
+    def test_a_folder_only_named_like_a_vendored_tree_fails(self):
+        self.assertFails("template/core/.claude/skills-notes.md", "the wib card\n",
+                         "Wib card")
+
     # #41 review: a Starter-managed file cannot be edited by the project, so it is exempt
     def manage(self, *paths):
         self.write(".claude/starter.json", json.dumps({"managed": list(paths)}))

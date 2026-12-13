@@ -1,0 +1,16 @@
+# Why: domain-modeling writes GLOSSARY.md and ADRs directly; point it at the Branch rules like the skills that call it.
+# Origin: swantisserie 37a6d13, 04ecb6b (extended to domain-modeling).
+
+diff --git a/.agents/skills/domain-modeling/SKILL.md b/.agents/skills/domain-modeling/SKILL.md
+index a4438c6..f469496 100644
+--- a/.agents/skills/domain-modeling/SKILL.md
++++ b/.agents/skills/domain-modeling/SKILL.md
+@@ -39,6 +39,8 @@ If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The m
+ 
+ Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
+ 
++Before editing GLOSSARY.md, an ADR, research notes or .out-of-scope/, follow `docs/agents/issue-tracker.md` → Branch rules.
++
+ ## During the session
+ 
+ ### Challenge against the glossary

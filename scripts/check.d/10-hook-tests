@@ -1,0 +1,4 @@
+#!/bin/sh
+# The hooks' tests (.claude/hooks/tests), against throwaway repos and a fake gh.
+exec env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
+	-s .claude/hooks/tests -t .claude/hooks/tests -p 'test_*.py'

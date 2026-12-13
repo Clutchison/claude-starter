@@ -8,6 +8,10 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 - Writes through a connector to the user's own accounts (calendar, drive, mail) go to a named sandbox where one exists, and each write is confirmed with the user first.
 - A new project that ingests third-party content starts with a feasibility check on one real sample: can the content be fetched, and do the site's terms allow it? Scaffold only after that answer.
 
+## Sessions
+
+- Work on a repo from a session started inside it: skills and settings come from the repo's own `.claude/`, not from a parent folder's.
+
 ## Hand-offs
 
 - Results that must outlive the session go somewhere durable (a ticket comment, a committed file). Subagent reports and scratchpad files get cleared.

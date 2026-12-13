@@ -1,6 +1,6 @@
 # Third-party notices
 
-`template/core/.agents/skills/` is vendored from [mattpocock/skills](https://github.com/mattpocock/skills) (commit pinned in `template/core/skills-lock.json`); local changes are the patch files in `template/core/.claude/skill-patches/`. Its license:
+`.agents/skills/` is vendored from [mattpocock/skills](https://github.com/mattpocock/skills) (commit pinned in `skills-lock.json`); local changes are the patch files in `.claude/skill-patches/`. Its license:
 
 ```
 MIT License

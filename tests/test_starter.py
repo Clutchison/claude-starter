@@ -3,13 +3,16 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-loader = importlib.machinery.SourceFileLoader("starter", str(HERE.parent / "bin" / "starter"))
+STARTER_BIN = HERE.parent / "bin" / "starter"
+loader = importlib.machinery.SourceFileLoader("starter", str(STARTER_BIN))
 spec = importlib.util.spec_from_loader("starter", loader)
 starter = importlib.util.module_from_spec(spec)
 loader.exec_module(starter)
@@ -194,7 +197,6 @@ class StarterTest(unittest.TestCase):
         self.new("--code")
         self.assertFalse((self.proj / "scripts/tests/__pycache__").exists())
 
-
     def test_update_untracks_bytecode_an_older_template_shipped(self):
         # #10: older templates shipped .pyc as managed files; test runs rewrote them
         self.new("--code")
@@ -215,6 +217,211 @@ class StarterTest(unittest.TestCase):
         self.new("--code")
         subprocess.run(["rm", "-rf", str(self.proj / ".git")], check=True)
         self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+
+    # ---------- self-hosted: a manifest source of "." ----------
+
+    def run_starter(self, *args, cwd):
+        return subprocess.run([sys.executable, str(STARTER_BIN), *args], cwd=cwd,
+                              capture_output=True, text=True)
+
+    def self_hosted(self):
+        """A code project that carries its own template/ and names it with source '.'."""
+        self.new("--code")
+        shutil.copytree(self.src / "template", self.proj / "template", symlinks=True)
+        write(self.proj / "template/core/docs/agents/domain.md", "domain from the root's own tree")
+        self.set_manifest(source=".", version="stale")
+        return self.proj
+
+    def manifest(self, root=None):
+        return json.loads(((root or self.proj) / ".claude/starter.json").read_text())
+
+    def test_source_dot_installs_the_roots_own_template_from_another_cwd(self):
+        self.self_hosted()
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        r = self.run_starter("update", "--root", str(self.proj), cwd=elsewhere)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.proj / "docs/agents/domain.md").read_text(),
+                         "domain from the root's own tree")
+
+    def test_source_dot_installs_uncommitted_template_edits(self):
+        self.self_hosted()
+        git = ["git", "-C", str(self.proj), "-c", "user.name=t", "-c", "user.email=t@e"]
+        subprocess.run([*git, "add", "--all"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+        write(self.proj / "template/core/docs/agents/domain.md", "uncommitted edit")
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.proj / "docs/agents/domain.md").read_text(), "uncommitted edit")
+
+    def test_source_dot_is_stored_as_dot_with_no_version_on_update(self):
+        self.self_hosted()
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], ".")
+        self.assertNotIn("version", cfg)
+
+    def test_source_dot_is_stored_as_dot_with_no_version_on_upgrade(self):
+        self.self_hosted()
+        r = self.run_starter("upgrade", "--root", str(self.proj), "--process", "full",
+                             "--tracker", "github", cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], ".")
+        self.assertNotIn("version", cfg)
+        self.assertEqual(cfg["process"], "full")
+
+    def test_source_dot_manifest_is_byte_identical_across_updates_and_worktrees(self):
+        self.self_hosted()
+        manifest = ".claude/starter.json"
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        first = (self.proj / manifest).read_bytes()
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        self.assertEqual((self.proj / manifest).read_bytes(), first)
+        other = self.tmp / "other-worktree"
+        shutil.copytree(self.proj, other, symlinks=True)
+        self.assertEqual(self.run_starter("update", "--root", str(other), cwd=self.tmp).returncode, 0)
+        self.assertEqual((other / manifest).read_bytes(), first)
+
+    def test_any_other_source_stores_the_absolute_path_and_a_version(self):
+        self.new("--code")
+        self.set_manifest(source=os.path.relpath(self.src, self.tmp))
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], str(self.src.resolve()))
+        self.assertIn("version", cfg)
+
+    # ---------- update --check: report drift, write nothing ----------
+
+    def snapshot(self, root=None):
+        """Every entry under the root but .git: kind, bytes or link target, mode, mtime."""
+        root = root or self.proj
+        out = {}
+        for dirpath, dirnames, filenames in os.walk(root):
+            if ".git" in dirnames:
+                dirnames.remove(".git")
+            for name in dirnames + filenames:
+                p = Path(dirpath) / name
+                st = p.lstat()
+                if p.is_symlink():
+                    out[str(p.relative_to(root))] = ("link", os.readlink(p))
+                elif p.is_file():
+                    out[str(p.relative_to(root))] = ("file", p.read_bytes(), st.st_mode, st.st_mtime_ns)
+                else:
+                    out[str(p.relative_to(root))] = ("dir", st.st_mode)
+        return out
+
+    def check(self, *, root=None, source=None):
+        """Run update --check and assert it left the root exactly as it was."""
+        root = root or self.proj
+        extra = ["--source", str(source)] if source else []
+        before = self.snapshot(root)
+        r = self.run_starter("update", "--check", "--root", str(root), *extra, cwd=self.tmp)
+        self.assertEqual(self.snapshot(root), before, "update --check wrote into the root")
+        return r
+
+    def assert_drift(self, r, *paths):
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        for path in paths:
+            self.assertIn(path, r.stdout)
+
+    def test_check_passes_and_writes_nothing_on_a_tree_update_just_produced(self):
+        self.new("--code")
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("would", r.stdout)
+
+    def test_check_fails_and_names_a_hand_edited_managed_copy(self):
+        self.new("--code")
+        write(self.proj / "docs/agents/domain.md", "edited by hand")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+    def test_check_fails_and_names_the_copy_a_changed_template_file_would_change(self):
+        self.new("--code")
+        write(self.src / "template/core/docs/agents/domain.md", "domain v2")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+    def test_check_fails_and_names_a_file_the_template_would_add(self):
+        self.new("--code")
+        write(self.src / "template/code/scripts/new-tool", "#!/bin/sh\n", 0o755)
+        self.assert_drift(self.check(), "would create: scripts/new-tool")
+
+    def test_check_fails_and_names_a_managed_file_dropped_from_the_template(self):
+        write(self.src / "template/code/scripts/old-tool", "x")
+        self.new("--code")
+        (self.src / "template/code/scripts/old-tool").unlink()
+        self.assert_drift(self.check(), "would remove: scripts/old-tool")
+
+    def test_check_fails_on_a_changed_exec_bit(self):
+        self.new("--code")
+        (self.proj / "scripts/check").chmod(0o644)
+        self.assert_drift(self.check(), "would change: scripts/check")
+
+    def test_check_fails_on_an_edit_inside_the_claude_md_block_and_passes_outside(self):
+        self.new("--code")
+        claude = self.proj / "CLAUDE.md"
+        original = claude.read_text()
+        claude.write_text(original + "owned notes\n")
+        self.assertEqual(self.check().returncode, 0)
+        claude.write_text(original.replace("code rules", "code rules, edited"))
+        self.assert_drift(self.check(), "would change: CLAUDE.md")
+
+    def test_check_fails_on_an_edit_inside_the_gitignore_block_and_passes_outside(self):
+        self.new("--code")
+        gi = self.proj / ".gitignore"
+        original = gi.read_text()
+        gi.write_text(original + "build/\n")
+        self.assertEqual(self.check().returncode, 0)
+        gi.write_text(original.replace(".env", ".env\n.cache"))
+        self.assert_drift(self.check(), "would change: .gitignore")
+
+    def test_check_fails_on_a_hand_edited_settings_json(self):
+        self.new("--code")
+        write(self.proj / ".claude/settings.json", "{}\n")
+        self.assert_drift(self.check(), "would change: .claude/settings.json")
+
+    def test_check_fails_on_a_hand_edit_to_a_patched_skill(self):
+        # the project's own update-skills patches the pristine copy, as the real one does
+        write(self.src / "template/core/scripts/update-skills",
+              '#!/bin/sh\nprintf "\\npatched\\n" >> "$2/.agents/skills/tdd/SKILL.md"\n', 0o755)
+        self.new("--code")
+        skill = self.proj / ".agents/skills/tdd/SKILL.md"
+        self.assertEqual(skill.read_text(), "tdd\npatched\n")
+        self.assertEqual(self.check().returncode, 0)
+        skill.write_text("tdd\npatched\nand a hand edit\n")
+        self.assert_drift(self.check(), "would change: .agents/skills/tdd/SKILL.md")
+
+    def test_check_ignores_what_gitignore_ignores(self):
+        self.new("--code")
+        write(self.proj / ".env", "SECRET=1")
+        write(self.proj / ".claude/worktrees/w/docs/agents/domain.md", "another worktree")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_check_with_source_dot_reads_the_roots_own_template(self):
+        self.self_hosted()
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        write(self.proj / "template/core/docs/agents/domain.md", "uncommitted template edit")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+    def test_check_with_a_source_path_given_on_the_command_line(self):
+        self.new("--code")
+        other = make_source(self.tmp / "other")
+        write(other / "template/core/docs/agents/domain.md", "domain from the other source")
+        self.assertEqual(self.check(source=self.src).returncode, 0)
+        self.assert_drift(self.check(source=other), "would change: docs/agents/domain.md")
+
+    def test_check_with_an_absolute_source_path_in_the_manifest(self):
+        self.new("--code")
+        self.assertEqual(self.manifest()["source"], str(self.src.resolve()))
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        write(self.src / "template/core/docs/agents/domain.md", "domain changed at the source")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
 
 
 if __name__ == "__main__":

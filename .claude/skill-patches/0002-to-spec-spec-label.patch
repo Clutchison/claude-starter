@@ -1,0 +1,16 @@
+# Why: Specs carry a 'spec' label next to ready-for-agent, which is how tools and agents tell a spec from a ticket.
+# Origin: issue_hud 3fafabb (#69, #73).
+
+diff --git a/.agents/skills/to-spec/SKILL.md b/.agents/skills/to-spec/SKILL.md
+index 3f52599..8a60c0f 100644
+--- a/.agents/skills/to-spec/SKILL.md
++++ b/.agents/skills/to-spec/SKILL.md
+@@ -16,7 +16,7 @@ The issue tracker and triage label vocabulary should have been provided to you.
+ 
+ Check with the user that these seams match their expectations.
+ 
+-3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
++3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label and the `spec` label, which is how a spec is told from a ticket - no need for additional triage.
+ 
+ <spec-template>
+ 

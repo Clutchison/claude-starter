@@ -1,0 +1,16 @@
+# Why: Glossary, ADR, research and .out-of-scope/ edits made during triage landed straight on main; the Branch rules say where they go.
+# Origin: swantisserie 37a6d13, 04ecb6b.
+
+diff --git a/.agents/skills/triage/SKILL.md b/.agents/skills/triage/SKILL.md
+index 3fd5617..c614fe7 100644
+--- a/.agents/skills/triage/SKILL.md
++++ b/.agents/skills/triage/SKILL.md
+@@ -46,6 +46,8 @@ State transitions: an unlabeled issue normally goes to `needs-triage` first; fro
+ 
+ ## Invocation
+ 
++Before editing GLOSSARY.md, an ADR, research notes or .out-of-scope/, follow `docs/agents/issue-tracker.md` → Branch rules.
++
+ The maintainer invokes `/triage` and describes what they want in natural language. Interpret the request and act. Examples:
+ 
+ - "Show me anything that needs my attention"

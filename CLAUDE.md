@@ -2,6 +2,30 @@
 
 The template every new project starts from, plus the user layer (`~/.claude`) and the lessons behind both. Terms: `GLOSSARY.md`. Decisions: `docs/adr/`. Why each rule exists: `LESSONS.md`.
 
+This repo is a Self-hosted Starter: a project built from itself (layers core and code, process full), so the managed block below, `.claude/`, `.agents/skills/`, `docs/agents/` and the managed `scripts/` are installed from its own `template/` by `bin/starter update` and committed.
+
+<!-- starter:begin -->
+## Agent docs
+
+- **Issues, hand-backs and Branch rules**: `docs/agents/issue-tracker.md`. Read it before you file, read or close an issue, and before your first branch, commit or PR of a session.
+- **Triage labels**: `docs/agents/triage-labels.md`.
+- **Domain**: read `GLOSSARY.md` before naming a domain concept; `docs/agents/domain.md` says when to write to it and to `docs/adr/` (ADR format: `docs/agents/adrs.md`).
+- **Managed files** change only upstream in claude-starter, then `starter update`, because `starter update` overwrites an edit made here. A file is managed when it exists as a plain file (not under `_seed/`) in `<source>/template/<layer>/` for a layer in `.claude/starter.json`. Text outside the `starter:begin`/`starter:end` markers is this project's own.
+
+## Workflow
+
+- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first commit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
+- **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
+- **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
+- **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+
+## Specs (full process)
+
+- **Building a spec**: spec → spec branch → tickets squashed in → three-axis review → PR → `/retro-for-spec`. The steps: `docs/agents/spec-workflow.md`. These override `implement-spec`, `implement`, `to-tickets`, `code-review` and `retro` wherever they disagree.
+- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/implementing.md`. Read it before slicing a spec or starting an implementer.
+- **An implementer** follows `docs/agents/implementer-brief.md`, with its slots filled by the orchestrator.
+<!-- starter:end -->
+
 ## Layout
 
 ```
@@ -14,8 +38,13 @@ template/                  what projects are built from, one dir per layer
   full/                      full process, on top of code
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
-bin/starter                the one tool that builds and updates projects (new | update | upgrade)
-scripts/check              green for this repo: starter's own tests + every layer's tests
+bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
+scripts/check              the managed green check; this repo's own steps are scripts/check.d/80-99:
+  80-starter-tests           tests/ (bin/starter and the end-to-end build)
+  81-layer-tests             every layer's tests under template/
+  82-json-parses             every JSON file under template/ and user/
+  83-self-hosted-in-sync     bin/starter update --check: root copies match template/
+  84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
 tests/                     tests for bin/starter and the end-to-end build
 LESSONS.md                 every lesson: rule, why, origin, where enforced
 ```
@@ -44,6 +73,8 @@ A project records what it was built from in `.claude/starter.json`:
 {"source": "~/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
 ```
 
+A `"source"` of `"."` means the root being updated, working tree and uncommitted changes included (the Self-hosted Starter); it is stored as `.` with no `version`, so an unchanged tree never changes the manifest. Any other source is stored as an absolute path with a `version`.
+
 Three optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
 - `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status.
@@ -54,8 +85,7 @@ Adopting an existing repo: there is no `adopt` command. Add the `CLAUDE.md` mark
 
 ## Working here
 
-- Run `scripts/check` before every push.
+- **Changing a managed file** (anything listed under `managed` in `.claude/starter.json`, the managed block above, or the `.gitignore`/`.gitattributes` blocks): edit it under `template/`, run `bin/starter update`, and commit both the `template/` change and the root copies. Never edit the root copy; step `83-self-hosted-in-sync` fails on a hand-edited root copy and on a `template/` change committed without the update. No hook runs `update` for you.
 - Upstream skills are pristine under `template/core/.agents/skills/`; every local change is a patch in `template/core/.claude/skill-patches/` (ADR 0001). Never edit a vendored skill in place.
 - Every lesson added to a layer gets a `LESSONS.md` entry with its enforcement.
-
 - Overlays install packages, so `tests/test_e2e.py` leaves them out: after changing an overlay, build a project with it (`bin/starter new <scratch dir> ... --overlay <name>`) and run its `scripts/setup` and `scripts/check`.

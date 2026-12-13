@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""A workflow in .github/workflows that writes (any `permissions:` in it grants a
+`write` scope, or `write-all`) sets top-level `permissions: {}` and
+`persist-credentials: false` on every actions/checkout step. A job that runs
+project code (install, build, test) runs every dependency's install script; with a
+write token in scope, or left in .git/config by checkout, a compromised dependency
+can push or publish.
+
+What this cannot see, and docs/agents/git-workflow.md asks for: write scope goes only
+to a job that runs no project code (it downloads the other jobs' artifacts and
+publishes them). Workflows are read by line and indentation, no YAML library."""
+import re
+import sys
+from pathlib import Path
+
+PERMISSIONS = re.compile(r"(\s*)permissions\s*:\s*(.*)$")
+CHECKOUT = re.compile(r"(\s*)(-\s+)?uses\s*:\s*['\"]?actions/checkout(@|['\"]?\s*$)")
+PERSIST = re.compile(r"persist-credentials\s*:\s*['\"]?(\w+)")
+
+
+def strip_comment(line):
+    return re.sub(r"(^|\s)#.*", "", line).rstrip()
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def block(lines, i, k):
+    """Lines i+1.. that sit deeper than indent k (a mapping's children)."""
+    out = []
+    for line in lines[i + 1:]:
+        if line.strip() and indent(line) <= k:
+            break
+        out.append(line)
+    return out
+
+
+def writes(lines):
+    for i, line in enumerate(lines):
+        m = PERMISSIONS.match(line)
+        if not m:
+            continue
+        value = m.group(2).strip()
+        if value:
+            if re.search(r"\bwrite", value):
+                return True
+        elif any(re.match(r"\s*[\w-]+\s*:\s*['\"]?write\b", c)
+                 for c in block(lines, i, len(m.group(1)))):
+            return True
+    return False
+
+
+def step_lines(lines, i, m):
+    """The lines of the step whose `uses:` is line i: from its `- ` to the next line
+    that sits left of its keys."""
+    k = len(m.group(1)) + len(m.group(2) or "")
+    start = i
+    if not m.group(2):
+        for j in range(i - 1, -1, -1):
+            if not lines[j].strip():
+                continue
+            d = re.match(r"\s*-\s+", lines[j])
+            if d and d.end() == k:
+                start = j
+                break
+            if indent(lines[j]) < k:
+                break
+    end = i + 1
+    while end < len(lines) and (not lines[end].strip() or indent(lines[end]) >= k):
+        end += 1
+    return lines[start:end]
+
+
+def problems(path):
+    lines = [strip_comment(line) for line in path.read_text().splitlines()]
+    if not writes(lines):
+        return []
+    found = []
+    top = [m.group(2).strip() for m in map(PERMISSIONS.match, lines)
+           if m and not m.group(1)]
+    if not top or not re.fullmatch(r"\{\s*\}", top[0]):
+        found.append(f"{path}: grants a write scope, so its top-level permissions must "
+                     "be `permissions: {}` (grant write only in the job that publishes)")
+    for i, line in enumerate(lines):
+        m = CHECKOUT.match(line)
+        if not m:
+            continue
+        values = [p.group(1) for p in map(PERSIST.search, step_lines(lines, i, m)) if p]
+        if values != ["false"]:
+            found.append(f"{path}:{i + 1}: actions/checkout in a workflow that writes "
+                         "needs `with: persist-credentials: false`")
+    return found
+
+
+def main():
+    found = []
+    for path in sorted(Path(".github/workflows").glob("*.y*ml")):
+        found += problems(path)
+    if found:
+        print("A workflow that writes must keep its token from project code:",
+              file=sys.stderr)
+        print("\n".join(found), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

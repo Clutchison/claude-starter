@@ -96,6 +96,28 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `docs/agents/implementing.md`.
 - **Enforced:** code `check.d/00-settings-json`; user `CLAUDE.md`.
 
+## Workflows and packages
+
+### A workflow that writes sets `permissions: {}` and `persist-credentials: false`; write scope only in a job that runs no project code
+- **Why:** A job that runs `pnpm install` or the build runs every dependency's install script; with a write token in scope, or left in `.git/config` by checkout, a compromised dependency can push or publish.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), release workflow Clutchison/bean-gpt#11; starter #38.
+- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow that grants a write scope); write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
+
+### TypeScript: `package.json` pins `packageManager`
+- **Why:** `pnpm/action-setup` without a `version` reads pnpm's version from `packageManager`; without it every CI run failed at setup while `scripts/check` passed locally.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#14; starter #29.
+- **Enforced:** typescript seed `package.json`; `check.d/51-package-manager` (fails when the field is missing while any workflow runs `pnpm/action-setup` without `version`).
+
+### TypeScript: pnpm and `pnpm exec`, never `npm` or `npx`
+- **Why:** `npm install` and `npx` ignore `pnpm-lock.yaml`, resolve other versions, and `npx` can run a package that isn't a dependency; review caught an `npm pkg set` that no check did.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#11; starter #39.
+- **Enforced:** typescript `check.d/53-pnpm-only` (workflows and `package.json` `scripts`); elsewhere (docs, shell scripts): typescript `CLAUDE.md` fragment, doc only.
+
+### A managed check step's header describes what it covers, not the files it happens to run
+- **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
+- **Origin:** over-notes spec #14 (#15); starter #13.
+- **Enforced:** doc only (review); `12-script-tests` header reworded.
+
 ## Skills
 
 ### Local skill mods are patch files over pristine upstream

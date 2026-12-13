@@ -24,6 +24,13 @@ Never stack work on a red tip, local or CI: fix it on a new branch first.
 
 `scripts/check` is the one definition of green. It runs every step in `scripts/check.d/` in name order; the pre-commit hook and the CI `check` job run the same script. A failing check is fixed, not reported as done, and not skipped (`--no-verify` only moves the failure to CI).
 
+## Workflows that write
+
+A workflow that writes (tags, releases, comments, uploads) keeps its token away from project code, because a job that runs `scripts/setup` or the build runs every dependency's install script:
+
+- Top-level `permissions: {}`, and `persist-credentials: false` on every `actions/checkout` (`check.d/22-workflow-permissions` enforces both once any job grants a `write` scope).
+- Write scope goes only to a job that runs no project code: it downloads the other jobs' artifacts and publishes them. Build and test jobs get `contents: read`. No check can see this part; review does.
+
 ## Waiting on CI
 
 A Bash call is capped at 10 minutes, so every wait is bounded and in the foreground:

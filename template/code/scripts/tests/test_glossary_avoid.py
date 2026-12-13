@@ -1,17 +1,18 @@
 """check.d/25-glossary-avoid, run in a throwaway git repo: an avoided term fails in any
 case and separator form, in code and in Markdown, outside the exempt paths, and a
 backquoted literal named on its _Avoid_ line is skipped."""
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]
-for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
 from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
 
 STEP = Path(__file__).resolve().parents[1] / "check.d/25-glossary-avoid"
@@ -62,7 +63,8 @@ class GlossaryAvoid(unittest.TestCase):
 
     # The glossary itself quotes every avoided word.
     def test_the_glossary_alone_passes(self):
-        self.assertEqual(self.run_step().returncode, 0, self.run_step().stderr)
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
 
     # 5: case and separator forms
     def test_the_phrase_as_words_fails(self):
@@ -112,6 +114,32 @@ class GlossaryAvoid(unittest.TestCase):
                     ".claude/skill-patches/0001-x.patch",
                     ".claude/skill-patches.local/0001-y.patch"]:
             self.assertPasses(rel, "the wib card\n")
+
+    # #41 review: a Starter-managed file cannot be edited by the project, so it is exempt
+    def manage(self, *paths):
+        self.write(".claude/starter.json", json.dumps({"managed": list(paths)}))
+
+    def test_a_managed_file_is_exempt(self):
+        self.manage("docs/agents/domain.md", "scripts/check.d/25-glossary-avoid")
+        self.assertPasses("docs/agents/domain.md", "Never write wib card here.\n")
+
+    def test_an_owned_file_beside_a_managed_one_still_fails(self):
+        self.manage("docs/agents/domain.md")
+        self.assertFails("docs/agents/notes.md", "A wib card.\n", "Wib card")
+
+    def test_the_managed_block_of_claude_md_is_exempt(self):
+        self.manage()
+        self.assertPasses("CLAUDE.md", "# Demo\n\n<!-- starter:begin -->\n"
+                                       "The wib card rule.\n<!-- starter:end -->\n")
+
+    def test_claude_md_outside_the_managed_block_fails(self):
+        self.manage()
+        self.write("CLAUDE.md", "# Demo\n\n<!-- starter:begin -->\nfine\n"
+                                "<!-- starter:end -->\n\nOur zorp rules.\n")
+        out = self.run_step()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("CLAUDE.md:7:", out.stderr)
+        self.assertIn("avoid 'zorp'", out.stderr)
 
     # 37: a backquoted literal on the _Avoid_ line is skipped
     def test_the_avoided_word_outside_the_literal_fails(self):

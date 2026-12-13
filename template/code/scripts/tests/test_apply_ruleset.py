@@ -4,11 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]
-for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
 from gitsandbox import GitSandbox, source  # noqa: E402
 
 

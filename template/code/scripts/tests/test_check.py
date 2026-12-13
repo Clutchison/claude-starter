@@ -5,9 +5,17 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
+from gitsandbox import command  # noqa: E402  (start a script on any OS)
 
 CHECK = Path(__file__).resolve().parents[1] / "check"
 
@@ -34,9 +42,7 @@ class Project(unittest.TestCase):
 
     def check(self, ci=""):
         env = {**os.environ, "CI": ci}  # CI is set when this suite itself runs in CI
-        # Windows cannot start a script by its #! line; there sh (Git Bash's) runs it.
-        sh = ["sh"] if os.name == "nt" else []
-        return subprocess.run([*sh, self.root / "scripts/check"], capture_output=True,
+        return subprocess.run(command([self.root / "scripts/check"]), capture_output=True,
                               text=True, env=env)
 
 

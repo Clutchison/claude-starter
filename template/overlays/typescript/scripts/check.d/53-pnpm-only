@@ -9,14 +9,17 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+import actions_yaml as yml  # noqa: E402
+
 WORD = re.compile(r"(?<![\w./@-])(npm|npx)(?![\w.-])")
 
 
 def main():
     hits = []
-    for path in sorted(Path(".github/workflows").glob("*.y*ml")):
-        for n, line in enumerate(path.read_text().splitlines(), 1):
-            if WORD.search(re.sub(r"(^|\s)#.*", "", line)):
+    for path in yml.files():
+        for n, line in enumerate(yml.read(path), 1):
+            if WORD.search(line):
                 hits.append(f"{path}:{n}: {line.strip()}")
     try:
         with open("package.json") as f:

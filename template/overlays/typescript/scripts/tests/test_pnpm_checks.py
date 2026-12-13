@@ -1,7 +1,8 @@
 """The TypeScript overlay's pnpm steps against a throwaway repo:
 check.d/51-package-manager (package.json names `packageManager` when a workflow's
 pnpm/action-setup has no `version`) and check.d/53-pnpm-only (no npm or npx in
-workflows or package.json scripts)."""
+workflows or package.json scripts). Each test copies the step, and the code layer's
+.claude/hooks/actions_yaml.py it imports, into the repo, as a project holds them."""
 import json
 import shutil
 import subprocess
@@ -11,12 +12,12 @@ import textwrap
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]  # the project, or the overlay in the starter
-for _p in (_root / ".claude/hooks/tests", *(a / "code/.claude/hooks/tests" for a in _root.parents)):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
-from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
+from gitsandbox import command, remove_tree, source  # noqa: E402
 
 STEPS = Path(__file__).resolve().parents[1] / "check.d"
 
@@ -47,6 +48,11 @@ class Repo(unittest.TestCase):
         self.addCleanup(remove_tree, self.root)
         subprocess.run(["git", "init", "-q", self.root], check=True)
         (self.root / ".github/workflows").mkdir(parents=True)
+        for rel, src in ((f"scripts/check.d/{self.step}", STEPS / self.step),
+                         (".claude/hooks/actions_yaml.py",
+                          source(".claude/hooks/actions_yaml.py"))):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, self.root / rel)
 
     def workflow(self, name, text):
         (self.root / ".github/workflows" / name).write_text(textwrap.dedent(text))
@@ -55,8 +61,8 @@ class Repo(unittest.TestCase):
         (self.root / "package.json").write_text(json.dumps({"name": "demo", **fields}))
 
     def run_step(self):
-        return subprocess.run(command([STEPS / self.step]), cwd=self.root, capture_output=True,
-                              text=True)
+        return subprocess.run(command([self.root / "scripts/check.d" / self.step]),
+                              cwd=self.root, capture_output=True, text=True)
 
     def assertPasses(self):
         out = self.run_step()
@@ -76,6 +82,8 @@ class PackageManager(Repo):
         self.workflow("check.yml", CHECK_YML)
         self.package()
         self.assertFails("packageManager", "check.yml")
+        # #41 review: an example version would drift from the seed's pin; name none
+        self.assertNotRegex(self.run_step().stderr, r"pnpm@\d")
 
     def test_package_manager_set_passes(self):
         self.workflow("check.yml", CHECK_YML)

@@ -6,11 +6,11 @@ import sys
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]
-for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
 from gitsandbox import GitSandbox  # noqa: E402
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
@@ -175,6 +175,20 @@ class LocalGreen(MergePr):
         self.assertIn("checking with CI=[1]", out.stdout)
         self.assertIn("CI=1", out.stdout.split("checking with")[0])  # announced before
         self.assertIn("CI-only", out.stdout)
+
+    def test_a_failing_setup_is_reported_once_and_posts_nothing(self):
+        setup = self.wt / "scripts/setup"
+        setup.parent.mkdir(exist_ok=True)
+        setup.write_text("#!/bin/sh\nexit 3\n")
+        setup.chmod(0o755)
+        self.tip = self.s.commit("setup", cwd=self.wt)
+        self.s.git("push", "--quiet", "origin", "XX-5", cwd=self.wt)
+        self.pr()
+        out = self.merge("--local-green")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual((out.stdout + out.stderr).count("scripts/setup failed"), 1,
+                         out.stdout + out.stderr)
+        self.assertEqual(self.calls("api"), [])
 
     def test_red_locally_posts_nothing_and_does_not_merge(self):
         self.tip = self.s.commit("break", {"FAIL": "x"}, cwd=self.wt)

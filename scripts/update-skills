@@ -8,8 +8,10 @@
 
 Default: clone each upstream named in skills-lock.json at --ref (default: its
 default branch HEAD), replace .agents/skills/<name> for every locked skill with
-the upstream dir, and record the new commit in skills-lock.json. New upstream
-skills come in only with --add NAME.
+the upstream dir, and record in skills-lock.json each skill's new commit and its
+computedHash: the `skills` CLI's content hash of the pristine upstream dir,
+taken before any patch (skill_folder_hash). New upstream skills come in only
+with --add NAME.
 
 --from DIR: take the pristine skills from DIR instead (used by bin/starter);
 skills-lock.json is left alone.
@@ -19,13 +21,15 @@ in name order, and make sure .claude/skills/<name> links to every skill.
 
 --check: verify every patch is applied; exit 1 naming the ones that are not.
 
---pristine: fetch as the default does, record the commit, and stop: no patch is
-applied and no link written. For the Starter's own pristine copy under
-template/core, which must stay byte-for-byte upstream. Refused with --from or --check.
+--pristine: fetch as the default does, record the commit and computedHash, and
+stop: no patch is applied and no link written. For the Starter's own pristine
+copy under template/core, which must stay byte-for-byte upstream. Refused with
+--from or --check.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -38,6 +42,8 @@ SKILLS = Path(".agents/skills")
 LINKS = Path(".claude/skills")
 LOCK = "skills-lock.json"
 PATCH_DIRS = (Path(".claude/skill-patches"), Path(".claude/skill-patches.local"))
+HASH_SKIP_FILES = {"metadata.json"}
+HASH_SKIP_DIRS = {".git", "__pycache__", "__pypackages__"}
 
 
 class Fail(Exception):
@@ -118,6 +124,31 @@ def replace_skill(root: Path, name: str, src: Path) -> None:
     shutil.copytree(src, dest, symlinks=False)
 
 
+def skill_folder_hash(folder: Path) -> str:
+    """The `skills` CLI's computedHash of a skill folder: its README (1.10.1), section
+    "Lock File Content Hash". Every regular file except those named metadata.json and
+    those under a folder named metadata.json, .git, __pycache__ or __pypackages__ (the
+    CLI's isExcluded), sorted by the bytes of its /-joined path (UTF-8; a name that is
+    not UTF-8 keeps its raw bytes); CRLF read as LF in a file with no NUL byte; one
+    sha256 fed, per file, path NUL length NUL content. Symlinks are skipped:
+    replace_skill copies with symlinks=False, so a fetched folder holds none."""
+    files = []
+    for top, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in HASH_SKIP_DIRS and d not in HASH_SKIP_FILES]
+        for name in names:
+            path = Path(top) / name
+            if name in HASH_SKIP_FILES or path.is_symlink() or not path.is_file():
+                continue
+            files.append((os.fsencode(path.relative_to(folder).as_posix()), path))
+    digest = hashlib.sha256()
+    for rel, path in sorted(files):
+        data = path.read_bytes()
+        if b"\0" not in data:
+            data = data.replace(b"\r\n", b"\n")
+        digest.update(rel + b"\0" + str(len(data)).encode() + b"\0" + data)
+    return digest.hexdigest()
+
+
 def from_dir(root: Path, pristine: Path, names: list[str]) -> None:
     pristine = pristine.resolve()
     if pristine == (root / SKILLS).resolve():
@@ -165,6 +196,9 @@ def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
             clone, commit = clones[entry["source"]]
             replace_skill(root, name, (clone / entry["skillPath"]).parent)
             entry["commit"] = commit
+            entry["computedHash"] = skill_folder_hash(root / SKILLS / name)
+            # Keys sorted, as the skills CLI's stringifyLock writes them.
+            skills[name] = dict(sorted(entry.items()))
             print(f"updated {name} @ {commit[:12]}")
     lock["skills"] = dict(sorted(skills.items()))
     (root / LOCK).write_text(json.dumps(lock, indent=2) + "\n")

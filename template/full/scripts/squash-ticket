@@ -9,7 +9,9 @@ ticket's parent issue (PREFIX from .claude/starter.json). `--review` squashes th
 spec's review-fix branch <PREFIX>-<spec#>-review instead. Run it from the main checkout
 or any worktree. In order it:
 
-1. refuses, changing nothing, when the ticket has no parent (it is a spec, which
+1. refuses, changing nothing, when the tracker lacks a label that
+   docs/agents/triage-labels.md names (create them with `scripts/apply-ruleset --yes`),
+   when the ticket has no parent (it is a spec, which
    reaches main through its own PR and scripts/merge-pr), when `--review` is given a
    ticket, or when the spec branch's PR has already merged;
 2. refuses when a worktree is dirty (for the squashed branch's worktree, which step 9
@@ -139,6 +141,21 @@ def target(main, prefix, review, n):
     return Target(f"{prefix}-{n}", parent["number"], n, f"{issue['title']} (#{n})")
 
 
+def require_labels(main):
+    """Refuse while the tracker lacks a label of docs/agents/triage-labels.md, so a bug an
+    agent files with --label needs-triage is not filed without it."""
+    wanted = workflow.triage_labels(str(main))
+    if not wanted:
+        return
+    have = {label["name"] for label in gh_json(main, "label", "list", "--json", "name",
+                                                "--limit", "1000")}
+    missing = [name for name, _ in wanted if name not in have]
+    if missing:
+        raise Refused(f"the tracker lacks label(s) {', '.join(missing)} that "
+                      f"{workflow.TRIAGE_LABELS} names; create them with "
+                      f"`scripts/apply-ruleset --yes`, then re-run")
+
+
 def require_spec_open(main, spec_branch):
     merged = gh_json(main, "pr", "list", "--head", spec_branch, "--state", "merged",
                      "--json", "number,url")
@@ -193,6 +210,7 @@ def squash(local_green, review, n):
     prefix = workflow.config(str(here)).get("prefix")
     if not prefix:
         raise Refused(".claude/starter.json names no ticket prefix")
+    require_labels(main)
     source, spec, ticket, subject = target(main, prefix, review, n)
     spec_branch = f"{prefix}-{spec}"
     require_spec_open(main, spec_branch)

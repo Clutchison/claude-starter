@@ -10,7 +10,12 @@ The skills speak of five triage roles; this tracker uses the role names as its l
 | `ready-for-human` | Needs a human to do it                          |
 | `wontfix`         | Will not be actioned                            |
 
-Two more labels, outside the triage roles:
+One more label, outside the triage roles:
 
-- **`spec`**: a parent issue written by `/to-spec`. Its sub-issues are its tickets. Specs sit side by side, never one inside another.
-- **`lesson`**: a rule learned in a real project that would help every project. Filed on the claude-starter repo, not this one, by `/retro` or by a ticket of a `/retro-for-spec` spec; claude-starter turns each into a change to the template.
+| Label  | Meaning                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------ |
+| `spec` | A parent issue written by `/to-spec`; its sub-issues are its tickets. Specs sit side by side, never nested. |
+
+With the GitHub tracker, every label in a table above must exist on GitHub: `scripts/apply-ruleset --yes` creates them all (read from this file), and `scripts/squash-ticket` refuses while one is missing. A label added to a table is created on the next `apply-ruleset` run.
+
+Not a label of this repo: **`lesson`**, a rule learned in a real project that would help every project. Filed on the claude-starter repo, not this one, by `/retro` or by a ticket of a `/retro-for-spec` spec; claude-starter turns each into a change to the template.

@@ -7,7 +7,9 @@ relies on. It publishes, so it prints what it will do and acts only with --yes.
 
 It sets the repo's merge settings (squash only, auto-merge on, delete branch on merge)
 with `gh api --method PATCH repos/<owner>/<repo>`, then creates the ruleset named in
-ruleset.json, or updates the one of that name. Exit: 0 done (or dry run), 1 failed.
+ruleset.json, or updates the one of that name, then creates (or updates, `gh label
+create --force`) every label in a table of docs/agents/triage-labels.md, so a bug filed
+with `--label needs-triage` gets its label. Exit: 0 done (or dry run), 1 failed.
 """
 import json
 import subprocess
@@ -15,6 +17,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
+import workflow  # noqa: E402
+
 RULESET = ROOT / ".github" / "ruleset.json"
 SETTINGS = {
     "allow_squash_merge": "true",
@@ -59,6 +65,11 @@ def main(argv):
         print(f"  2. {plan[0]} from {RULESET.relative_to(ROOT)}: squash only, required "
               "status check 'check' (strict: up to date with main), no bypass, no "
               "deletion or force-push of main")
+        labels = workflow.triage_labels(str(ROOT))
+        if labels is None:
+            raise Failed(f"{workflow.TRIAGE_LABELS} not found; it lists the labels to create")
+        print(f"  3. create or update labels from {workflow.TRIAGE_LABELS}: "
+              f"{', '.join(name for name, _ in labels)}")
         if not act:
             print("Nothing changed. Re-run with --yes to apply.")
             return 0
@@ -67,6 +78,9 @@ def main(argv):
         print("  done: repo settings")
         gh("api", "--method", plan[1], plan[2], "--input", "-", stdin=json.dumps(ruleset))
         print(f"  done: {plan[0]}")
+        for name, meaning in labels:
+            gh("label", "create", name, "--force", "--description", meaning)
+        print(f"  done: {len(labels)} labels")
     except (Failed, OSError, ValueError, KeyError) as why:
         print(f"apply-ruleset: {why}", file=sys.stderr)
         return 1

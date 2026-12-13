@@ -33,12 +33,14 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 - **Every number and output line in a grilling question or a spec comes from running the code**, not memory. A wrong example in grilling becomes a wrong expected value in a ticket.
 - **What grilling settles is committed to the spec branch as soon as the spec issue exists**: glossary terms, ADRs and research, in `.claude/worktrees/<PREFIX>-<spec>` cut from `origin/main`, then pushed. Written in the main checkout before the spec number is known, they move to that worktree and the main checkout is restored. Left uncommitted, they are lost or land on the wrong branch.
 - **Work moved to another spec is struck from the old spec's body** by whoever moves it (`~~…~~` plus "(moved to #<n>)"). A comment alone leaves the body stating the old scope, and the Spec reviewer reviews against the body.
+- **A decision that changes what the spec body says is edited into the body when it is made**, marked `(changed in #<n>: <why>)`, whether it was made while slicing or in a ticket's review. A decision that goes against a user story is settled with the user first. Reviewers and later implementers read the body, so a decision left only in a comment or a review has them working to the old text.
 
 ## Starting a spec
 
 - **When the spec branch already exists, build on it**, locally or on `origin`, merging in `origin/main` if it is behind; `implement-spec`'s "create the integration branch" would drop what grilling committed there.
 - **When frontier tickets share files, set their squash order before any of them starts**: the ticket that touches least goes first. Post the order on the spec issue and fill each implementer's `<squash order>` slot. **A ticket's predecessor is the latest earlier ticket in the order that shares a file, fake or helper with it**; one that shares none has no predecessor and is squashed as soon as its CI is green. Without an order, implementers re-merge once per sibling squash.
 - **At the start of the spec, give the user each `ready-for-human` ticket's exact steps** (run the read-only ones first: **Steps for the user** in `git-workflow.md`). A step that runs the spec's new code runs it from the spec branch's worktree, because `main` lacks it until the PR merges, and ends by stopping what it started. Agent tickets go ahead meanwhile.
+- **The orchestrator ticks a `ready-for-human` criterion only as the user confirms it**, and posts a hand-back on that ticket saying what the user confirmed and when. A ticket closed with an unconfirmed criterion ticked records a step that never happened, and the real step is lost.
 
 ## Building a ticket
 

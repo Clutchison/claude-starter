@@ -175,6 +175,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #21 (claude-starter #19).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only. (The implementer brief's screenshot half is spec #41 group 9.)
 
+### A decision that changes the spec is edited into its body when made
+- **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.
+- **Origin:** over-notes spec #21 (claude-starter #20).
+- **Enforced:** full `docs/agents/implementing.md` › Planning a spec, beside "Work moved to another spec". Doc only.
+
+### `ready-for-human` criteria are ticked only as the user confirms them, with a hand-back
+- **Why:** A `ready-for-human` ticket was closed with a post-merge step ticked before it had happened, so the real step was lost.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #36).
+- **Enforced:** full `docs/agents/implementing.md` › Starting a spec. Doc only.
+
 ### Hand-backs go on the ticket; bugs found outside the ticket get filed with `needs-triage`
 - **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
 - **Origin:** poker-coach & issue_hud `implementer-brief.md`.

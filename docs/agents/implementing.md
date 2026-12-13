@@ -35,6 +35,9 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 - **What grilling settles is committed to the spec branch as soon as the spec issue exists**: glossary terms, ADRs and research, in `.claude/worktrees/<PREFIX>-<spec>` cut from `origin/main`, then pushed. Written in the main checkout before the spec number is known, they move to that worktree and the main checkout is restored. Left uncommitted, they are lost or land on the wrong branch.
 - **Work moved to another spec is struck from the old spec's body** by whoever moves it (`~~…~~` plus "(moved to #<n>)"). A comment alone leaves the body stating the old scope, and the Spec reviewer reviews against the body.
 - **A decision that changes what the spec body says is edited into the body when it is made**, marked `(changed in #<n>: <why>)`, whether it was made while slicing or in a ticket's review. A decision that goes against a user story is settled with the user first. Reviewers and later implementers read the body, so a decision left only in a comment or a review has them working to the old text.
+- **A change to behaviour the user sees is grilled on that behaviour before it is filed, as a spec (through `/to-spec`) or as tickets, even when it comes from `/improve-codebase-architecture`**: that skill's grilling loop covers the deepened module's design, not what the user sees. Left ungrilled, those decisions come up mid-build, each a pause for the user and rework. The grilling:
+  - writes each rule the spec moves from advisory to enforced as its worst case with a real input (a real date, a real time zone, a real file), so a bad rule shows up on paper;
+  - lists each pair of behaviour changes that touch the same state, and settles each pair.
 
 ## Starting a spec
 
@@ -83,4 +86,4 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
   - a rule that would help every project: a `lesson` issue on claude-starter, filed by one ticket of the retro's spec;
   - a mechanical check, a tool or a fix: its own small ticket.
 - **The retro's edits reach `main` like any change**, on their own branch and PR (**Branch rules**).
-- **Every few specs, the retro adds a repo-wide sweep** for duplication and shallow modules (`/improve-codebase-architecture`), filed as tickets.
+- **Every few specs, the retro adds a repo-wide sweep** for duplication and shallow modules (`/improve-codebase-architecture`), filed as tickets. A sweep ticket that changes what the user sees is grilled on that behaviour first (**Planning a spec**).

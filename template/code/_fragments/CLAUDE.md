@@ -4,3 +4,4 @@
 - **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
 - **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
 - **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+- **Running the app**: when the project section has no `## Run`, add it the first time you need to start the app: a **Start** line (the command that starts it, or "n/a") and a **Smoke test** line (one action a user takes, and what they should see, or "n/a").

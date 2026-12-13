@@ -107,6 +107,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #1 and bean-gpt spec #1 (#2, #25); bean-gpt#16 (#28).
 - **Enforced:** code `workflow.set_up()`, run by `merge-pr` in the main checkout once `main` moves and by `--local-green` in its throwaway worktree; full `squash-ticket` runs it in the spec worktree before `scripts/check`. Tests: `test_squash_ticket.py` `Setup`, `test_merge_pr.py` `SetUpMain`.
 
+### A code project's `CLAUDE.md` says how to start its app and one smoke test, in `## Run`
+- **Why:** Without it, each session works out again how to run the app, and proving behaviour the way a user meets it has no starting point; the article's fix is an `init.sh` every session reads.
+- **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #57.
+- **Enforced:** code `_fragments/CLAUDE.project.md` (the `## Run` piece, appended by `starter new`) and the managed rule in `_fragments/CLAUDE.md` (add it when missing); user `new-project` asks for both lines; `tests/test_e2e.py` (new, core-only, update, upgrade).
+
 ### Hooks are tested against a sandbox repo with a fake `gh`
 - **Why:** Hook regressions block every session; they were caught only by hand before tests existed.
 - **Origin:** issue_hud `.claude/hooks/test_*.py`; poker-coach `tests/gitsandbox.py`.

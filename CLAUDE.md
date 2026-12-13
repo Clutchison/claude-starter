@@ -4,6 +4,11 @@ The template every new project starts from, plus the user layer (`~/.claude`) an
 
 This repo is a Self-hosted Starter: a project built from itself (layers core and code, process full), so the managed block below, `.claude/`, `.agents/skills/`, `docs/agents/` and the managed `scripts/` are installed from its own `template/` by `bin/starter update` and committed.
 
+## Run
+
+- **Start**: n/a (no app; `bin/starter new <scratch dir> --project demo --prefix DM --code` builds a project from `template/`)
+- **Smoke test**: n/a (that scratch project's `scripts/setup` and `scripts/check` pass)
+
 <!-- starter:begin -->
 ## Agent docs
 
@@ -18,6 +23,7 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 - **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
 - **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
 - **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+- **Running the app**: when the project section has no `## Run`, add it the first time you need to start the app: a **Start** line (the command that starts it, or "n/a") and a **Smoke test** line (one action a user takes, and what they should see, or "n/a").
 
 ## Specs (full process)
 
@@ -57,6 +63,7 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
 - **`_seed/`**: *owned* files, copied only by `starter new` (and by `upgrade` when absent), never touched again. Examples: `GLOSSARY.md` stub, the project section of `CLAUDE.md`.
 - **`_fragments/`**: pieces composed across layers, in layer order core → code → full → overlays:
   - `CLAUDE.md`: concatenated into the managed block of the project's `CLAUDE.md`, between `<!-- starter:begin -->` and `<!-- starter:end -->`. Text outside the markers is owned by the project.
+  - `CLAUDE.project.md` (code layer today): the project-section piece, appended to the seeded `CLAUDE.md` just above `<!-- starter:begin -->`, only by `starter new` and only for the layers chosen there (so `## Run` reaches code projects, never core-only ones). Owned once written: `update` never writes it, and `upgrade` never appends it, even when it adds the layer, since the project's `CLAUDE.md` already exists.
   - `settings.json`: deep-merged into `.claude/settings.json` (objects merge, lists concatenate without duplicates).
   - `gitignore`: concatenated into `.gitignore`'s managed block (`# starter:begin` / `# starter:end`).
   - `gitattributes`: concatenated into `.gitattributes`' managed block (same markers), so a project keeps its own lines (e.g. `export-ignore`) below it.

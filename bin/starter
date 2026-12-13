@@ -190,6 +190,11 @@ def build(root: Path, cfg: dict, source: str, seed: str) -> dict:
     claude = root / "CLAUDE.md"
     if not claude.exists():
         raise StarterError("CLAUDE.md missing; core/_seed should create it")
+    if seed == "new":  # project-section pieces: appended once, owned from then on
+        pieces = [substitute(f.strip(), cfg) for f in fragments(layers, "CLAUDE.project.md")]
+        if pieces:
+            head, tail = claude.read_text().split(CLAUDE_BEGIN, 1)
+            claude.write_text(head.rstrip("\n") + "\n\n" + "\n\n".join(pieces) + "\n\n" + CLAUDE_BEGIN + tail)
     body = substitute("\n\n".join(f.strip() for f in fragments(layers, "CLAUDE.md")), cfg)
     claude.write_text(replace_block(claude.read_text(), CLAUDE_BEGIN, CLAUDE_END, body, "CLAUDE.md"))
 

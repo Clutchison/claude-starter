@@ -37,7 +37,8 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 - `runs`: list of {headBranch, headSha, status, conclusion, databaseId, url} for
   `run list --branch <b>`.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
-- `labels`: names `label list` lists; unset, the six of docs/agents/triage-labels.md.
+- `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
+  lists (`workflow.triage_labels()`), so the fixture cannot drift from the doc.
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
   `fail_times`: {prefix: n} fails only the next n such calls; `hang`: prefixes that
   sleep 60s (in a child) first.
@@ -55,7 +56,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import unittest
 import zipfile
 from pathlib import Path
 
@@ -193,9 +193,7 @@ def main():
         branch = option("--branch")
         print(json.dumps([r for r in state.get("runs", []) if r.get("headBranch") == branch]))
     elif cmd == ["label", "list"]:
-        names = state.get("labels", ["needs-triage", "needs-info", "ready-for-agent",
-                                     "ready-for-human", "wontfix", "spec"])
-        print(json.dumps([{"name": n} for n in names]))
+        print(json.dumps([{"name": n} for n in state.get("labels", [])]))
     elif cmd == ["repo", "view"]:
         print(json.dumps({"nameWithOwner": state.get("repo", "example/repo")}))
     elif args[:1] == ["api"]:
@@ -216,19 +214,33 @@ def command(argv):
     return workflow.script(*argv)
 
 
+def triage_label_names():
+    """Every label docs/agents/triage-labels.md lists, read as the scripts read it."""
+    doc = source(workflow.TRIAGE_LABELS)
+    return [name for name, _ in workflow.triage_labels(doc.parents[2])]
+
+
 def fake_gh_exe(dest):
     """Write the fake gh as dest, a gh.exe, for Windows: `subprocess.run(["gh", ...])`
     there finds only gh.exe on PATH, so a script named gh would be passed over for the
     real gh. The exe is pip's script launcher followed by a #! line naming this Python
-    and a zip whose __main__.py is FAKE_GH, as pip builds its own pip.exe. Without
-    pip's launcher the test is skipped, never run against the real gh."""
+    and a zip whose __main__.py is FAKE_GH, as pip builds its own pip.exe.
+
+    pip's launcher is not stdlib (pip vendors it, privately). The stdlib has no
+    launcher that runs a script named by the exe: venv's launcher, copied as gh.exe,
+    starts the base python.exe with gh's arguments, so the fake could only run from a
+    .pth file at interpreter startup and exit the process from there. So pip's stays,
+    and its absence is an error naming the cause, never a skip: a Windows run that
+    silently skipped every gh test would look green."""
     try:
         from pip._vendor import distlib
-    except ImportError:
-        raise unittest.SkipTest("Windows: no pip launcher here to build a fake gh.exe")
+    except ImportError as e:
+        raise RuntimeError("Windows: the fake gh.exe is built from pip's script launcher "
+                           f"(pip._vendor.distlib), which this Python lacks: {e}") from e
     launcher = Path(distlib.__file__).parent / "t64.exe"
     if not launcher.is_file():
-        raise unittest.SkipTest(f"Windows: no {launcher.name} here to build a fake gh.exe")
+        raise RuntimeError(f"Windows: pip's script launcher {launcher} is missing, so the "
+                           "fake gh.exe cannot be built")
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("__main__.py", FAKE_GH)
@@ -280,7 +292,8 @@ class GitSandbox:
             gh.write_text(f"#!{sys.executable}\n" + FAKE_GH)
             gh.chmod(0o755)
         self.gh_log.touch()
-        self.gh_state.write_text(json.dumps({"repo": "example/repo"}))
+        self.gh_state.write_text(json.dumps({"repo": "example/repo",
+                                             "labels": triage_label_names()}))
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.pop("CLAUDE_PROJECT_DIR", None)
         self.env = {

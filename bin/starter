@@ -27,7 +27,7 @@ STARTER_CI = Path(".github/workflows/check.yml")  # skipped when the manifest sa
 SPECIAL = {"_fragments", "_seed", "_tracker"}
 SKILLS = Path(".agents/skills")
 CLAUDE_BEGIN, CLAUDE_END = "<!-- starter:begin -->", "<!-- starter:end -->"
-IGNORE_BEGIN, IGNORE_END = "# starter:begin", "# starter:end"
+HASH_BEGIN, HASH_END = "# starter:begin", "# starter:end"  # .gitignore, .gitattributes
 
 
 class StarterError(Exception):
@@ -194,9 +194,9 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
         if not block and not path.exists():
             continue
         text = path.read_text() if path.exists() else ""
-        if IGNORE_BEGIN not in text:
-            text = f"{IGNORE_BEGIN}\n{IGNORE_END}\n" + text
-        path.write_text(replace_block(text, IGNORE_BEGIN, IGNORE_END, block, dotfile))
+        if HASH_BEGIN not in text:
+            text = f"{HASH_BEGIN}\n{HASH_END}\n" + text
+        path.write_text(replace_block(text, HASH_BEGIN, HASH_END, block, dotfile))
 
     # stale managed files from a previous version
     for rel in sorted(old_managed - set(managed)):

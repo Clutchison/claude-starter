@@ -538,8 +538,7 @@ def check_locally(main, sha, say=print):
         if not os.path.exists(exe):
             say(f"local green: {sha[:12]} has no scripts/check")
             return False
-        if not set_up(path, say, env):
-            say(f"local green: scripts/setup failed on {sha[:12]}")
+        if not set_up(path, say, env):  # it says why
             return False
         say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
             "so its CI-only steps (scripts/check.d/ci/) run too")

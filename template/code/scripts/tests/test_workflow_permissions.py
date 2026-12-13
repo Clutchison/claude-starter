@@ -9,11 +9,11 @@ import textwrap
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]
-for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
 from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
 
 STEP = Path(__file__).resolve().parents[1] / "check.d" / "22-workflow-permissions"
@@ -124,7 +124,8 @@ class WorkflowPermissions(unittest.TestCase):
             "              persist-credentials: false\n",
             "          - with:\n              persist-credentials: 'false'\n"
             "            uses: actions/checkout@v4\n"))
-        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+        out = self.check()
+        self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_the_next_steps_persist_credentials_does_not_count(self):
         # The second checkout sets it; the first does not.
@@ -148,6 +149,25 @@ class WorkflowPermissions(unittest.TestCase):
             """)
         self.assertFails("comment.yaml", "permissions: {}", "persist-credentials: false")
 
+    def test_a_step_input_named_permissions_is_not_a_grant(self):
+        # Only a job's or the workflow's own `permissions:` grants scope (#41 review).
+        self.workflow("check.yml", """\
+            on: [pull_request]
+            jobs:
+              check:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: actions/checkout@v4
+                  - uses: example/make-token@v1
+                    with:
+                      permissions: write
+                      scopes:
+                        permissions:
+                          contents: write
+            """)
+        out = self.check()
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def test_a_write_named_only_in_a_comment_is_not_a_grant(self):
         self.workflow("check.yml", """\
             on: [pull_request]
@@ -159,7 +179,8 @@ class WorkflowPermissions(unittest.TestCase):
                 steps:
                   - uses: actions/checkout@v4
             """)
-        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+        out = self.check()
+        self.assertEqual(out.returncode, 0, out.stderr)
 
 
 if __name__ == "__main__":

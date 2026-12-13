@@ -2,56 +2,28 @@
 """package.json sets `packageManager` (`pnpm@<version>`) whenever a workflow in
 .github/workflows runs pnpm/action-setup without a `version` of its own: the action
 reads pnpm's version from that field, and without it every CI run fails at setup
-while scripts/check passes locally. Workflows are read by line and indentation,
-no YAML library."""
+while scripts/check passes locally. Workflows are read by line and indentation
+(.claude/hooks/actions_yaml.py)."""
 import json
 import re
 import sys
 from pathlib import Path
 
-SETUP = re.compile(r"(\s*)(-\s+)?uses\s*:\s*['\"]?pnpm/action-setup(@|['\"]?\s*$)")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+import actions_yaml as yml  # noqa: E402
+
 VERSION = re.compile(r"(?<![\w-])version\s*:")
 
 
-def strip_comment(line):
-    return re.sub(r"(^|\s)#.*", "", line).rstrip()
-
-
-def indent(line):
-    return len(line) - len(line.lstrip())
-
-
-def step_lines(lines, i, m):
-    """The lines of the step whose `uses:` is line i: from its `- ` to the next line
-    that sits left of its keys."""
-    k = len(m.group(1)) + len(m.group(2) or "")
-    start = i
-    if not m.group(2):
-        for j in range(i - 1, -1, -1):
-            if not lines[j].strip():
-                continue
-            d = re.match(r"\s*-\s+", lines[j])
-            if d and d.end() == k:
-                start = j
-                break
-            if indent(lines[j]) < k:
-                break
-    end = i + 1
-    while end < len(lines) and (not lines[end].strip() or indent(lines[end]) >= k):
-        end += 1
-    return lines[start:end]
-
-
 def unversioned(path):
-    lines = [strip_comment(line) for line in path.read_text().splitlines()]
-    return [f"{path}:{i + 1}" for i, line in enumerate(lines)
-            if (m := SETUP.match(line))
-            and not any(VERSION.search(s) for s in step_lines(lines, i, m))]
+    steps = yml.steps_using(yml.read(path), "pnpm/action-setup")
+    return [f"{path}:{i + 1}" for i, step in steps
+            if not any(VERSION.search(s) for s in step)]
 
 
 def main():
     uses = []
-    for path in sorted(Path(".github/workflows").glob("*.y*ml")):
+    for path in yml.files():
         uses += unversioned(path)
     if not uses:
         return 0
@@ -61,7 +33,7 @@ def main():
                 return 0
     except FileNotFoundError:
         pass
-    print("package.json has no `packageManager` (e.g. \"pnpm@10.12.1\"), but "
+    print("package.json has no `packageManager` (\"pnpm@<version>\"), but "
           "pnpm/action-setup reads pnpm's version from it here:", file=sys.stderr)
     print("\n".join(uses), file=sys.stderr)
     return 1

@@ -82,10 +82,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #1 (#2's `PlayerCard`, `.player-card`); claude-starter #5.
 - **Enforced:** code `check.d/25-glossary-avoid` (words joined by space, `-`, `_` or nothing, at word or identifier boundaries); `scripts/tests/test_glossary_avoid.py`.
 
-### Avoided glossary terms are checked in Markdown too; only the glossary, research notes and vendored skills are exempt
-- **Why:** Names are introduced in ADRs, the README, `CODING_STANDARDS.md` and agent docs, then copied into code; skipping `*.md` and `docs/` let those slips through to a review round trip.
-- **Origin:** over-notes spec #14 (ADR 0002/0003, README, `CODING_STANDARDS.md`); claude-starter #11.
-- **Enforced:** code `check.d/25-glossary-avoid` (exempts every `GLOSSARY.md`, `docs/research/`, `.agents/`, `.claude/skills/`, the skill-patch folders); `scripts/tests/test_glossary_avoid.py`.
+### Avoided glossary terms are checked in Markdown too; only the glossary, research notes, vendored skills and **Starter**-managed files are exempt
+- **Why:** Names are introduced in ADRs, the README, `CODING_STANDARDS.md` and agent docs, then copied into code; skipping `*.md` and `docs/` let those slips through to a review round trip. Managed files are exempt because the project cannot edit them: a hit there could only be silenced by skipping the whole step.
+- **Origin:** over-notes spec #14 (ADR 0002/0003, README, `CODING_STANDARDS.md`); claude-starter #11; managed-file exemption: claude-starter #41 review.
+- **Enforced:** code `check.d/25-glossary-avoid` (exempts every `GLOSSARY.md`, `docs/research/`, `.agents/`, `.claude/skills/`, the skill-patch folders, every path in `.claude/starter.json`'s `managed` list and `CLAUDE.md`'s managed block); `scripts/tests/test_glossary_avoid.py`; core `docs/agents/domain.md` → Writing.
 
 ### Put the single drifting word on the _Avoid_ line; name an external literal you cannot rename as an exception
 - **Why:** _Avoid_ lines held phrases, so the one word that drifted ("asleep" for a defined state) passed; and a word that is also an API's field could only be avoided by leaving it off the list.
@@ -129,13 +129,13 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### The managed check steps run on every OS a project's CI uses
 - **Why:** On `windows-latest`, `10-hook-tests` (95 errors) and `12-script-tests` started scripts and the fake `gh` by their `#!` line (WinError 193), and a CRLF checkout failed `15-shellcheck` (SC1017) and `52-prettier-check` on every file, so a Windows project skipped whole managed steps.
 - **Origin:** bean-gpt #23 (spec #16) → claude-starter #40.
-- **Enforced:** code `workflow.script` starts a script through its interpreter on Windows (used by `check_locally`, `squash-ticket` and the tests' `gitsandbox.run`); `gitsandbox` builds the fake `gh` as `gh.exe` there, so the real `gh` is never reached, and `remove_tree` clears read-only git objects; the fake `gh` appends its log and writes its state under a lock (parallel calls overwrote each other's line on Windows); `workflow.kill_tree` uses `taskkill` where there is no `killpg`; `workflow.main_checkout` returns a native path; a test that needs Linux (`/proc`), a mode bit or a shell-script `gh` skips itself on Windows and says why. Proof: a `windows-latest` run of a built full and TypeScript project (Clutchison/claude-starter Actions run 49087166183). core `_fragments/gitattributes` puts `* text=auto eol=lf` in the managed block of `.gitattributes`; `check.yml` runs bash with `PYTHONUTF8=1` on every OS.
+- **Enforced:** code `workflow.script` starts a script through its interpreter on Windows (used by `check_locally`, `squash-ticket` and the tests' `gitsandbox.run`); `gitsandbox` builds the fake `gh` as `gh.exe` there (from pip's launcher; without it the tests error, never skip), so the real `gh` is never reached, and `remove_tree` clears read-only git objects; the fake `gh` appends its log and writes its state under a lock (parallel calls overwrote each other's line on Windows); `workflow.kill_tree` uses `taskkill` where there is no `killpg`; `workflow.main_checkout` returns a native path; a test that needs Linux (`/proc`), a mode bit or a shell-script `gh` skips itself on Windows and says why. Proof: a `windows-latest` run of a built full and TypeScript project (Clutchison/claude-starter Actions run 49087166183). core `_fragments/gitattributes` puts `* text=auto eol=lf` in the managed block of `.gitattributes`; `check.yml` runs bash with `PYTHONUTF8=1` on every OS.
 ## Workflows and packages
 
 ### A workflow that writes sets `permissions: {}` and `persist-credentials: false`; write scope only in a job that runs no project code
 - **Why:** A job that runs `pnpm install` or the build runs every dependency's install script; with a write token in scope, or left in `.git/config` by checkout, a compromised dependency can push or publish.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), release workflow Clutchison/bean-gpt#11; starter #38.
-- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow that grants a write scope); write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
+- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow whose top-level or job `permissions:` grants a write scope; a step input named `permissions` is not a grant), reading workflows through code `.claude/hooks/actions_yaml.py`; write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
 
 ### TypeScript: `package.json` pins `packageManager`
 - **Why:** `pnpm/action-setup` without a `version` reads pnpm's version from `packageManager`; without it every CI run failed at setup while `scripts/check` passed locally.

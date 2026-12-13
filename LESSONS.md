@@ -135,6 +135,46 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
 - **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
 
+### Check each criterion against every other ticket's criteria that touch the same state
+- **Why:** Contradictions between tickets surfaced only at review, or as bugs: one ticket stored names "exactly as typed" while another trimmed them, so every Import duplicated a Player.
+- **Origin:** over-notes spec #1 (claude-starter #6).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A background save's lifecycle events are paths, each with a criterion and its prior-art module
+- **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
+- **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket that adds a state gets one criterion per surface that reacts to state, naming its owner ticket
+- **Why:** The new state's ticket covered where it was entered; surfaces owned by other tickets misbehaved in it until review found each one.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #32).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### "As X does" names the helper to extract and the module it moves to
+- **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
+- **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Each shared piece of code has one owner ticket, first in the squash order
+- **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Input only the user can supply starts with one real sample; the fixture copies its shapes
+- **Why:** A fixture written from a guess at an export format passed its tests while the real export's records had shapes the reader never handled.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #27).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (first `ready-for-human` step). Doc only.
+
+### Confirm the agent's machine has a criterion's credential, service or OS before filing it
+- **Why:** A criterion needed the Windows Credential Manager on a Linux agent machine, so its test was skipped and the gap found at review.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
+- **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
+- **Origin:** over-notes spec #21 (claude-starter #19).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only. (The implementer brief's screenshot half is spec #41 group 9.)
+
 ### Hand-backs go on the ticket; bugs found outside the ticket get filed with `needs-triage`
 - **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
 - **Origin:** poker-coach & issue_hud `implementer-brief.md`.

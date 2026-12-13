@@ -100,7 +100,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
 - **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file). Doc only.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 5 (the hand-back names the break, step 10). Doc only.
 
 ### A test-only option on production code throws on input it cannot honour exactly
 - **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
@@ -173,7 +173,27 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
 - **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
 - **Origin:** over-notes spec #21 (claude-starter #19).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only. (The implementer brief's screenshot half is spec #41 group 9.)
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 5 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
+
+### The implementer brief names `gh workflow run check.yml --ref <PREFIX>-<ticket>` and waits on the run at the exact tip
+- **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run.
+- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6).
+- **Enforced:** full `docs/agents/implementer-brief.md` step 9; `scripts/squash-ticket` refuses a branch without a green run on its exact tip.
+
+### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
+- **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
+- **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
+
+### Never change another ticket's test assertion to make your change pass; stop and report the conflict
+- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 5 and 10. Doc only.
+
+### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
+- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
+- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
 
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.

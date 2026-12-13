@@ -112,10 +112,35 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter design session.
 - **Enforced:** core skill patch `implement`; code `coding-standards` skill.
 
+### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
+- **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
+- **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file). Doc only.
+
+### A test-only option on production code throws on input it cannot honour exactly
+- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
+- **Origin:** over-notes spec #21, ticket #22; claude-starter #21.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._). Doc only.
+
+### A list the page loads is `null` until loaded; `[]` means empty
+- **Why:** over-notes' Category list started as `[]`; a click before it loaded read "no Categories" and cleared the Player's Category (the spec's only High finding).
+- **Origin:** over-notes spec #21, ticket #23; claude-starter #18.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › UI state (_Judgement._, kept only in projects with a UI). Doc only.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.
 - **Enforced:** core skill patches; `issue-tracker.md`.
+
+### `implement-spec` stops at once on a project whose `process` is not `full`
+- **Why:** It lands tickets with `scripts/squash-ticket` and `spec-workflow.md`, which only the full layer ships; a light project found out midway.
+- **Origin:** over-notes spec #1 (claude-starter#4).
+- **Enforced:** core skill patch `implement-spec` (step 1 reads `.claude/starter.json`, points to `starter upgrade --process full` or `/implement`).
+
+### PR Evidence output is pasted from a real run, never composed
+- **Why:** A composed sample reads as proof but proves nothing, and it can be wrong; reviewers trust Evidence most.
+- **Origin:** over-notes PR #20, spec #14 (claude-starter#12).
+- **Enforced:** core skill patch `pr` (Evidence section). Doc only.
 
 ## Tickets and specs (full process)
 
@@ -148,6 +173,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Lessons learned in one repo never reached the others; this file had to be assembled by hand.
 - **Origin:** claude-starter design session.
 - **Enforced:** core skill patch `retro` (files a `lesson` issue on claude-starter).
+
+### Search the starter's open issues before filing a lesson; comment on a match
+- **Why:** A duplicate splits the evidence across two issues, and the fix gets prioritised on half of it.
+- **Origin:** bean-gpt#16: claude-starter#25 duplicated #2, and its `dist/` comment duplicated #3 (claude-starter#30).
+- **Enforced:** core skill patch `retro`; code `retro-for-spec` skill. Doc only.
 
 ## Editing
 

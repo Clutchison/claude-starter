@@ -107,10 +107,35 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter design session.
 - **Enforced:** core skill patch `implement`; code `coding-standards` skill.
 
+### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
+- **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
+- **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file). Doc only.
+
+### A test-only option on production code throws on input it cannot honour exactly
+- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
+- **Origin:** over-notes spec #21, ticket #22; claude-starter #21.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._). Doc only.
+
+### A list the page loads is `null` until loaded; `[]` means empty
+- **Why:** over-notes' Category list started as `[]`; a click before it loaded read "no Categories" and cleared the Player's Category (the spec's only High finding).
+- **Origin:** over-notes spec #21, ticket #23; claude-starter #18.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › UI state (_Judgement._, kept only in projects with a UI). Doc only.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.
 - **Enforced:** core skill patches; `issue-tracker.md`.
+
+### `implement-spec` stops at once on a project whose `process` is not `full`
+- **Why:** It lands tickets with `scripts/squash-ticket` and `spec-workflow.md`, which only the full layer ships; a light project found out midway.
+- **Origin:** over-notes spec #1 (claude-starter#4).
+- **Enforced:** core skill patch `implement-spec` (step 1 reads `.claude/starter.json`, points to `starter upgrade --process full` or `/implement`).
+
+### PR Evidence output is pasted from a real run, never composed
+- **Why:** A composed sample reads as proof but proves nothing, and it can be wrong; reviewers trust Evidence most.
+- **Origin:** over-notes PR #20, spec #14 (claude-starter#12).
+- **Enforced:** core skill patch `pr` (Evidence section). Doc only.
 
 ## Tickets and specs (full process)
 
@@ -119,6 +144,46 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Each rule traces to a ticket that passed its criteria and still shipped the bug.
 - **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
 - **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
+
+### Check each criterion against every other ticket's criteria that touch the same state
+- **Why:** Contradictions between tickets surfaced only at review, or as bugs: one ticket stored names "exactly as typed" while another trimmed them, so every Import duplicated a Player.
+- **Origin:** over-notes spec #1 (claude-starter #6).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A background save's lifecycle events are paths, each with a criterion and its prior-art module
+- **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
+- **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket that adds a state gets one criterion per surface that reacts to state, naming its owner ticket
+- **Why:** The new state's ticket covered where it was entered; surfaces owned by other tickets misbehaved in it until review found each one.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #32).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### "As X does" names the helper to extract and the module it moves to
+- **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
+- **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Each shared piece of code has one owner ticket, first in the squash order
+- **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Input only the user can supply starts with one real sample; the fixture copies its shapes
+- **Why:** A fixture written from a guess at an export format passed its tests while the real export's records had shapes the reader never handled.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #27).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (first `ready-for-human` step). Doc only.
+
+### Confirm the agent's machine has a criterion's credential, service or OS before filing it
+- **Why:** A criterion needed the Windows Credential Manager on a Linux agent machine, so its test was skipped and the gap found at review.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
+- **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
+- **Origin:** over-notes spec #21 (claude-starter #19).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only. (The implementer brief's screenshot half is spec #41 group 9.)
 
 ### Hand-backs go on the ticket; bugs found outside the ticket get filed with `needs-triage`
 - **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
@@ -143,6 +208,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Lessons learned in one repo never reached the others; this file had to be assembled by hand.
 - **Origin:** claude-starter design session.
 - **Enforced:** core skill patch `retro` (files a `lesson` issue on claude-starter).
+
+### Search the starter's open issues before filing a lesson; comment on a match
+- **Why:** A duplicate splits the evidence across two issues, and the fix gets prioritised on half of it.
+- **Origin:** bean-gpt#16: claude-starter#25 duplicated #2, and its `dist/` comment duplicated #3 (claude-starter#30).
+- **Enforced:** core skill patch `retro`; code `retro-for-spec` skill. Doc only.
 
 ## Editing
 

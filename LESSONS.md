@@ -159,6 +159,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** skill inventory 2026-12-02. ADR 0001.
 - **Enforced:** code `check.d/20-skill-patches` (`update-skills --check`).
 
+### The Starter's pristine skills are refreshed fetch-only, never patched in place
+- **Why:** `update-skills --root template/core` fetched and then applied every patch into `template/core/.agents/skills/`, so the only way to bump the vendored skills left the pristine copy patched, and every patch would then fail against it.
+- **Origin:** spec #54 (claude-starter#55).
+- **Enforced:** core `update-skills --pristine` (fetch and record only; refused with `--from` or `--check` and on a tree with a patch applied; replaces nothing when a locked skill is missing upstream), tested in `tests/test_update_skills.py` (`Pristine`); `check.d/83-self-hosted-in-sync`; `check.d/20-skill-patches`. The bump steps: this repo's `CLAUDE.md` → Working here.
+
 ### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
 - **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
 - **Enforced:** core skill patch `code-review`.

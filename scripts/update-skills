@@ -4,6 +4,7 @@
     scripts/update-skills [--root DIR] [--ref REF] [--add NAME ...]
     scripts/update-skills [--root DIR] --from DIR
     scripts/update-skills [--root DIR] --check
+    scripts/update-skills [--root DIR] [--ref REF] [--add NAME ...] --pristine
 
 Default: clone each upstream named in skills-lock.json at --ref (default: its
 default branch HEAD), replace .agents/skills/<name> for every locked skill with
@@ -17,6 +18,10 @@ Then apply .claude/skill-patches/*.patch, then .claude/skill-patches.local/*.pat
 in name order, and make sure .claude/skills/<name> links to every skill.
 
 --check: verify every patch is applied; exit 1 naming the ones that are not.
+
+--pristine: fetch as the default does, record the commit, and stop: no patch is
+applied and no link written. For the Starter's own pristine copy under
+template/core, which must stay byte-for-byte upstream. Refused with --from or --check.
 """
 from __future__ import annotations
 
@@ -152,6 +157,10 @@ def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
             source = sources[0]
             skills[name] = {"commit": "", "skillPath": find_skill(clones[source][0], name),
                             "source": source, "sourceType": "github"}
+        missing = sorted(name for name, e in skills.items()
+                         if not (clones[e["source"]][0] / e["skillPath"]).is_file())
+        if missing:
+            raise Fail(f"no upstream skill for {', '.join(missing)} at the fetched commit; nothing was replaced")
         for name, entry in sorted(skills.items()):
             clone, commit = clones[entry["source"]]
             replace_skill(root, name, (clone / entry["skillPath"]).parent)
@@ -171,9 +180,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from", dest="from_dir", type=Path, metavar="DIR",
                     help="take pristine skills from DIR instead of fetching")
     ap.add_argument("--check", action="store_true", help="only verify every patch is applied")
+    ap.add_argument("--pristine", action="store_true",
+                    help="fetch and record the commit only: apply no patch, write no link")
     a = ap.parse_args(argv)
     root = a.root.resolve()
     try:
+        if a.pristine:
+            clash = [flag for flag, given in (("--from", a.from_dir), ("--check", a.check)) if given]
+            if clash:
+                raise Fail(f"--pristine fetches; it cannot be combined with {' or '.join(clash)}")
+            applied = [p.relative_to(root).as_posix() for p in patches(root)
+                       if git_apply(root, p, "--reverse", "--check").returncode == 0]
+            if applied:
+                raise Fail(f"--pristine would strip patches applied under {root} ({', '.join(applied)}); "
+                           f"it refreshes the Starter's pristine copy: run it with --root template/core")
         if a.check:
             return check(root)
         lock = json.loads((root / LOCK).read_text())
@@ -183,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
             from_dir(root, a.from_dir, sorted(lock["skills"]))
         else:
             fetch(root, lock, a.ref, a.add)
+            if a.pristine:
+                return 0
         apply_patches(root)
         ensure_links(root)
     except Fail as e:

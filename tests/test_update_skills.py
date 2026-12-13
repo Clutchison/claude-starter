@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -28,8 +29,8 @@ diff --git a/.agents/skills/demo/SKILL.md b/.agents/skills/demo/SKILL.md
 """
 
 
-def run(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
+def run(*args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True)
 
 
 class TempProject(unittest.TestCase):
@@ -136,6 +137,75 @@ class Check(TempProject):
         self.assertNotEqual(run(step).returncode, 0)  # not applied yet
         self.assertEqual(self.update().returncode, 0)
         self.assertEqual(run(step, cwd=self.tmp).returncode, 0)
+
+
+class FakeUpstream(TempProject):
+    """A local git repo stands in for github.com/mattpocock/skills (url.insteadOf)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        up = self.tmp / "upstream"
+        (up / "skills" / "demo").mkdir(parents=True)
+        (up / "skills" / "demo" / "SKILL.md").write_text("---\nname: demo\n---\nUpstream v2.\n")
+        for cmd in (["init", "-q", "-b", "main"], ["add", "."],
+                    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "v2"]):
+            r = run("git", "-C", up, *cmd)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.upstream_commit = run("git", "-C", up, "rev-parse", "HEAD").stdout.strip()
+        self.env = dict(os.environ, GIT_CONFIG_COUNT="1",
+                        GIT_CONFIG_KEY_0=f"url.{up}.insteadOf",
+                        GIT_CONFIG_VALUE_0="https://github.com/mattpocock/skills.git")
+
+    def pristine_update(self, *extra: str) -> subprocess.CompletedProcess:
+        return run(self.root / "scripts" / "update-skills", "--pristine", *extra, env=self.env)
+
+
+class Pristine(FakeUpstream):
+    def test_fetches_records_commit_and_applies_no_patch_or_link(self) -> None:
+        (self.patches / "0001-demo.patch").write_text(PATCH)
+        r = self.pristine_update()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.skill_text(), "---\nname: demo\n---\nUpstream v2.\n")
+        lock = json.loads((self.root / "skills-lock.json").read_text())
+        self.assertEqual(lock["skills"]["demo"]["commit"], self.upstream_commit)
+        self.assertFalse((self.root / ".claude" / "skills").exists())
+
+    def test_refuses_from_and_check_naming_each_flag_given(self) -> None:
+        for given in (["--from"], ["--check"], ["--from", "--check"]):
+            with self.subTest(given=given):
+                args = [a for flag in given for a in ([flag, str(self.pristine)] if flag == "--from" else [flag])]
+                r = self.pristine_update(*args)
+                self.assertEqual(r.returncode, 1, r.stderr)  # not argparse's 2: the clash is named, not unknown
+                self.assertIn("--pristine", r.stderr)
+                for flag in given:
+                    self.assertIn(flag, r.stderr)
+                self.assertFalse((self.root / ".agents").exists())
+
+    def test_missing_upstream_skill_touches_nothing(self) -> None:
+        lock_path = self.root / "skills-lock.json"
+        lock = json.loads(lock_path.read_text())
+        lock["skills"]["gone"] = {"commit": "abc", "skillPath": "skills/gone/SKILL.md",
+                                  "source": "mattpocock/skills", "sourceType": "github"}
+        lock_path.write_text(json.dumps(lock))
+        before_lock = lock_path.read_text()
+        for name in ("demo", "gone"):
+            (self.root / ".agents/skills" / name).mkdir(parents=True)
+            (self.root / ".agents/skills" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nOld.\n")
+        r = self.pristine_update()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("gone", r.stderr)
+        self.assertEqual(self.skill_text(), "---\nname: demo\n---\nOld.\n")
+        self.assertEqual(lock_path.read_text(), before_lock)
+
+    def test_refuses_an_installed_tree(self) -> None:
+        # Installed = some patch is applied (template/core keeps .claude/skills links, so links can't tell).
+        (self.patches / "0001-demo.patch").write_text(PATCH)
+        self.assertEqual(self.update().returncode, 0)
+        r = self.pristine_update()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("0001-demo.patch", r.stderr)
+        self.assertIn("--root template/core", r.stderr)
+        self.assertIn("Patched line.", self.skill_text())
 
 
 class RealTemplate(unittest.TestCase):

@@ -12,6 +12,10 @@ _Avoid_: global config, home config
 The template repo a new project is created from; it holds only what belongs inside a repo.
 _Avoid_: boilerplate, scaffold, template project
 
+**Self-hosted Starter**:
+The **Starter** is itself a project built from the **Starter**, under the same rules, tools and skills it gives every other project.
+_Avoid_: dogfooding, bootstrap, meta-project
+
 **Core**:
 The part of the **Starter** every project gets, code or not: agent conventions, glossary, ADRs, the issue process.
 _Avoid_: base, common

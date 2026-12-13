@@ -46,6 +46,6 @@ Done when every row from both subagents is in the table, merged or as its own ro
 
 Below the table, write:
 
-> Strike any rows you don't want (by number), then run `/to-spec`. When writing the spec: leave out struck rows and rows landing as _drop_; put "Source: `/retro-for-spec`" under Further Notes; make the starter lessons one ticket that files each as a `lesson` issue on the starter repo (`starter_repo` in `.claude/starter.json`, `gh issue create -R <starter_repo> --label lesson`, with the rule, why, and origin in the body).
+> Strike any rows you don't want (by number), then run `/to-spec`. When writing the spec: leave out struck rows and rows landing as _drop_; put "Source: `/retro-for-spec`" under Further Notes; make the starter lessons one ticket that files each as a `lesson` issue on the starter repo (`starter_repo` in `.claude/starter.json`, `gh issue create -R <starter_repo> --label lesson`, with the rule, why, and origin in the body), after searching its open issues for each (`gh issue list -R <starter_repo> --state open --search '<key words>'`) and commenting on a match with the new occurrence instead of filing.
 
 When the user strikes rows, mark each struck row _dropped_ in a reply, so `/to-spec` reads the final set from the conversation.

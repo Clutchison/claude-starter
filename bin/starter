@@ -3,7 +3,7 @@
 
     starter new DIR --project NAME --prefix PX [--code] [--process light|full]
                     [--overlay python|typescript ...] [--tracker local|github]
-    starter update  [--root DIR] [--source DIR]
+    starter update  [--root DIR] [--source DIR]   (manifest source "." = the root itself)
     starter upgrade [--root DIR] [--process full] [--overlay NAME] [--tracker github]
 
 The layer contract lives in claude-starter/CLAUDE.md; this file is its only
@@ -27,6 +27,7 @@ STARTER_CI = Path(".github/workflows/check.yml")  # skipped when the manifest sa
 SPECIAL = {"_fragments", "_seed", "_tracker"}
 SKILLS = Path(".agents/skills")
 CLAUDE_BEGIN, CLAUDE_END = "<!-- starter:begin -->", "<!-- starter:end -->"
+SELF = "."  # manifest source meaning the root being updated (a Self-hosted Starter)
 HASH_BEGIN, HASH_END = "# starter:begin", "# starter:end"  # .gitignore, .gitattributes
 
 
@@ -216,7 +217,12 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
         if r.returncode:
             raise StarterError("scripts/update-skills failed; a skill patch no longer applies (see above)")
 
-    cfg = dict(cfg, source=str(source), version=source_version(source), managed=sorted(set(managed)))
+    if cfg.get("source") == SELF and source == root:
+        # self-hosted: the root's own tree; no path or version, so the manifest never drifts
+        cfg = {k: v for k, v in cfg.items() if k != "version"}
+        cfg = dict(cfg, source=SELF, managed=sorted(set(managed)))
+    else:
+        cfg = dict(cfg, source=str(source), version=source_version(source), managed=sorted(set(managed)))
     (root / MANIFEST).write_text(json.dumps(cfg, indent=2) + "\n")
     return cfg
 
@@ -232,7 +238,10 @@ def untrack_bytecode(root: Path) -> None:
         print(f"starter: untracked {len(pyc)} .pyc file(s); commit the removal")
 
 
-def source_dir(a, cfg: dict) -> Path:
+def source_dir(a, cfg: dict, root: Path) -> Path:
+    """--source wins; a manifest source of '.' is the root being updated (its working tree)."""
+    if not a.source and cfg["source"] == SELF:
+        return root
     return Path(a.source or cfg["source"]).expanduser().resolve()
 
 
@@ -269,7 +278,7 @@ def cmd_new(a) -> dict:
 def cmd_update(a) -> dict:
     root = Path(a.root).resolve()
     cfg = load(root)
-    out = build(root, cfg, source_dir(a, cfg), seed="none")
+    out = build(root, cfg, source_dir(a, cfg, root), seed="none")
     untrack_bytecode(root)
     return out
 
@@ -289,7 +298,7 @@ def cmd_upgrade(a) -> dict:
             cfg["overlays"].append(o)
     if a.tracker:
         cfg["tracker"] = a.tracker
-    out = build(root, cfg, source_dir(a, cfg), seed="absent")
+    out = build(root, cfg, source_dir(a, cfg, root), seed="absent")
     untrack_bytecode(root)
     if "code" in out["layers"] and (root / ".githooks").is_dir():
         subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=False)
@@ -330,7 +339,7 @@ def main(argv=None) -> int:
         print(f"starter: {e}", file=sys.stderr)
         return 1
     print(f"starter: {a.cmd} done — layers {cfg['layers']}, process {cfg['process']}, "
-          f"overlays {cfg['overlays']}, tracker {cfg['tracker']}, version {cfg['version'][:12]}")
+          f"overlays {cfg['overlays']}, tracker {cfg['tracker']}, version {cfg.get('version', 'working tree')[:12]}")
     return 0
 
 

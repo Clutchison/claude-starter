@@ -3,12 +3,15 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+STARTER_BIN = HERE.parent / "bin" / "starter"
 loader = importlib.machinery.SourceFileLoader("starter", str(HERE.parent / "bin" / "starter"))
 spec = importlib.util.spec_from_loader("starter", loader)
 starter = importlib.util.module_from_spec(spec)
@@ -215,6 +218,81 @@ class StarterTest(unittest.TestCase):
         self.new("--code")
         subprocess.run(["rm", "-rf", str(self.proj / ".git")], check=True)
         self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+
+    # ---------- self-hosted: a manifest source of "." ----------
+
+    def run_starter(self, *args, cwd):
+        return subprocess.run([sys.executable, str(STARTER_BIN), *args], cwd=cwd,
+                              capture_output=True, text=True)
+
+    def self_hosted(self):
+        """A code project that carries its own template/ and names it with source '.'."""
+        self.new("--code")
+        shutil.copytree(self.src / "template", self.proj / "template", symlinks=True)
+        write(self.proj / "template/core/docs/agents/domain.md", "domain from the root's own tree")
+        self.set_manifest(source=".", version="stale")
+        return self.proj
+
+    def manifest(self, root=None):
+        return json.loads(((root or self.proj) / ".claude/starter.json").read_text())
+
+    def test_source_dot_installs_the_roots_own_template_from_another_cwd(self):
+        self.self_hosted()
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        r = self.run_starter("update", "--root", str(self.proj), cwd=elsewhere)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.proj / "docs/agents/domain.md").read_text(),
+                         "domain from the root's own tree")
+
+    def test_source_dot_installs_uncommitted_template_edits(self):
+        self.self_hosted()
+        git = ["git", "-C", str(self.proj), "-c", "user.name=t", "-c", "user.email=t@e"]
+        subprocess.run([*git, "add", "--all"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+        write(self.proj / "template/core/docs/agents/domain.md", "uncommitted edit")
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.proj / "docs/agents/domain.md").read_text(), "uncommitted edit")
+
+    def test_source_dot_is_stored_as_dot_with_no_version_on_update(self):
+        self.self_hosted()
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], ".")
+        self.assertNotIn("version", cfg)
+
+    def test_source_dot_is_stored_as_dot_with_no_version_on_upgrade(self):
+        self.self_hosted()
+        r = self.run_starter("upgrade", "--root", str(self.proj), "--process", "full",
+                             "--tracker", "github", cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], ".")
+        self.assertNotIn("version", cfg)
+        self.assertEqual(cfg["process"], "full")
+
+    def test_source_dot_manifest_is_byte_identical_across_updates_and_worktrees(self):
+        self.self_hosted()
+        manifest = ".claude/starter.json"
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        first = (self.proj / manifest).read_bytes()
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        self.assertEqual((self.proj / manifest).read_bytes(), first)
+        other = self.tmp / "other-worktree"
+        shutil.copytree(self.proj, other, symlinks=True)
+        self.assertEqual(self.run_starter("update", "--root", str(other), cwd=self.tmp).returncode, 0)
+        self.assertEqual((other / manifest).read_bytes(), first)
+
+    def test_any_other_source_stores_the_absolute_path_and_a_version(self):
+        self.new("--code")
+        self.set_manifest(source=os.path.relpath(self.src, self.tmp))
+        r = self.run_starter("update", "--root", str(self.proj), cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.manifest()
+        self.assertEqual(cfg["source"], str(self.src.resolve()))
+        self.assertIn("version", cfg)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,21 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `coding-standards` skill; `glossary-avoid.txt`.
 - **Enforced:** code `check.d/25-glossary-avoid`; `coding-standards` skill's filter, rung 1.
 
+### An avoided glossary term fails in any case and separator form: "Player card" also catches `PlayerCard`, `playerCard`, `player-card`, `player_card`
+- **Why:** The check matched whole words only, so identifiers, CSS classes and selectors built from an avoided term passed; only a reviewer caught `PlayerCard.tsx`, and every later brief carried a manual warning.
+- **Origin:** over-notes spec #1 (#2's `PlayerCard`, `.player-card`); claude-starter #5.
+- **Enforced:** code `check.d/25-glossary-avoid` (words joined by space, `-`, `_` or nothing, at word or identifier boundaries); `scripts/tests/test_glossary_avoid.py`.
+
+### Avoided glossary terms are checked in Markdown too; only the glossary, research notes and vendored skills are exempt
+- **Why:** Names are introduced in ADRs, the README, `CODING_STANDARDS.md` and agent docs, then copied into code; skipping `*.md` and `docs/` let those slips through to a review round trip.
+- **Origin:** over-notes spec #14 (ADR 0002/0003, README, `CODING_STANDARDS.md`); claude-starter #11.
+- **Enforced:** code `check.d/25-glossary-avoid` (exempts every `GLOSSARY.md`, `docs/research/`, `.agents/`, `.claude/skills/`, the skill-patch folders); `scripts/tests/test_glossary_avoid.py`.
+
+### Put the single drifting word on the _Avoid_ line; name an external literal you cannot rename as an exception
+- **Why:** _Avoid_ lines held phrases, so the one word that drifted ("asleep" for a defined state) passed; and a word that is also an API's field could only be avoided by leaving it off the list.
+- **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
+- **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
+
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.

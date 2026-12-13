@@ -121,6 +121,15 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `docs/agents/implementing.md`.
 - **Enforced:** code `check.d/00-settings-json`; user `CLAUDE.md`.
 
+### A product that ships to an OS is checked on it in CI
+- **Why:** An app built and tested only on Linux found its Windows-only bugs (paths, the OS keyring, line endings, process handling) in release tag runs, after the code had merged.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16) → claude-starter #31.
+- **Enforced:** code `.github/workflows/check.yml`: its `os` job reads `ci_os` from `.claude/starter.json` (default `["ubuntu-latest"]`, malformed fails), `checks` runs setup and check once per OS, and the required `check` job passes only when every OS passed; `bin/starter` keeps `ci_os` on update. Tests: `tests/test_e2e.py` `EveryOs`, `tests/test_starter.py`.
+
+### The managed check steps run on every OS a project's CI uses
+- **Why:** On `windows-latest`, `10-hook-tests` (95 errors) and `12-script-tests` started scripts and the fake `gh` by their `#!` line (WinError 193), and a CRLF checkout failed `15-shellcheck` (SC1017) and `52-prettier-check` on every file, so a Windows project skipped whole managed steps.
+- **Origin:** bean-gpt #23 (spec #16) → claude-starter #40.
+- **Enforced:** code `workflow.script` starts a script through its interpreter on Windows (used by `check_locally`, `squash-ticket` and the tests' `gitsandbox.run`); `gitsandbox` builds the fake `gh` as `gh.exe` there, so the real `gh` is never reached, and `remove_tree` clears read-only git objects; the fake `gh` appends its log and writes its state under a lock (parallel calls overwrote each other's line on Windows); `workflow.kill_tree` uses `taskkill` where there is no `killpg`; `workflow.main_checkout` returns a native path; a test that needs Linux (`/proc`), a mode bit or a shell-script `gh` skips itself on Windows and says why. Proof: a `windows-latest` run of a built full and TypeScript project (Clutchison/claude-starter Actions run 49087166183). core `_fragments/gitattributes` puts `* text=auto eol=lf` in the managed block of `.gitattributes`; `check.yml` runs bash with `PYTHONUTF8=1` on every OS.
 ## Workflows and packages
 
 ### A workflow that writes sets `permissions: {}` and `persist-credentials: false`; write scope only in a job that runs no project code

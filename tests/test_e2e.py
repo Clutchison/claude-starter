@@ -60,5 +60,112 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+
+def job(workflow: str, name: str) -> str:
+    """The text of job `name` in a workflow: its `  name:` line up to the next job."""
+    lines = workflow.splitlines()
+    start = lines.index(f"  {name}:")
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].startswith("  ") and not lines[i].startswith("   ")
+                and lines[i].strip()), len(lines))
+    return "\n".join(lines[start:end])
+
+
+def run_block(job_text: str) -> str:
+    """The script of the job's one `run: |` step, dedented."""
+    lines = job_text.splitlines()
+    i = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    indent = len(lines[i]) - len(lines[i].lstrip()) + 2
+    body = []
+    for line in lines[i + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        body.append(line[indent:])
+    return "\n".join(body) + "\n"
+
+
+class EveryOs(unittest.TestCase):
+    """A code project's CI runs its check on every OS in ci_os (#31), and its
+    checkout keeps LF line endings on Windows (#40)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.proj = cls.tmp / "proj"
+        r = subprocess.run([str(STARTER), "new", str(cls.proj), "--project", "demo",
+                            "--prefix", "DM", "--code"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        cls.workflow = (cls.proj / ".github/workflows/check.yml").read_text()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def os_list(self, manifest_changes):
+        """Run check.yml's `os` job script against the project's manifest with
+        manifest_changes; return (exit code, the `list` it wrote to GITHUB_OUTPUT)."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        (work / ".claude").mkdir()
+        cfg = json.loads((self.proj / ".claude/starter.json").read_text())
+        cfg.update(manifest_changes)
+        (work / ".claude/starter.json").write_text(json.dumps(cfg))
+        out = work / "github-output"
+        out.touch()
+        r = subprocess.run(["bash", "-e", "-c", run_block(job(self.workflow, "os"))],
+                           cwd=work, capture_output=True, text=True,
+                           env={**os.environ, "GITHUB_OUTPUT": str(out)})
+        written = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        return r.returncode, json.loads(written["list"]) if "list" in written else None, r
+
+    def test_without_ci_os_ci_runs_on_ubuntu_alone(self):
+        code, oses, r = self.os_list({})
+        self.assertEqual((code, oses), (0, ["ubuntu-latest"]), r.stderr)
+
+    def test_ci_os_lists_the_oses_the_check_runs_on(self):
+        code, oses, r = self.os_list({"ci_os": ["ubuntu-latest", "windows-latest"]})
+        self.assertEqual((code, oses), (0, ["ubuntu-latest", "windows-latest"]), r.stderr)
+
+    def test_a_malformed_ci_os_fails_and_says_why(self):
+        for bad in ([], "windows-latest", [""], [1]):
+            with self.subTest(bad):
+                code, _, r = self.os_list({"ci_os": bad})
+                self.assertNotEqual(code, 0)
+                self.assertIn("ci_os", r.stdout + r.stderr)
+
+    def test_the_check_job_fans_out_over_the_os_list(self):
+        checks = job(self.workflow, "checks")
+        self.assertIn("needs: os", checks)
+        self.assertIn("os: ${{ fromJSON(needs.os.outputs.list) }}", checks)
+        self.assertIn("runs-on: ${{ matrix.os }}", checks)
+        self.assertIn("fail-fast: false", checks)
+
+    def test_the_required_check_job_passes_only_when_every_os_passed(self):
+        check = job(self.workflow, "check")
+        self.assertIn("name: check\n", check + "\n")
+        self.assertIn("needs: [os, checks]", check)
+        self.assertIn("if: always()", check)
+        script = run_block(check)
+        for os_result, checks, want in (("success", "success", 0),
+                                        ("success", "failure", 1),
+                                        ("success", "cancelled", 1),
+                                        ("failure", "skipped", 1)):
+            with self.subTest(os=os_result, checks=checks):
+                r = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
+                                   text=True, env={**os.environ, "OS_RESULT": os_result,
+                                                   "CHECKS_RESULT": checks})
+                self.assertEqual(r.returncode != 0, bool(want), r.stdout + r.stderr)
+
+    def test_the_workflow_cannot_write_and_keeps_no_credentials(self):
+        self.assertIn("\npermissions: {}\n", self.workflow)
+        checkouts = self.workflow.count("uses: actions/checkout@")
+        self.assertGreater(checkouts, 0)
+        self.assertEqual(self.workflow.count("persist-credentials: false"), checkouts)
+
+    def test_a_checkout_keeps_lf_line_endings(self):
+        attributes = (self.proj / ".gitattributes").read_text().splitlines()
+        self.assertIn("* text=auto eol=lf", attributes)
+
+
 if __name__ == "__main__":
     unittest.main()

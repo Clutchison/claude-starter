@@ -3,10 +3,18 @@ write scope sets top-level `permissions: {}` and `persist-credentials: false` on
 actions/checkout; a workflow that only reads is left alone."""
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+_root = Path(__file__).resolve().parents[2]
+for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
+    if _p.is_dir():
+        sys.path.insert(0, str(_p))
+        break
+from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
 
 STEP = Path(__file__).resolve().parents[1] / "check.d" / "22-workflow-permissions"
 
@@ -42,7 +50,7 @@ GOOD = """\
 class WorkflowPermissions(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
+        self.addCleanup(remove_tree, self.root)
         subprocess.run(["git", "init", "-q", self.root], check=True)
         (self.root / ".github/workflows").mkdir(parents=True)
 
@@ -50,7 +58,7 @@ class WorkflowPermissions(unittest.TestCase):
         (self.root / ".github/workflows" / name).write_text(textwrap.dedent(text))
 
     def check(self):
-        return subprocess.run([STEP], cwd=self.root, capture_output=True, text=True)
+        return subprocess.run(command([STEP]), cwd=self.root, capture_output=True, text=True)
 
     def assertFails(self, *words):
         out = self.check()

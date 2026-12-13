@@ -189,7 +189,7 @@ class Labels(SquashTicket):
 # unless what is installed matches deps.txt, as tsc fails on a stale node_modules.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
          "! grep -q broken deps.txt || exit 1\n"
-         "cp deps.txt .installed && echo \"setup ran in $(pwd)\"\n")
+         "cp deps.txt .installed && echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
 DEPS_CHECK = "#!/bin/sh\necho checking\ncmp -s deps.txt .installed\n"
 IGNORE = "__pycache__/\n.claude/worktrees/\n.installed\ndist/\nout/\nkeep/\n"
 

@@ -123,6 +123,8 @@ class Paths(MergePr):
 
 
 class RetriedReads(MergePr):
+    @unittest.skipIf(sys.platform == "win32", "wraps the fake gh in a shell script, "
+                     "which Windows cannot start as gh (only gh.exe)")
     def test_reads_failing_in_the_wait_loop_are_said_and_retried(self):
         self.pr(states=["OPEN", "OPEN", "MERGED"])
         # merge-pr's own first read happens before `pr merge`; fail the next two
@@ -189,7 +191,7 @@ class LocalGreen(MergePr):
 # scripts/setup "installs" deps.txt as the ignored .installed, and says where it ran.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
          "! grep -q broken deps.txt || exit 1\n"
-         "cp deps.txt .installed && echo \"setup ran in $(pwd)\"\n")
+         "cp deps.txt .installed && echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
 
 
 class SetUpMain(unittest.TestCase):

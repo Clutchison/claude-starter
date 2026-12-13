@@ -34,8 +34,10 @@ class Project(unittest.TestCase):
 
     def check(self, ci=""):
         env = {**os.environ, "CI": ci}  # CI is set when this suite itself runs in CI
-        return subprocess.run([self.root / "scripts/check"], capture_output=True, text=True,
-                              env=env)
+        # Windows cannot start a script by its #! line; there sh (Git Bash's) runs it.
+        sh = ["sh"] if os.name == "nt" else []
+        return subprocess.run([*sh, self.root / "scripts/check"], capture_output=True,
+                              text=True, env=env)
 
 
 class Check(Project):
@@ -84,6 +86,8 @@ class CiOnly(Project):
         self.assertIn("==> ci/91-e2e", out.stdout)
         self.assertIn("check FAILED: ci/90-heavy", out.stderr)
 
+    @unittest.skipIf(os.name == "nt", "Windows has no mode bit: Git Bash takes any file "
+                     "with a #! line as executable")
     def test_a_ci_step_without_its_mode_bit_fails_the_ci_run(self):
         (self.root / "scripts/check.d/ci/90-heavy").chmod(0o644)
         out = self.check(ci="1")

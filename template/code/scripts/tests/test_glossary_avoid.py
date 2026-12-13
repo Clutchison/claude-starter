@@ -1,11 +1,18 @@
 """check.d/25-glossary-avoid, run in a throwaway git repo: an avoided term fails in any
 case and separator form, in code and in Markdown, outside the exempt paths, and a
 backquoted literal named on its _Avoid_ line is skipped."""
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+_root = Path(__file__).resolve().parents[2]
+for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
+    if _p.is_dir():
+        sys.path.insert(0, str(_p))
+        break
+from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
 
 STEP = Path(__file__).resolve().parents[1] / "check.d/25-glossary-avoid"
 
@@ -28,7 +35,7 @@ _Avoid_: zap key (except `x-zap-key`, `ACME_ZAP_KEY`)
 class GlossaryAvoid(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
+        self.addCleanup(remove_tree, self.root)
         subprocess.run(["git", "init", "-q", self.root], check=True)
         self.write("GLOSSARY.md", GLOSSARY)
 
@@ -39,7 +46,7 @@ class GlossaryAvoid(unittest.TestCase):
         subprocess.run(["git", "add", rel], cwd=self.root, check=True)
 
     def run_step(self):
-        return subprocess.run([STEP], cwd=self.root, capture_output=True, text=True)
+        return subprocess.run(command([STEP]), cwd=self.root, capture_output=True, text=True)
 
     def assertFails(self, rel, text, term):
         self.write(rel, text)

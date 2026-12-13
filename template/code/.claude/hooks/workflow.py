@@ -32,6 +32,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from typing import NamedTuple, Optional
@@ -59,6 +60,34 @@ def clean_git_env():
 
 # --- processes -------------------------------------------------------------------
 
+def script(path, *args):
+    """argv that starts the script at path with args on this OS. Windows cannot start a
+    script by its #! line (WinError 193), so there a Python script runs under this
+    interpreter and a shell script under sh (Git Bash's); elsewhere the #! line does."""
+    argv = [str(path), *map(str, args)]
+    if os.name != "nt" or not os.path.isfile(argv[0]):
+        return argv
+    with open(argv[0], "rb") as f:
+        first = f.readline().decode("utf-8", "replace").rstrip()
+    if not first.startswith("#!"):
+        return argv
+    if "python" in first:
+        return [sys.executable, *argv]
+    if first.endswith("sh"):
+        return ["sh", *argv]
+    return argv
+
+
+def kill_tree(proc):
+    """Kill proc and every process it started: its process group (started with
+    start_new_session) on POSIX; on Windows, which has no killpg, its process tree."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       stdin=subprocess.DEVNULL, capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
 def run(argv, cwd, timeout=None):
     """Run argv in cwd; return (returncode, stdout, stderr). On timeout kill its whole
     process group and return returncode None; one that can't start returns 127."""
@@ -71,7 +100,7 @@ def run(argv, cwd, timeout=None):
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        kill_tree(proc)
         proc.communicate()
         return None, "", ""
     return proc.returncode, out, err
@@ -96,7 +125,7 @@ def one_line(text):
 def main_checkout(here):
     """The main checkout of the repo holding here (from any worktree)."""
     common = git_out(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return os.path.dirname(common)
+    return os.path.dirname(os.path.normpath(common))  # git says C:/... on Windows
 
 
 def config(here):
@@ -164,7 +193,7 @@ def look_up(directory, wanted, seconds):
             out, err = proc.communicate(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             # kill the whole group: a child of gh holding the pipes would keep us waiting
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_tree(proc)
             proc.communicate()
             answers[name] = Failed(f"stopped at the {seconds}s deadline")
             continue
@@ -486,7 +515,7 @@ def set_up(tree, say=print, env=None):
         return True
     say(f"running scripts/setup in {tree}")
     try:
-        code = subprocess.run([exe], cwd=tree, env=env).returncode
+        code = subprocess.run(script(exe), cwd=tree, env=env).returncode
     except OSError as e:
         say(f"scripts/setup could not start in {tree}: {one_line(e)}")
         return False
@@ -514,7 +543,7 @@ def check_locally(main, sha, say=print):
             return False
         say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
             "so its CI-only steps (scripts/check.d/ci/) run too")
-        if subprocess.run([exe], cwd=path, env=env).returncode != 0:
+        if subprocess.run(script(exe), cwd=path, env=env).returncode != 0:
             say(f"local green: scripts/check failed on {sha[:12]}")
             return False
         return True

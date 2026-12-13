@@ -316,10 +316,10 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
-### Never change another ticket's test assertion to make your change pass; stop and report the conflict
-- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green.
-- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 6 and 11. Doc only.
+### Move or change an earlier ticket's test only when your ticket names it; the hand-back maps each removed test
+- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green. The bare "stop and report" rule that followed blocked every deepening spec, since moving behaviour behind a new interface means moving its tests, and reviewers ruled differently on whether that was allowed. Meanwhile moved tests lost assertions, and one ticket deleted an invariant test with no successor and no mention. A list of removed titles makes each loss a line someone must account for. Later a ticket dropped a case from an earlier test's inputs because the spec reversed that behaviour, and the rule didn't say whether inputs count as the assertion; now the ticket names each test it moves or changes, and inputs count.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
+- **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/implementing.md` › Writing tickets and › Building a ticket; `implementer-brief.md` steps 6 and 11. Whether each removed title is mapped: doc and review only.
 
 ### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
 - **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.

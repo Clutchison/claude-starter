@@ -45,13 +45,14 @@ template/                  what projects are built from, one dir per layer
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
 bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
+scripts/removed-tests      the test titles a branch removed, for hand-backs and review (managed; scanners in scripts/lib/)
 scripts/check              the managed green check; this repo's own steps are scripts/check.d/80-99:
   80-starter-tests           tests/ (bin/starter and the end-to-end build)
   81-layer-tests             every layer's tests under template/
   82-json-parses             every JSON file under template/ and user/
   83-self-hosted-in-sync     bin/starter update --check: root copies match template/
   84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
-scripts/lib/check_step.py  shared Python for the check steps (managed; from template/code/scripts/lib/)
+scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
 .claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes)
 tests/                     tests for bin/starter and the end-to-end build
 LESSONS.md                 every lesson: rule, why, origin, where enforced
@@ -71,7 +72,7 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
   - `gitattributes`: concatenated into `.gitattributes`' managed block (same markers), so a project keeps its own lines (e.g. `export-ignore`) below it.
 - **`_tracker/local/`, `_tracker/github/`** (core only): files for the chosen issue tracker; treated as plain files of the layer.
 - **`scripts/check.d/NN-name`**: executable steps. `scripts/check` (code layer) runs them all in name order and fails if any fails. Ranges: `00–29` code layer, `30–49` full, `50–79` overlays, `80–99` project-owned (put in `_seed/` or added by the project). Steps in `scripts/check.d/ci/` (same names and ranges) are CI-only: run after the rest, only when `CI` is set (CI, and `--local-green`, which sets `CI=1`); otherwise each is named as skipped.
-- **`scripts/lib/`** (code layer): shared Python for check steps (`check_step.py`: `git_top`, `read_settings`, `allowed`, `fail_settings`), imported and never run. It sits outside `check.d` because `scripts/check` runs, and fails on, every file there. A step imports it by a path from its own file (`../lib`, with `sys.dont_write_bytecode = True`), so the import works under `template/code/scripts/` and in a project's `scripts/`.
+- **`scripts/lib/`** (code layer): shared Python for check steps and scripts (`check_step.py`: `git_top`, `read_settings`, `allowed`, `fail_settings`; `ts_scan.py` and `pytest_scan.py`: each kind's `TEST_FILE` and `titles()`, for test-file scans such as `scripts/removed-tests`), imported and never run. It sits outside `check.d` because `scripts/check` runs, and fails on, every file there. A step or script imports it by a path from its own file (`../lib` from `check.d`, `lib` from `scripts/`, with `sys.dont_write_bytecode = True`), so the import works under `template/code/scripts/` and in a project's `scripts/`.
 - **`.claude/checks/<step>.json`**: a managed step's owned settings, one JSON object per step, seeded by the layer's `_seed/` and read through `check_step.read_settings`. A key left out, or no file (`update` never seeds), takes the step's built-in default; a broken file exits 2 naming it.
 - **`scripts/setup.d/NN-name`**: executable steps that install dependencies; `scripts/setup` (code layer) runs them in order. CI runs `scripts/setup` then `scripts/check`, and so must every fresh worktree (a worktree without setup silently tests the main checkout's stale build).
 - **Skills**: `template/core/.agents/skills/` is the pristine upstream copy and is not copied as plain files; `bin/starter` copies it and then runs the project's `scripts/update-skills --from <pristine dir>`, which applies `.claude/skill-patches/*.patch` (managed) then `.claude/skill-patches.local/*.patch` (owned). `.claude/skills/<name>` are relative symlinks into `.agents/skills/<name>`.

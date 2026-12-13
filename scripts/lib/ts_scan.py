@@ -1,0 +1,121 @@
+"""Scanning TypeScript source for its code, apart from strings and comments, for
+test-file scans: TEST_FILE, the one definition of a TypeScript test file's name,
+and titles(), the test titles in one. Imported (not run) by scripts/removed-tests.
+
+Every function but titles() keeps the text's length and its newlines, so an index
+or line number in what it returns is one in the text it was given.
+
+Limits: a template literal holding a nested backtick (`${`x`}`) ends early; a
+regular-expression literal holding a quote or `//` can confuse the scan; so can an
+apostrophe outside a string (JSX text such as `Don't`), which reads as an opening
+quote."""
+import re
+
+QUOTES = "'\"`"
+
+# A TypeScript test file: *.test.* or *.spec.*, for .ts, .tsx, .mts and .cts.
+TEST_FILE = re.compile(r"\.(?:test|spec)\.(?:tsx?|[cm]ts)$")
+
+
+def skip_string(text, i):
+    """text[i] opens a string; return the index just past its closing quote."""
+    quote, i = text[i], i + 1
+    while i < len(text) and text[i] != quote:
+        i += 2 if text[i] == "\\" else 1
+    return i + 1
+
+
+def _blank(part):
+    return re.sub(r"[^\n]", " ", part)
+
+
+def _scan(text, strings):
+    """text with every // and /* */ comment turned to spaces, and, when
+    `strings`, every string's contents too (its quotes kept)."""
+    out, i = [], 0
+    while i < len(text):
+        c, pair = text[i], text[i:i + 2]
+        if c in QUOTES:
+            end = skip_string(text, i)
+            part = text[i:end]
+            if strings and len(part) >= 2:
+                part = part[0] + _blank(part[1:-1]) + part[-1]
+            out.append(part)
+        elif pair in ("//", "/*"):
+            close = text.find("\n" if pair == "//" else "*/", i + 2)
+            end = len(text) if close < 0 else close + (0 if pair == "//" else 2)
+            out.append(_blank(text[i:end]))
+        else:
+            end = i + 1
+            out.append(c)
+        i = end
+    return "".join(out)[:len(text)]
+
+
+def blank_comments(text):
+    """text with every // and /* */ comment turned to spaces (newlines kept), so
+    nothing in a comment reads as code or a quote; strings are kept as they are."""
+    return _scan(text, strings=False)
+
+
+def code_only(text):
+    """text with comments and the contents of every string and template literal
+    turned to spaces (quotes and newlines kept): what's left is code."""
+    return _scan(text, strings=True)
+
+
+def skip_parens(text, i):
+    """text[i] is '('; return the index just past its matching ')'."""
+    depth = 0
+    while i < len(text):
+        c = text[i]
+        if c in QUOTES:
+            i = skip_string(text, i)
+            continue
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        i += 1
+        if depth == 0:
+            return i
+    return i
+
+
+def test_call(names):
+    """A pattern for a call to one of `names` (`it`, `describe`, `beforeEach`),
+    not as a member of something else (`x.it(` isn't one), with its chain:
+    the name, any `.word` parts after it (group `chain`: `.skip`, `.each`),
+    then any type arguments (`<number>`, nested one level: `<Array<number>>`),
+    then the `(` or the backtick of a tagged template that opens the call
+    (group `open`)."""
+    return re.compile(rf"(?<![\w.$])(?:{'|'.join(names)})"
+                      r"(?P<chain>(?:\s*\.\s*\w+)*)"
+                      r"(?:\s*<(?:[^<>()]|<[^<>()]*>)*>)?"
+                      r"\s*(?P<open>[(`])")
+
+
+CALL = test_call(["it", "test", "describe"])
+TABLE = re.compile(r"\.\s*(?:each|for)$")
+
+
+def titles(text):
+    """Each `it`, `test` and `describe` title in text, in source order (with any
+    `.each(...)`, `.skip`, `.only` and so on). Comments are ignored: a title inside
+    one isn't a test, and one before a title or inside an `.each` table doesn't hide
+    it. A title passed as a variable (`it(name, ...)`) isn't read."""
+    text = blank_comments(text)
+    found = []
+    for m in CALL.finditer(text):
+        i = m.end()
+        if TABLE.search(m.group("chain")):
+            # .each([...])(title) or the tagged template .each`...`(title)
+            i = skip_string(text, i - 1) if text[i - 1] == "`" else skip_parens(text, i - 1)
+            follow = re.compile(r"\s*\(").match(text, i)
+            if not follow:
+                continue
+            i = follow.end()
+        elif m.group("open") != "(":
+            continue
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i < len(text) and text[i] in QUOTES:
+            found.append(text[i + 1:skip_string(text, i) - 1])
+    return found

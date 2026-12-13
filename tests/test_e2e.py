@@ -44,7 +44,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
         for f in ("scripts/squash-ticket", "scripts/merge-pr", "docs/agents/spec-workflow.md",
                   ".claude/hooks/git_guardrails.py", ".github/workflows/check.yml",
-                  "scripts/check.d/22-workflow-permissions"):
+                  "scripts/check.d/22-workflow-permissions", "scripts/removed-tests"):
             self.assertTrue((proj / f).exists(), f)
         settings = json.loads((proj / ".claude/settings.json").read_text())
         self.assertIn("SessionStart", settings["hooks"])

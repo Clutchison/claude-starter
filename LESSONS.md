@@ -47,6 +47,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** horse-whisperer session 2026-11-27.
 - **Enforced:** code `merge-pr --local-green` and full `squash-ticket --local-green` run `scripts/check` and post the `check` status.
 
+### A local green runs what CI runs: `--local-green` sets `CI=1`
+- **Why:** `--local-green` ran `scripts/check` with `CI` unset, so a project whose heavy suites run only in CI posted a green `check` on less than CI runs, and nothing said so.
+- **Origin:** over-notes spec #14 whole-spec Correctness review (#8).
+- **Enforced:** code `workflow.check_locally()` runs `scripts/setup` and `scripts/check` with `CI=1` and prints that the CI-only steps run. Tests: `test_merge_pr.py` and `test_squash_ticket.py` (`..._with_ci_set_...`).
+
 ### After a merge, catch up: fast-forward main, prune merged worktrees, keep dirty or unpushed ones
 - **Origin:** issue_hud `internal/prune`, `scripts/prune-merged`; poker-coach `catch-up.py`.
 - **Enforced:** code `catch_up.py` (SessionStart) and `merge-pr`.
@@ -61,6 +66,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it
 - **Origin:** poker-coach & issue_hud `CLAUDE.md`, `.githooks/pre-commit`.
 - **Enforced:** code `.githooks/pre-commit`, `.github/workflows/check.yml`.
+
+### Heavy suites are CI-only steps in `scripts/check.d/ci/`, so pre-commit stays fast
+- **Why:** over-notes put a Playwright e2e test and real RapidOCR tests (~830 MB peak) in `scripts/check`, so every commit on a shared WSL2 VM with earlyoom ran OCR plus Chromium.
+- **Origin:** over-notes spec #1 (#7).
+- **Enforced:** code `scripts/check` runs `scripts/check.d/ci/*` after the other steps only when `CI` is set, and names each one it skips; CI sets `CI`, and so does `--local-green`. Documented in `git-workflow.md` › Green. Tests: `test_check.py` `CiOnly`.
 
 ### A standard that can be a check becomes a check
 - **Why:** "A check can fail; a sentence can't."

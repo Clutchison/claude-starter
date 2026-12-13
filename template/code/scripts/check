@@ -10,6 +10,11 @@
 # A non-executable file there fails the check: a lost mode bit would skip it.
 # A step named in `skip_checks` in .claude/starter.json is skipped, and says so; use it
 # only for a managed step that cannot fit the project (a project-owned step is deleted).
+#
+# CI-only steps live in scripts/check.d/ci/ (same names and ranges). They run after
+# the others, only when CI is set (CI sets it; so does --local-green), so heavy suites
+# (browser e2e, real-engine tests) stay out of the pre-commit hook. Without CI each one
+# is named as skipped. skip_checks names them as ci/NN-name.
 
 # A git hook runs with these set; left set they point every git call at the wrong repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -24,22 +29,36 @@ except FileNotFoundError: sys.exit()
 print("\n".join(m.get("skip_checks", [])))') || exit 1
 
 failed=""
+# run_step <path> <name>: run one step, or say why not, adding failures to $failed.
+run_step() {
+	if printf '%s\n' "$skips" | grep -qxF -- "$2"; then
+		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
+		return
+	fi
+	if [ ! -f "$1" ] || [ ! -x "$1" ]; then
+		echo "==> $2: not an executable file" >&2
+		failed="$failed $2"
+		return
+	fi
+	echo "==> $2"
+	if ! "$1"; then
+		echo "--> $2 FAILED" >&2
+		failed="$failed $2"
+	fi
+}
+
 for step in scripts/check.d/*; do
 	[ -e "$step" ] || continue # an empty dir leaves the glob unexpanded
-	name=${step##*/}
-	if printf '%s\n' "$skips" | grep -qxF -- "$name"; then
-		echo "==> $name: skipped (skip_checks in .claude/starter.json)"
-		continue
-	fi
-	if [ ! -f "$step" ] || [ ! -x "$step" ]; then
-		echo "==> $name: not an executable file" >&2
-		failed="$failed $name"
-		continue
-	fi
-	echo "==> $name"
-	if ! "$step"; then
-		echo "--> $name FAILED" >&2
-		failed="$failed $name"
+	[ "$step" = scripts/check.d/ci ] && [ -d "$step" ] && continue # CI-only, below
+	run_step "$step" "${step##*/}"
+done
+
+for step in scripts/check.d/ci/*; do
+	[ -e "$step" ] || continue
+	if [ -n "${CI:-}" ]; then
+		run_step "$step" "ci/${step##*/}"
+	else
+		echo "==> ci/${step##*/}: skipped (CI-only; CI is not set)"
 	fi
 done
 

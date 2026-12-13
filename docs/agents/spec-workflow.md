@@ -16,7 +16,7 @@ main
 
 ## Steps
 
-1. **Plan.** Grill the spec, then file it with `/to-spec`. Commit what grilling settled to the spec branch as soon as the spec issue exists (**Planning a spec** in `implementing.md`).
+1. **Plan.** Grill the spec, then file it with `/to-spec`. A spec that changes what the user sees is grilled on that behaviour before `/to-spec`, even one from `/improve-codebase-architecture`. Commit what grilling settled to the spec branch as soon as the spec issue exists (**Planning a spec** in `implementing.md`).
 2. **Start.** Check `main`'s CI (**The loop** in `git-workflow.md`). Build on `<PREFIX>-<spec>` if it exists, locally or on `origin`; otherwise cut it from `origin/main`. Its worktree is `.claude/worktrees/<PREFIX>-<spec>`. Open the spec's draft PR once the branch has a commit ahead of `main` (`gh pr create --draft --base main --head <PREFIX>-<spec>`, unless `gh pr list --head <PREFIX>-<spec>` shows one); its body ends `Closes #<spec>`. Create the spec's Spec log (**Spec log** below). Details: **Starting a spec** in `implementing.md`.
 3. **Slice** into tickets with `/to-tickets`, by **Writing tickets** in `implementing.md`, and post the coverage map and any squash order on the spec issue.
 4. **Build each frontier ticket.** The orchestrator creates the ticket's worktree before starting its implementer, from the main checkout:
@@ -28,7 +28,7 @@ main
 
    `--no-track` leaves the branch without an upstream; the implementer sets its own on first push. A fresh implementer subagent per ticket follows [`implementer-brief.md`](implementer-brief.md): it builds, merges the spec tip in, gets green, pushes and waits for the push's CI run, and posts its hand-back. The ticket gets no PR.
 5. **Squash each ticket in**, as the orchestrator, from the main checkout: `scripts/squash-ticket <ticket>`. It refuses unless CI's newest run on the ticket branch's exact tip is a finished pass, squashes the branch into the spec branch as one commit, runs `scripts/setup` then `scripts/check` in the spec worktree, pushes, comments the squash on the ticket and closes it. Read the hand-back first (**Squashing into the spec branch** in `implementing.md`). Update the Spec log after each squash. Each squash can open new frontier tickets: back to step 4.
-6. **Review** once every ticket is in: `/code-review` on `<PREFIX>-<spec>` against `main`, all three axes (Standards, Spec, Correctness). One fresh implementer fixes the findings on `<PREFIX>-<spec>-review`, cut from the spec tip like a ticket branch; squash it in with `scripts/squash-ticket --review <spec>`. Details: **Review before the PR to `main`** in `implementing.md`.
+6. **Review** once every ticket is in, by ref from the main checkout, then squash the fixes in with `scripts/squash-ticket --review <spec>`: **Review before the PR to `main`** in `implementing.md`.
 7. **PR.** Write the review summary into the PR body, mark it ready, and wait for its CI. Merge only as **Branch rules** say: when the user says so, through `scripts/merge-pr <PR>`.
 8. **Retro.** After the merge, run `/retro-for-spec` (**Retro** in `implementing.md`). A spec isn't finished until its retro has run, unless it is a retro's own spec and the user skips it.
 

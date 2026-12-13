@@ -61,6 +61,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes specs #1, #14, #21 and bean-gpt spec #1 (#3).
 - **Enforced:** code `workflow.CACHES` (adds `dist`, `.angular`, `test-results`, `playwright-report`, `build`, `coverage`) and the owned `.claude/regenerable` (seeded with comments only), read by `workflow.changes()` for `squash-ticket`'s clean check and the catch-up's pruning. Only an ignored path can be regenerable, so a listed name never hides a file git would commit. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py`.
 
+### An ignored folder with no files is no change; the doubled worktree path is blocked
+- **Why:** in bean-gpt spec #31 squash-ticket refused a ticket because of a stray empty `.claude/worktrees/` in its worktree, which loses nothing when removed. git prints the same `!! .claude/worktrees/` line for an empty folder and a full one, so only the folder on disk can tell them apart; listing `worktrees` as regenerable would drop real work. The stray folder comes from a Write or Edit into a worktree's own `.claude/worktrees/`.
+- **Origin:** retro of bean-gpt spec #31, Clutchison/bean-gpt#40 story 59 → #74.
+- **Enforced:** code `workflow.changes()` drops an ignored folder holding no files at any depth (`workflow.is_empty_tree()`; a symlink is content), for `squash-ticket`'s clean check and the catch-up's pruning; `git_guardrails.py` blocks a Write or Edit whose `file_path` holds `.claude/worktrees/` twice (`/` or `\`), registered for `Write|Edit` in the code layer's settings fragment. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py` `Prune`, `test_git_guardrails.py` `DoubledWorktreePath`, `tests/test_e2e.py` `test_full_process_project_passes_its_own_check`.
+
 ## Green
 
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it
@@ -91,6 +96,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Why:** _Avoid_ lines held phrases, so the one word that drifted ("asleep" for a defined state) passed; and a word that is also an API's field could only be avoided by leaving it off the list.
 - **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
 - **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
+
+### A new glossary term renames every mention of the old name in the same change, swept with `git grep -iw` until only exempt files and `except` literals remain
+- **Why:** In bean-gpt spec #31, "Bean setup" replaced "startup", but the standards file, an ADR, a module, a type field and a test helper kept the old names; five review items were renames. The existing rules add the new term and avoid drifting words; nothing asked for the sweep of the old one.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
+- **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
+
+### A standards doc's backticked paths and names, and every doc's heading pointers, still resolve, or the check fails naming `doc:line:`
+- **Why:** A rename stranded a pointer: a standards doc's backticked path or name went stale, ticket #34 missed one, and spec #31's renames were repointed by hand in review. A dead pointer sends the implementer to code that isn't there. Skill patches point at a doc's heading the same way (`**Writing tickets** in `docs/agents/implementing.md``), and a renamed heading broke them silently.
+- **Origin:** bean-gpt spec #31 review items 6–7 and #34, through Clutchison/bean-gpt#40 and #50 (claude-starter #73); the heading rule: the whole-spec Standards review of spec #54 (claude-starter #75).
+- **Enforced:** code `check.d/26-doc-pointers` (`CODING_STANDARDS.md`, the `*.md` it links to, `GLOSSARY.md`, `docs/adr/*.md`; settings in the owned `.claude/checks/doc-pointers.json`); its heading rule reads every tracked `*.md` for `**X** in `doc`` and needs a heading or a list item's or paragraph's bold lead X in that doc (a missing or non-Markdown doc skipped; `"heading_exclude"` names prefixes left out, `template/` here); tested in `scripts/tests/test_doc_pointers.py`. Known limits: a span or pointer split across lines, other pointer forms (`**X** below`, an arrow, an anchor link), a pointer in an indented code block, and a name surviving as a common word in another file are not caught.
 
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
@@ -157,6 +172,19 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#11; starter #39.
 - **Enforced:** typescript `check.d/53-pnpm-only` (workflows and `package.json` `scripts`); elsewhere (docs, shell scripts): typescript `CLAUDE.md` fragment, doc only.
 
+### TypeScript: test code two test files share lives once in `src/test-support/`; never copy it, never import from a test file
+- **Why:** a "never copy test helpers" rule in the standards file did not stop it: reviewers found copied fixtures, fakes and setup in six of eight ticket reviews of one spec, each costing a review round. A helper inside a test file can be reused only by copying it or importing from the test, so an orchestrator pointing an implementer at one (`<helpers>`) invites both.
+- **Calibration** (bean-gpt#44), for a project tuning `min_tokens` in `.claude/checks/test-copies.json`:
+  - Plain jscpd over whole test files can't tell copies from idiom (the largest clones on the clean base were import lists and a describe/temp-folder/`beforeEach` idiom), so the step blanks imports, `export … from` re-exports and every `it`/`test`/`before…`/`after…` call, and compares module scope and `describe` bodies.
+  - The band is thin: at `--min-lines 4` only `--min-tokens` 21 and 22 caught both copy tips (23 and 24 tokens) and passed the base (largest copy 20); 22 is the default.
+  - Move shared setup into `src/test-support/` before tuning, then recalibrate on your own tips, running the step at each candidate value: jscpd splits clones differently at each `--min-tokens`, so one low run doesn't predict a higher one.
+  - jscpd 5's `--min-lines N` reports a clone only when it spans more than N lines.
+  - Limits: a copy adapted rather than copied (one of three tips, missed above 16 tokens) and a copy inside a test body are missed. It is a habit guard, not a proof.
+  - On Windows jscpd names files with a `\\?\` prefix, so its paths are matched by their end.
+  - It runs as `pnpm exec jscpd`, never npx (`53-pnpm-only`).
+- **Origin:** Clutchison/bean-gpt#31 review item 12 (copied window setup, copied credit-refusal fixtures), also #33, #34, #38; retro of bean-gpt spec #31, filed as Clutchison/bean-gpt#40 through #50; calibration Clutchison/bean-gpt#44; starter #65.
+- **Enforced:** typescript `check.d/59-test-copies` (cross-file copies by jscpd, imports of `.test`/`.spec` modules; threshold and allow list in the owned `.claude/checks/test-copies.json`) and its tests in typescript `scripts/tests/test_pnpm_checks.py`; `jscpd` in the typescript seed `package.json`; importable helpers only: the `<helpers>` slot in `implementer-brief.md` and **Building a ticket** in `docs/agents/implementing.md`, doc only.
+
 ### A managed check step's header describes what it covers, not the files it happens to run
 - **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
 - **Origin:** over-notes spec #14 (#15); starter #13.
@@ -177,7 +205,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A vendored skill that contradicts our process gets a pointer patch, not a restatement
 - **Why:** `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
 - **Origin:** spec #54 (claude-starter#58).
-- **Enforced:** code `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply, not that each pointer names the right doc and heading; `check.d/83-self-hosted-in-sync`. Pointer targets are checked at review.
+- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply; `check.d/83-self-hosted-in-sync`.
 
 ### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
 - **Why:** Upstream `handoff` and `claude-handoff` save only to the temp directory, which breaks the user layer's rule that results outliving a session go somewhere durable (`user/CLAUDE.md` › Hand-offs); the article's end-of-session progress summary is what the next session resumes from. The skills point to the owners (**Spec log**, **Branch rules**, the tracker doc) rather than restating them, and redact before posting, since an issue comment is public to the repo.
@@ -187,6 +215,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
 - **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
 - **Enforced:** core skill patch `code-review`.
+
+### A ticket, and the whole spec, is reviewed by ref from the main checkout, never by checking it out
+- **Why:** In bean-gpt spec #31 a reviewer checked out in a live implementer's worktree and detached it while the implementer was still working.
+- **Origin:** retro of bean-gpt spec #31 (Clutchison/bean-gpt#40, story 28) → claude-starter#71.
+- **Enforced:** core skill patches 0018 (`code-review`: a given ref is diffed, logged and read with `git show <ref>:<path>`) and 0005 (`implement-spec` step 5); full `docs/agents/implementing.md` › **Review before the PR to `main`** and `spec-workflow.md` step 6 for the whole-spec review; code `check.d/20-skill-patches` proves the patches apply, `check.d/83-self-hosted-in-sync`. That nobody checks out is doc only.
 
 ### Implementers read `CODING_STANDARDS.md` before writing code
 - **Why:** User decision 2026-12-02: catching a known rule in review means rework.
@@ -246,6 +279,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #32).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
+### A ticket that adds or changes an async call lists what can arrive while it waits, each with a criterion
+- **Why:** No ticket asked what can arrive while a call waits, so every late-answer race was found by the Correctness reviewer instead. The worst: a refusal from the old, over-budget key arriving after a successful import of a new one would have put the app to sleep for a month on a working key. The background-save and new-state rules cover lifecycle events and a new state's surfaces; neither covers an in-flight request.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 13), from bean-gpt#31 review item 1, bean-gpt#35 and bean-gpt spec #1 review item 7 (claude-starter #66).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### "As X does" names the helper to extract and the module it moves to
 - **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
 - **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).
@@ -264,6 +302,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Confirm the agent's machine has a criterion's credential, service or OS before filing it
 - **Why:** A criterion needed the Windows Credential Manager on a Linux agent machine, so its test was skipped and the gap found at review.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed
+- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
@@ -286,20 +329,30 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
-### Never change another ticket's test assertion to make your change pass; stop and report the conflict
-- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green.
-- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 6 and 11. Doc only.
+### Move or change an earlier ticket's test only when your ticket names it; the hand-back maps each removed test
+- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green. The bare "stop and report" rule that followed blocked every deepening spec, since moving behaviour behind a new interface means moving its tests, and reviewers ruled differently on whether that was allowed. Meanwhile moved tests lost assertions, and one ticket deleted an invariant test with no successor and no mention. A list of removed titles makes each loss a line someone must account for. Later a ticket dropped a case from an earlier test's inputs because the spec reversed that behaviour, and the rule didn't say whether inputs count as the assertion; now the ticket names each test it moves or changes, and inputs count.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
+- **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/implementing.md` › Writing tickets and › Building a ticket; `implementer-brief.md` steps 6 and 11. Whether each removed title is mapped: doc and review only.
 
 ### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
 - **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
 - **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
+### An implementer edits `CODING_STANDARDS.md` only to repoint what its change moved; any other change is flagged in the hand-back
+- **Why:** In bean-gpt spec #31 an implementer reworded a coding standard to fit its own design, and the reviewer then checked the code against the reworded rule. Standards drift toward whatever the last ticket built unless changes go through the filter in `/coding-standards`.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 27) (claude-starter #70).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
+
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.
 - **Origin:** over-notes spec #21 (claude-starter #20).
 - **Enforced:** full `docs/agents/implementing.md` › Planning a spec, beside "Work moved to another spec". Doc only.
+
+### A change to what the user sees is grilled on that behaviour before it is filed, even from an architecture review
+- **Why:** bean-gpt spec #31 came from an architecture review, changed what the user sees, and went to `/to-spec` without grilling on that behaviour. Three decisions came up mid-build instead: a wake rule written as "the later of" the local and UTC month start was, worked through with a real time zone, a month-long sleep; "an import during a nap" was undecided; and one real-app criterion had to be reworded. Each cost a pause for the user and rework.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 23–25), from the decision comments on bean-gpt#31 (claude-starter #68).
+- **Enforced:** full `docs/agents/implementing.md` › Planning a spec (and its pointer from › Retro); `spec-workflow.md` step 1. Doc only.
 
 ### `ready-for-human` criteria are ticked only as the user confirms them, with a hand-back
 - **Why:** A `ready-for-human` ticket was closed with a post-merge step ticked before it had happened, so the real step was lost.

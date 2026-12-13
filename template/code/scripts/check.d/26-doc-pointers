@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Docs point only at paths, names and headings that exist, so a rename can't
+leave a dead pointer behind. Two rules: the span rule, over the standards docs,
+and the heading rule, over every tracked Markdown file. A failure of either
+exits 1, naming file:line:.
+
+The span rule. The docs: those the settings' "docs" list names, read from the
+top of the git checkout the step runs in, whatever the working directory. When
+the list names CODING_STANDARDS.md, each *.md in the checkout that it links
+to by a relative Markdown link outside its fenced blocks is read too: inline
+(`[text](docs/style.md#part "title")`, `[text](<a b.md>)`) or a reference
+definition (`[ref]: docs/style.md`), percent-encoding decoded and any
+`#anchor` dropped. A link to a URL is not one. A doc that is missing is
+skipped, and each doc is read once. A doc that isn't UTF-8, or no git
+checkout: exit 2.
+
+In each doc, every inline code span outside fenced code blocks (CommonMark: a
+fence opens with 3+ backticks or tildes indented 0-3 spaces, and closes with
+the same character, at least as many; inside a blockquote too, `> ```js`) is
+checked. Fails, naming doc:line: and the span:
+
+- a path that doesn't exist: a span whose first word starts with one of the
+  settings' "prefixes", or `./` and one. The path is that first word (so
+  `scripts/check --fast` checks `scripts/check`), less a test named after `::`
+  (`src/a.py::test_x`) and a `:<line>[:<column>]` or `#L<line>[-L<line>]`
+  suffix. A trailing `/` must name a folder. A path holding a glob or a
+  placeholder (`*`, `?`, `[`, `{`, `<`, `…`) is skipped.
+- a name that no code has: a span that is an identifier or dotted identifiers,
+  with an optional `()` (`loadThing`, `PodKeeper.sent()`), with a part of four
+  or more characters that `git grep -w` (case-sensitive, tracked and untracked
+  files, not ignored ones) finds in no file outside `*.md`. This step's own
+  files (OWN_FILES: the step, its test, its settings) are left out too, at any
+  depth. Parts under four characters are skipped.
+
+A span on an `_Avoid_:` line is skipped: 25-glossary-avoid keeps its terms out
+of code, and its `except` literals are another project's names.
+
+Any other span is skipped by its shape: a placeholder (`InThing…`,
+`<name>.test.ts`), a command (`git grep -i`), a piece of code (`new Thing()`,
+`ThingResult<Made>`), a hyphenated word (`gone-pressed`) or a bare file name
+(`pyproject.toml`, `gone.test.ts`: no `()`, and its last dotted part is 1-5
+lowercase letters or digits, read as a file extension).
+
+The heading rule. Every tracked *.md file (`git ls-files`; skills included,
+an untracked file not) is read outside its fenced blocks (the same fence rule)
+for pointers of the form **X** in `doc`: X is the bold text, any backticks in
+it kept as written, and doc the backticked name after " in ". A pointer that
+starts inside an inline code span (``**X** in `doc```) is an example, not
+read. A doc starting `./` or `../`, or a bare file name, is read from the
+pointing file's own folder; any other doc holding a `/`, from the top of the
+checkout. The pointer resolves when the doc, outside its fenced blocks, has
+either (whitespace runs squeezed in both):
+
+- an ATX heading of any level (`#` to `######`), in a blockquote too, whose
+  text is X, or whose text is wholly bold (`## **X**`) and the bold is X, or
+- a bold lead equal to X, one trailing `.` or `:` inside the bold dropped
+  from each: the bold run that opens a list item (`- **X.**`, `2. **X:**`)
+  or a paragraph (`**X.** Text`, `> **X.** Text`). Bold anywhere else is not
+  a target.
+
+Skipped: a doc not ending `.md` (a folder such as `docs/agents/`, or
+`.claude/starter.json`), one that is absolute or outside the checkout, and one
+that doesn't exist (a light-process project lacks the full process's docs,
+which core skills point at). A failure names the pointing file:line:, X and
+the doc. A doc that isn't UTF-8: exit 2, naming it.
+
+Settings: the project's own .claude/checks/doc-pointers.json, one JSON object
+whose keys each override a default (a key left out, or no file, keeps it):
+
+- "docs": paths or globs from the top of the checkout (`./` allowed).
+  Default ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"].
+- "prefixes": the starts of a span that make it a path. Default
+  ["src/", "scripts/"].
+- "allow": names that pass though no code has them, each an object with a
+  string "value" and a string "reason" (why it isn't this project's code).
+  A value matches a whole span (`ThirdParty.method()`, whitespace squeezed)
+  or one dotted part of it (`ThirdParty`). Default []. Keep it short: an
+  entry is a name no rename here can kill.
+- "heading_exclude": path prefixes of files the heading rule doesn't read
+  (`template/` in a repo whose copies there are checked where installed).
+  Default [].
+
+A settings file that isn't a JSON object, an unknown key, a value of the wrong
+type, an "allow" entry without the two strings, a "heading_exclude" entry
+that isn't a string, or a "docs" entry that is absolute or leaves the
+checkout: exit 2, naming the file.
+
+Known limits: a span or a pointer split across lines isn't checked, and other
+pointer forms (`**X** below`, `doc` → X, a link's #anchor) aren't read; a
+setext heading isn't a target; a span or a pointer in an indented code block,
+or in a fence inside a list item indented 4+ spaces, is read as text. A
+pointing file that isn't UTF-8 is skipped. A bare doc name is read in the
+pointing file's folder only, so one that exists only at the top, named from a
+subfolder, is skipped as missing. A name passes when any other file outside
+Markdown has the word, even in a comment or in an unrelated sense. A dotted
+name without `()` whose last part is short and lowercase (`PodKeeper.sent`)
+reads as a file name and is skipped."""
+import json
+import os
+import posixpath
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
+                        squeeze, tracked)
+
+STEP = "doc-pointers"
+DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
+            "prefixes": ["src/", "scripts/"],
+            "allow": [],
+            "heading_exclude": []}
+STANDARDS = "CODING_STANDARDS.md"
+# Their words are examples and allow-list entries, not code that keeps a name.
+OWN_FILES = ["scripts/check.d/26-doc-pointers", "scripts/tests/test_doc_pointers.py",
+             f".claude/checks/{STEP}.json"]
+
+# A blockquote's markers, left off a line before a fence is looked for.
+QUOTED = re.compile(r"(?: {0,3}> ?)+")
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})")
+SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+GLOB = re.compile(r"[*?\[]")
+NOT_A_PATH = re.compile(r"[*?\[\]{}<>…]")
+LINE_SUFFIX = re.compile(r"(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$")
+NODE_ID = re.compile(r"::.*$")  # a test in the file: src/a.py::Case::test_x
+NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*(\(\))?", re.ASCII)
+# A bare file name: its last dotted part is an extension, 1-5 lowercase letters
+# or digits (`pyproject.toml`, `gone.test.ts`), and it has no ().
+FILE_NAME = re.compile(r"[\w.]*\.[a-z0-9]{1,5}", re.ASCII)
+# A Markdown link's target: inline `](target "title")`, `](<target>)`, or a
+# reference definition `[ref]: target`.
+INLINE_LINK = re.compile(r"\]\(\s*(?:<([^>\n]*)>|([^)\s]+))(?:\s+[^)]*)?\)")
+REFERENCE = re.compile(r" {0,3}\[[^\]]+\]:\s*(?:<([^>\n]*)>|(\S+))")
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+# The heading rule. A bold run: its text holds no `**` (so no earlier bold run
+# is swallowed into it) and neither starts nor ends with a space.
+BOLD = r"\*\*(?!\s)((?:(?!\*\*).)+?)(?<!\s)\*\*"
+# A pointer: `**X** in `doc``, X's backticks kept as written.
+POINTER = re.compile(rf"(?<!\*){BOLD} in `([^`]+)`")
+HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
+WHOLLY_BOLD = re.compile(BOLD)
+# A bold run opening a line, after any list marker: a lead when the line opens
+# a list item or a paragraph.
+LIST_ITEM = re.compile(rf"\s*(?:[-*+]|\d{{1,9}}[.)])\s+{BOLD}")
+OPENS_BOLD = re.compile(rf"\s*{BOLD}")
+TICKS = re.compile(r"`+")
+# A GLOSSARY.md `_Avoid_:` line: its terms and `except` literals are words to keep
+# out of code (25-glossary-avoid), so it holds no pointer.
+AVOID = re.compile(r"\s*_Avoid_\s*:")
+
+
+class NotUtf8(Exception):
+    pass
+
+
+def read(doc):
+    try:
+        return doc.read_text(encoding="utf-8-sig")  # a BOM is not text
+    except UnicodeDecodeError as error:
+        raise NotUtf8(doc) from error
+
+
+def prose(text):
+    """Each (line number, line) of text outside fenced code blocks, a fence in
+    a blockquote included."""
+    fence = None
+    for number, line in enumerate(text.splitlines(), 1):
+        bare = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):
+                fence = None
+            continue
+        opened = FENCE_OPEN.match(bare)
+        if opened:
+            fence = opened.group(1)
+            continue
+        yield number, line
+
+
+def spans(text):
+    """Each (line number, inline code span) in text, fenced blocks and
+    `_Avoid_:` lines left out."""
+    for number, line in prose(text):
+        if AVOID.match(line):
+            continue
+        for match in SPAN.finditer(line):
+            span = match.group(2)
+            if len(span) > 2 and span[0] == span[-1] == " " and span.strip():
+                span = span[1:-1]
+            yield number, span
+
+
+def linked(root, standards):
+    """The *.md in root that standards links to by a relative Markdown link
+    outside its fenced blocks, as paths from root."""
+    targets = []
+    for _, line in prose(read(root / standards)):
+        targets += [a or b for a, b in INLINE_LINK.findall(line)]
+        reference = REFERENCE.match(line)
+        if reference:
+            targets.append(reference.group(1) or reference.group(2))
+    found = []
+    for target in targets:
+        target = unquote(target.split("#", 1)[0])
+        if not target.endswith(".md") or URL.match(target) or target.startswith("/"):
+            continue
+        try:
+            path = ((root / standards).parent / target).resolve()
+            found.append(path.relative_to(root.resolve()).as_posix())
+        except ValueError:
+            continue  # outside the checkout
+    return found
+
+
+def listed_docs(settings):
+    """The settings' "docs" entries, `./` and `x/../` normalised away; exits 2,
+    naming the settings file, on one that is absolute or leaves the checkout."""
+    entries = []
+    for entry in settings["docs"]:
+        path = posixpath.normpath(entry.replace("\\", "/"))
+        if (posixpath.isabs(path) or re.match(r"[A-Za-z]:", path)
+                or path == ".." or path.startswith("../")):
+            fail_settings(settings.path, f'"docs" entry {json.dumps(entry)} is outside'
+                                         " the checkout; name docs from its top")
+        entries.append(path)
+    return entries
+
+
+def docs(root, listed):
+    """The docs to read, as paths from root, in the order listed (a glob's
+    matches sorted), then those CODING_STANDARDS.md links to; each once, a
+    missing one left out."""
+    found = []
+    for entry in listed:
+        if GLOB.search(entry):
+            found += sorted(p.relative_to(root).as_posix() for p in root.glob(entry)
+                            if p.is_file())
+        elif (root / entry).is_file():
+            found.append(entry)
+    if STANDARDS in found:
+        found += linked(root, STANDARDS)
+    return [doc for i, doc in enumerate(found)
+            if doc not in found[:i] and (root / doc).is_file()]
+
+
+def dead_path(root, span, prefixes):
+    """Whether span is a checkable path that doesn't exist. Only its first
+    word is the path (`scripts/check --fast`), less any test after `::`."""
+    if not span.split():
+        return False
+    path = NODE_ID.sub("", span.split()[0]).removeprefix("./")
+    if not path.startswith(prefixes) or NOT_A_PATH.search(path):
+        return False
+    path = LINE_SUFFIX.sub("", path)
+    if path.endswith("/"):
+        return not (root / path).is_dir()
+    return not (root / path).exists()
+
+
+def unled(text):
+    """text less one trailing `.` or `:`, as a bold lead is compared."""
+    return text[:-1] if text.endswith((".", ":")) else text
+
+
+def targets(text):
+    """The (headings, bold leads) of text outside fenced blocks, squeezed: an
+    ATX heading of any level (a wholly bold one as its bold text), and the bold
+    run opening a list item or a paragraph, a blockquote's included, less one
+    trailing `.` or `:`."""
+    headings, leads = set(), set()
+    after = 0  # the number of the last line read, so a gap is a fence
+    opens = True  # the next line opens a paragraph
+    for number, line in prose(text):
+        if number != after + 1:
+            opens = True
+        after = number
+        line = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
+        heading = HEADING.fullmatch(line)
+        if heading:
+            title = (heading.group(1) or "").strip()
+            bold = WHOLLY_BOLD.fullmatch(title)
+            headings.add(squeeze(bold.group(1) if bold else title))
+            opens = True
+            continue
+        if not line.strip():
+            opens = True
+            continue
+        lead = LIST_ITEM.match(line) or (OPENS_BOLD.match(line) if opens else None)
+        if lead:
+            leads.add(unled(squeeze(lead.group(1))))
+        opens = False
+    return headings, leads
+
+
+def code_spans(line):
+    """The (start, end) of each inline code span in line: a run of backticks
+    up to the next run of the same length (CommonMark)."""
+    runs = [(m.start(), m.end()) for m in TICKS.finditer(line)]
+    found = []
+    i = 0
+    while i < len(runs):
+        size = runs[i][1] - runs[i][0]
+        close = next((j for j in range(i + 1, len(runs))
+                      if runs[j][1] - runs[j][0] == size), None)
+        if close is None:
+            i += 1
+            continue
+        found.append((runs[i][0], runs[close][1]))
+        i = close + 1
+    return found
+
+
+def pointers(text):
+    """Each (line number, X, doc) of a pointer in text outside fenced blocks
+    and outside code spans (``**X** in `doc``` is an example)."""
+    for number, line in prose(text):
+        spans = code_spans(line)
+        for match in POINTER.finditer(line):
+            if not any(start < match.start() < end for start, end in spans):
+                yield number, match.group(1), match.group(2)
+
+
+def heading_exclude(settings):
+    """The "heading_exclude" prefixes; exits 2, naming the settings file, on an
+    entry that isn't a string."""
+    for entry in settings["heading_exclude"]:
+        if not isinstance(entry, str):
+            fail_settings(settings.path, '"heading_exclude" must list only path'
+                                         f" prefixes (strings); it holds {json.dumps(entry)}")
+    return tuple(settings["heading_exclude"])
+
+
+def target_doc(root, rel, doc):
+    """The doc a pointer in rel names, or None when it isn't one to read: not
+    Markdown (a folder too), absolute, outside the checkout, or missing."""
+    if not doc.endswith(".md") or posixpath.isabs(doc) or re.match(r"[A-Za-z]:", doc):
+        return None
+    if "/" in doc and not doc.startswith(("./", "../")):
+        path = posixpath.normpath(doc)
+    else:
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), doc))
+    if path == ".." or path.startswith("../") or not (root / path).is_file():
+        return None
+    return path
+
+
+def dead_headings(root, exclude):
+    """Each `file:line:` failure of a pointer whose doc lacks its heading. A
+    pointing file that isn't UTF-8 is skipped; a doc that isn't raises
+    NotUtf8."""
+    dead = []
+    cache = {}
+    for rel in tracked(root):
+        if not rel.endswith(".md") or rel.startswith(exclude) or not (root / rel).is_file():
+            continue
+        try:
+            text = read(root / rel)
+        except NotUtf8:
+            continue
+        for number, x, doc in pointers(text):
+            path = target_doc(root, rel, doc)
+            if path is None:
+                continue
+            if path not in cache:
+                cache[path] = targets(read(root / path))
+            headings, leads = cache[path]
+            if squeeze(x) not in headings and unled(squeeze(x)) not in leads:
+                dead.append(f"{rel}:{number}: **{x}** in `{doc}`: no heading"
+                            " or bold lead there")
+    return dead
+
+
+def names(span):
+    """The parts of span to look for in code, or none when it isn't a name."""
+    if not NAME.fullmatch(span) or FILE_NAME.fullmatch(span):
+        return []
+    return [part for part in span.removesuffix("()").split(".") if len(part) >= 4]
+
+
+def in_code(root, name):
+    """Whether git grep -w finds name in a file outside Markdown and OWN_FILES
+    (at any depth)."""
+    found = subprocess.run(
+        ["git", "-C", str(root), "grep", "-q", "-I", "--untracked", "-w", "-F",
+         "-e", name, "--", ":(exclude)*.md",
+         *(f":(exclude,glob)**/{own}" for own in OWN_FILES)],
+        capture_output=True, text=True, encoding="utf-8")
+    if found.returncode > 1:
+        print(f"git grep failed: {found.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    return found.returncode == 0
+
+
+def main():
+    top = git_top()
+    if top is None:
+        return 2
+    root = Path(top)
+    settings = read_settings(STEP, DEFAULTS, root=top)
+    known = allowed(settings)
+    prefixes = tuple(settings["prefixes"])
+    exclude = heading_exclude(settings)
+    seen = {}
+    dead = []
+    try:
+        for doc_path in docs(root, listed_docs(settings)):
+            for number, span in spans(read(root / doc_path)):
+                if prefixes and dead_path(root, span, prefixes):
+                    dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
+                if squeeze(span) in known:
+                    continue
+                for part in names(span):
+                    if part in known:
+                        continue
+                    if part not in seen:
+                        seen[part] = in_code(root, part)
+                    if not seen[part]:
+                        dead.append(f"{doc_path}:{number}: `{span}`: no file outside"
+                                    f" Markdown has `{part}`")
+        headings = dead_headings(root, exclude)
+    except NotUtf8 as error:
+        print(f"{Path(error.args[0]).relative_to(root).as_posix()}: not UTF-8",
+              file=sys.stderr)
+        return 2
+    reports = [
+        ("A standards doc points at something that's gone: repoint it, or, for a"
+         " name that isn't this project's code, add it to the \"allow\" list of"
+         f" {settings.path}:", dead),
+        ("A doc pointer names a heading its doc doesn't have: repoint it to the"
+         " heading or bold lead that now holds the rule:", headings),
+    ]
+    for header, failures in reports:
+        if failures:
+            print(header, file=sys.stderr)
+            print("\n".join(failures), file=sys.stderr)
+    return 1 if dead or headings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

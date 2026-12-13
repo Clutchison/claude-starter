@@ -50,6 +50,10 @@ _Avoid_: forked skill, customisation
 A skill copied into a repo from an upstream skill collection and pinned to an upstream commit.
 _Avoid_: installed skill, third-party skill
 
+**Doc pointer**:
+A span in a Markdown doc that names something which must exist elsewhere: a path, a code name, or a heading or bold lead in another doc.
+_Avoid_: doc reference, doc link, cross-reference
+
 ## Work
 
 **Retro**:

@@ -5,6 +5,7 @@ run an overlay build by hand when an overlay changes (see CLAUDE.md, Working her
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,19 +39,34 @@ class EndToEnd(unittest.TestCase):
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # #75: `new` tracks nothing; staged, the heading rule of 26-doc-pointers
+        # reads the project's own Markdown
+        subprocess.run(["git", "add", "-A"], cwd=proj, env=env, check=True)
         r = subprocess.run(["scripts/check"], cwd=proj, capture_output=True, text=True,
                            env=env, timeout=540)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
         for f in ("scripts/squash-ticket", "scripts/merge-pr", "docs/agents/spec-workflow.md",
                   ".claude/hooks/git_guardrails.py", ".github/workflows/check.yml",
-                  "scripts/check.d/22-workflow-permissions"):
+                  "scripts/check.d/22-workflow-permissions", "scripts/removed-tests"):
             self.assertTrue((proj / f).exists(), f)
         settings = json.loads((proj / ".claude/settings.json").read_text())
         self.assertIn("SessionStart", settings["hooks"])
+        # #74: the guardrail runs on Write and Edit too (a matcher is a regex)
+        guarded = [e["matcher"] for e in settings["hooks"]["PreToolUse"]
+                   if any(h["command"].endswith("/git_guardrails.py") for h in e["hooks"])]
+        for tool in ("Bash", "Write", "Edit"):
+            self.assertTrue(any(re.fullmatch(m, tool) for m in guarded), (tool, guarded))
         # #3: the project's own regenerable list is seeded (owned, so not managed)
         self.assertTrue((proj / ".claude/regenerable").is_file())
         manifest = json.loads((proj / ".claude/starter.json").read_text())
         self.assertNotIn(".claude/regenerable", manifest["managed"])
+        # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed)
+        settings = json.loads((proj / ".claude/checks/doc-pointers.json").read_text())
+        self.assertEqual(settings, {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
+                                    "prefixes": ["src/", "scripts/"], "allow": [],
+                                    "heading_exclude": []})
+        self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
+        self.assertIn("==> 26-doc-pointers", r.stdout)
 
     def test_typescript_overlay_installs_its_pnpm_steps_and_pins_pnpm(self):
         # Built only: setup would install packages (see the module docstring).
@@ -59,6 +75,16 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.access(proj / "scripts/check.d" / step, os.X_OK), step)
         pkg = json.loads((proj / "package.json").read_text())
         self.assertRegex(pkg.get("packageManager", ""), r"^pnpm@\d+\.\d+\.\d+$")
+        # #65: the test-copies step, jscpd, and its owned settings with the defaults
+        self.assertTrue(os.access(proj / "scripts/check.d/59-test-copies", os.X_OK))
+        self.assertIn("jscpd", pkg["devDependencies"])
+        settings = json.loads((proj / ".claude/checks/test-copies.json").read_text())
+        self.assertEqual(settings, {"min_tokens": 22, "allow": []})
+        manifest = json.loads((proj / ".claude/starter.json").read_text())
+        self.assertNotIn(".claude/checks/test-copies.json", manifest["managed"])
+        self.assertIn("scripts/check.d/59-test-copies", manifest["managed"])
+        allow = json.loads((proj / ".claude/settings.json").read_text())["permissions"]["allow"]
+        self.assertIn("Bash(pnpm exec jscpd:*)", allow)
 
     def test_core_only_project_is_docs_and_skills(self):
         proj = self.new()

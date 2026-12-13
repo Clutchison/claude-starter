@@ -19,6 +19,8 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
+When the caller also names a ref to review (a branch such as `origin/<PREFIX>-<ticket>`), review by ref from where you are, and use these instead of the commands below: the diff is `git diff <fixed-point>...<ref>`, with no untracked files, since a ref has none; list the commits with `git log <fixed-point>..<ref> --oneline`; confirm both refs resolve (`git rev-parse <fixed-point>` and `git rev-parse <ref>`). Read every file with `git show <ref>:<path>`, not from the working tree. Never check the ref out, and never run anything in the reviewed branch's worktree: its implementer may still be working there. In step 4, pass these by-ref commands and the `git show` rule to every sub-agent, in place of the commands below.
+
 The diff is `git diff --merge-base <fixed-point>` plus the untracked files (`git ls-files --others --exclude-standard`). List the commits with `git log <fixed-point>..HEAD --oneline`.
 
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside three parallel sub-agents.
@@ -35,6 +37,8 @@ Look for the originating spec, in this order:
 ### 3. Identify the standards sources
 
 Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
+
+When the project has `scripts/removed-tests`, run `scripts/removed-tests <fixed-point> <ref>` (leave `<ref>` out when reviewing `HEAD`) and give its output to the **Standards** sub-agent. Each `<file>: <title>` line is a test the change removed; the sub-agent accounts for every one: the test that now carries its assertions, or the lost test as a finding. A line saying it read no test files means it had nothing to compare, not that nothing was removed.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 

@@ -18,22 +18,26 @@ class Guardrails(unittest.TestCase):
         for b in ("XX-1", "XX-2", "other"):
             self.s.branch(b)
 
-    def hook(self, command, cwd=None):
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+    def hook(self, command=None, cwd=None, tool="Bash", tool_input=None):
+        """Run the hook on a `tool` call: a Bash command, or another tool's tool_input."""
+        payload = json.dumps({"tool_name": tool,
+                              "tool_input": tool_input or {"command": command},
                               "cwd": str(cwd or self.s.repo)})
         return self.s.run([HOOK], input=payload, timeout=20)
 
-    def blocked(self, command, *words, cwd=None):
-        out = self.hook(command, cwd)
-        self.assertEqual(out.returncode, 2, f"{command!r} was allowed: {out.stdout}")
+    def blocked(self, command, *words, cwd=None, tool="Bash", tool_input=None):
+        out = self.hook(command, cwd, tool, tool_input)
+        call = tool_input or command
+        self.assertEqual(out.returncode, 2, f"{call!r} was allowed: {out.stdout}")
         self.assertTrue(out.stderr.startswith("BLOCKED"), out.stderr)
         for word in words:
             self.assertIn(word, out.stderr)
         return out
 
-    def allowed(self, command, cwd=None):
-        out = self.hook(command, cwd)
-        self.assertEqual(out.returncode, 0, f"{command!r} was blocked: {out.stderr}")
+    def allowed(self, command, cwd=None, tool="Bash", tool_input=None):
+        out = self.hook(command, cwd, tool, tool_input)
+        call = tool_input or command
+        self.assertEqual(out.returncode, 0, f"{call!r} was blocked: {out.stderr}")
         return out
 
     def on(self, branch):
@@ -248,6 +252,39 @@ class GhPrMerge(Guardrails):
         self.blocked("gh api --method PUT repos/o/r/pulls/12/merge", "scripts/merge-pr")
         self.blocked("gh api -X PUT repos/{owner}/{repo}/pulls/12/merge -f x=y",
                      "scripts/merge-pr")
+
+
+class DoubledWorktreePath(Guardrails):
+    """#74: every worktree lives directly under the main checkout's .claude/worktrees/,
+    so a Write or Edit into a worktree's own .claude/worktrees/ makes a stray folder."""
+
+    def edits(self, path):
+        """The tool_input of a Write and of an Edit to path."""
+        return (("Write", {"file_path": path, "content": "x"}),
+                ("Edit", {"file_path": path, "old_string": "a", "new_string": "b"}))
+
+    def test_a_doubled_worktree_path_is_blocked_whatever_the_names(self):
+        for second in ("XX-1", "XX-2"):
+            path = f"{self.s.repo}/.claude/worktrees/XX-1/.claude/worktrees/{second}/a.txt"
+            for tool, tool_input in self.edits(path):
+                with self.subTest(tool=tool, second=second):
+                    self.blocked(None, path, tool=tool, tool_input=tool_input)
+
+    def test_backslash_paths_are_matched_too(self):
+        doubled = r"C:\repo\.claude\worktrees\XX-1\.claude\worktrees\XX-1\a.txt"
+        single = r"C:\repo\.claude\worktrees\XX-1\a.txt"
+        for tool, tool_input in self.edits(doubled):
+            with self.subTest(tool):
+                self.blocked(None, doubled, tool=tool, tool_input=tool_input)
+        for tool, tool_input in self.edits(single):
+            with self.subTest(tool):
+                self.allowed(None, tool=tool, tool_input=tool_input)
+
+    def test_a_single_worktree_path_or_none_goes_through(self):
+        for path in (f"{self.s.repo}/.claude/worktrees/XX-1/a.txt", f"{self.s.repo}/a.txt"):
+            for tool, tool_input in self.edits(path):
+                with self.subTest(tool=tool, path=path):
+                    self.allowed(None, tool=tool, tool_input=tool_input)
 
 
 if __name__ == "__main__":

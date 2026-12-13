@@ -1,0 +1,6 @@
+{
+  "docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
+  "prefixes": ["src/", "scripts/"],
+  "allow": [],
+  "heading_exclude": []
+}

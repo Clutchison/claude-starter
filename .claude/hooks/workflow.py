@@ -26,7 +26,10 @@ triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
-can be regenerable, so a listed name never hides a file git would commit.
+can be regenerable, so a listed name never hides a file git would commit. An ignored
+folder holding no files at any depth (is_empty_tree(), read on disk; a symlink is
+content) is no change either, so changes() drops both; `worktrees` is never listed,
+since a non-empty .claude/worktrees/ holds real work.
 """
 
 import json
@@ -414,25 +417,75 @@ def listed_regenerable(tree):
                  if name.strip() and not name.strip().startswith("#"))
 
 
+_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f",
+            "r": "\r", '"': '"', "\\": "\\"}
+
+
+def status_path(line):
+    """The path of a `git status --porcelain` line, unquoted: git wraps one holding
+    a space, a quote, a backslash or a control character in quotes, C-escaped
+    (`!! "ig a/"`); a byte it writes as octal (`\\303`)."""
+    path = line[3:]
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    out, i, body = bytearray(), 0, path[1:-1]
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+            i += 4
+        elif c == "\\" and i + 1 < len(body):
+            out += _ESCAPES.get(body[i + 1], body[i + 1]).encode("utf-8")
+            i += 2
+        else:
+            out += c.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
 def regenerable(line, names=()):
     """Whether a `git status --porcelain --ignored=matching` line is ignored build or
     install output, which removing a worktree loses nothing by deleting: a path with a
     part named in CACHES or names, a .pyc or an .egg-info."""
-    path = line[3:].rstrip("/")
+    path = status_path(line).rstrip("/")
     return line.startswith("!! ") and (path.endswith(".pyc") or any(
         part in CACHES or part in names or part.endswith(".egg-info")
         for part in path.split("/")))
 
 
+def is_empty_tree(folder):
+    """Whether folder is a real folder holding nothing but folders, at any depth. A
+    symlink, to anything, is content and is not followed. Walked with a stack, so no
+    depth is too deep."""
+    if os.path.islink(folder):
+        return False
+    stack = [folder]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        return False
+                    stack.append(entry.path)
+        except OSError:  # gone, not a folder, unreadable: assume it holds work
+            return False
+    return True
+
+
 def changes(path, untracked_all=False):
-    """Uncommitted changes, untracked and ignored files in path, but not build output."""
+    """Uncommitted changes, untracked and ignored files in path, but not build output
+    (regenerable()) and not an ignored folder holding no files (is_empty_tree()):
+    git prints the same `!! dir/` line for an empty folder and a full one, so that is
+    read on disk."""
     extra = ["--untracked-files=all"] if untracked_all else []
     names = listed_regenerable(path)
     # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
     return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
                                      "--porcelain", "--ignored=matching",
                                      *extra).splitlines()
-            if not regenerable(line, names)]
+            if not regenerable(line, names)
+            and not (line.startswith("!! ") and status_path(line).endswith("/")
+                     and is_empty_tree(os.path.join(path, status_path(line))))]
 
 
 def is_commit(main, ref):

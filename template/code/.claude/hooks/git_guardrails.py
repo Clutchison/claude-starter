@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: enforces the Branch rules in docs/agents/issue-tracker.md.
+"""PreToolUse hook. On Bash it enforces the Branch rules in
+docs/agents/issue-tracker.md; on Write and Edit it blocks only the doubled worktree
+path, a separate rule.
 
-Blocks (exit 2, the reason on stderr):
+A Write or Edit is blocked (exit 2, the reason on stderr) when its file_path holds
+`.claude/worktrees/` twice, with `/` or `\\` as the separator, whatever the names
+after each: every worktree lives directly under the main checkout's
+.claude/worktrees/, so that path makes a stray folder inside a worktree. Any other
+Write or Edit passes.
+
+A Bash command is blocked (exit 2, the reason on stderr) for:
 - commit-creating git commands while the target checkout is on main: commit, merge,
   pull, cherry-pick, revert and am. A merge or pull whose last of --ff, --no-ff and
   --ff-only is --ff-only only fast-forwards, so it passes (git obeys the last one);
@@ -47,6 +55,8 @@ FAST_FORWARDING = {"merge", "pull"}
 FF_OPTIONS = {"--ff", "--no-ff", "--ff-only"}
 # `<<EOF`, `<<-EOF`, `<< 'EOF'`, `<<"EOF"`, but not a `<<<` here-string
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+# .claude/worktrees/ twice in one path, either separator (Windows passes backslashes)
+DOUBLED_WORKTREE = re.compile(r"\.claude[/\\]worktrees[/\\].*\.claude[/\\]worktrees[/\\]")
 GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 PUSH_WITH_VALUE = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
 ALL_BRANCHES = {"--all", "--branches", "--mirror"}
@@ -458,8 +468,18 @@ def unborn(directory):
     return code not in (0, None)
 
 
+def check_file_path(path):
+    if DOUBLED_WORKTREE.search(path):
+        block(f"{path} is inside a worktree's own .claude/worktrees/; every worktree "
+              "lives directly under the main checkout's .claude/worktrees/, so write to "
+              "the single path")
+
+
 def main():
     data = json.load(sys.stdin)
+    if data.get("tool_name") in ("Write", "Edit"):
+        check_file_path((data.get("tool_input") or {}).get("file_path") or "")
+        return
     command = (data.get("tool_input") or {}).get("command") or ""
     notes = []
     check_command(command, data.get("cwd") or os.getcwd(), notes)

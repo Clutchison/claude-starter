@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Test code isn't copied between files: a fixture, fake or helper two test files
+need lives once in src/test-support/ and both import it.
+
+Scans the tracked and untracked (not ignored) test files under src/ (named as
+scripts/lib/ts_scan.py's TEST_FILE says, so `.spec`, `.tsx`, `.mts` and `.cts`
+count) and the TypeScript source in src/test-support/, from the top of the git
+checkout it runs in, whatever the working directory. Nothing to scan passes.
+Fails on:
+
+- a block copied between two of those files, found by jscpd (`pnpm exec jscpd`:
+  exact tokens, at least "min_tokens" tokens, and more than MIN_LINES lines as
+  jscpd counts them; every file read, whatever its size), naming both files and
+  line ranges. A block repeated within
+  one file passes.
+- an import of a test file: `from`, `import`, `import(`, `require(` or any
+  `vi.<name>(` (`vi.mock`, `vi.importActual`) naming a `.test` or `.spec`
+  module, re-exports included. Comments and the contents of strings and
+  templates are skipped. That is how a helper inside one test gets reused by
+  reaching into it.
+- jscpd missing from package.json's dependencies and devDependencies, naming
+  the fix (`pnpm add -D jscpd`). To go without the check, list this step in
+  .claude/starter.json's "skip_checks".
+
+What jscpd compares: each file less its import statements (an alias,
+`import X = Ns.Y`, ending at its line), its `export … from` re-exports, and the
+calls to `it`, `test`, `beforeEach`, `afterEach`, `beforeAll` and `afterAll` at
+any depth (with `.each`, `.skipIf` and so on, and tagged templates), each blanked
+whole with its line numbers kept. `describe` bodies stay, and so does
+`test.extend(...)`, so a fixture, fake or helper declared at module scope, in a
+describe or with `test.extend` is compared. Inside test and hook bodies, tests
+repeat setup and expect lines that read as copies at any threshold that catches
+a copied fixture. Strings, templates and comments are read with
+scripts/lib/ts_scan.py, so nothing in them reads as code.
+
+Settings: the project's own .claude/checks/test-copies.json, one JSON object
+whose keys each override a default (a key left out, or no file, keeps it):
+
+- "min_tokens": the fewest tokens a copy must have to fail. Default 22.
+- "allow": lines of code a copy may share, each an object with a string
+  "value" (one whole line, whitespace runs squeezed and ends trimmed on both
+  sides) and a string "reason". A line equal to an entry is left out of the
+  comparison, and the rest of a copy must still stay under the threshold. It is
+  for a byte-for-byte expected value taken from outside the code, which each
+  test should spell out itself: list every line of the value. Default [].
+
+Calibration: the band of "min_tokens" that tells copies from idiom is thin;
+how it was found and how to recalibrate on your own tips are in claude-starter's
+LESSONS.md, "TypeScript: test code two test files share lives once in
+`src/test-support/`".
+
+A bad settings file, a scanned file that isn't UTF-8, jscpd failing (its output
+printed), or not a git checkout: exit 2.
+
+A habit guard, not a proof. Known limits: a copy inside a test or hook body, a
+copy adapted rather than copied (renamed or reordered line by line), and one
+under the threshold are missed; so is an import of a test file through a
+variable or inside a template's `${}`. A template literal holding a nested
+backtick, or a regular expression holding a quote or `//`, can confuse the scan
+(ts_scan.py)."""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
+                        squeeze, tracked)
+from ts_scan import (TEST_FILE, blank, blank_comments, call_end,  # noqa: E402
+                     code_only, test_call)
+
+DEFAULTS = {"min_tokens": 22, "allow": []}
+MIN_LINES = 4
+SUPPORT = "src/test-support/"
+SOURCE = re.compile(r"\.(?:tsx?|[cm]ts)$")
+
+# An import alias (`import X = Ns.Y`, `import X = require('…')`), ending at its
+# line; an import statement, ending at its module string or a `;`, whichever
+# comes first (so a file without semicolons is read too); a re-export,
+# `export (type) * (as x) from '…'` or `export (type) {…} from '…'`. Read on
+# code_only text, where a string's quotes are left and its contents blanked.
+IMPORT = re.compile(r"^[ \t]*import\s+(?:type\s+)?[\w$]+[ \t]*=[^;\n]*;?"
+                    r"|^[ \t]*import\b(?!\s*[.(])[^;'\"]*(?:['\"][^'\"]*['\"])?[ \t]*;?"
+                    r"|^[ \t]*export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^{}]*\})"
+                    r"\s*from\s*['\"][^'\"]*['\"][ \t]*;?", re.M)
+# The spaces and `;` after a test or hook call, blanked with it.
+TRAILER = re.compile(r"[ \t]*;?")
+TEST_CALL = test_call(["it", "test", "beforeEach", "afterEach", "beforeAll", "afterAll"])
+# A module named by an import, a re-export, require( or any vi.<name>( call.
+MODULE = re.compile(r"(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*"
+                    r"|\bvi\s*\.\s*\w+\s*\(\s*)(['\"`])([^'\"`]+)\1")
+# A module specifier, not a file name like TEST_FILE: an import may leave the
+# extension off or name the .js that TypeScript compiles to.
+TEST_MODULE = re.compile(r"\.(?:test|spec)(?:\.[cm]?[jt]sx?)?$")
+
+
+def scanned_files(root):
+    """The test files under src/ and the source in src/test-support/, tracked
+    or untracked (not ignored), that exist in the working tree."""
+    return sorted({p for p in tracked(root, "src/", untracked=True)
+                   if (TEST_FILE.search(p) or p.startswith(SUPPORT) and SOURCE.search(p))
+                   and os.path.isfile(p)})
+
+
+def jscpd_listed():
+    """Whether package.json lists jscpd in dependencies or devDependencies."""
+    try:
+        with open("package.json", encoding="utf-8") as f:
+            package = json.load(f)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError) as error:
+        print(f"package.json: can't be read: {error}", file=sys.stderr)
+        sys.exit(2)
+    return any(isinstance(package.get(key), dict) and "jscpd" in package[key]
+               for key in ("dependencies", "devDependencies"))
+
+
+def blanked(text, start, end):
+    return text[:start] + blank(text[start:end]) + text[end:]
+
+
+def compared(text, allow):
+    """text as jscpd should see it: imports, re-exports, test and hook calls and
+    allowed lines blanked, with every line kept in place."""
+    code = code_only(text)
+    for m in IMPORT.finditer(code):
+        text = blanked(text, m.start(), m.end())
+    i = 0
+    while m := TEST_CALL.search(code, i):
+        i = TRAILER.match(code, call_end(code, m)).end()
+        text = blanked(text, m.start(), i)
+    # A line left as spaces is emptied: jscpd would count its whitespace.
+    return "\n".join("" if not line.strip() or squeeze(line) in allow
+                     else line for line in text.split("\n"))
+
+
+def scanned_path(name, paths):
+    """The scanned path whose copy jscpd names `name`, or None. Matched on the
+    end, as jscpd on Windows names a file with a \\\\?\\ prefix; the longest
+    match wins, so src/files/src/a.test.ts is never read as src/a.test.ts."""
+    name = "/" + name.replace("\\", "/")
+    return max((p for p in paths if name.endswith(f"/files/{p}.ts")), key=len, default=None)
+
+
+def copies(paths, texts, settings):
+    """Cross-file clones as (first, second, tokens), each side (path, start, end).
+    Exits 2 when jscpd fails or names a file it wasn't given."""
+    allow = allowed(settings)
+    with tempfile.TemporaryDirectory() as tmp:
+        largest = 0
+        for path in paths:
+            # .ts on every copy, so jscpd reads .tsx, .mts and .cts as TypeScript
+            copy = os.path.join(tmp, "files", path + ".ts")
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            data = compared(texts[path], allow).encode("utf-8")
+            with open(copy, "wb") as f:
+                f.write(data)
+            largest = max(largest, len(data))
+        ran = subprocess.run(
+            ["sh", "-c", 'exec pnpm exec jscpd "$@"', "jscpd",
+             "--min-tokens", str(settings["min_tokens"]), "--min-lines", str(MIN_LINES),
+             # jscpd 5 skips a file over --max-size (1mb by default): read every one
+             "--max-size", str(largest + 1),
+             "--format", "typescript", "--reporters", "json",
+             "--output", os.path.join(tmp, "report"), "--absolute", "--silent",
+             "--no-gitignore", os.path.join(tmp, "files")],
+            capture_output=True, text=True, encoding="utf-8")
+        report = os.path.join(tmp, "report", "jscpd-report.json")
+        if ran.returncode != 0 or not os.path.isfile(report):
+            print(f"jscpd failed:\n{ran.stdout}{ran.stderr}", file=sys.stderr)
+            sys.exit(2)
+        with open(report, encoding="utf-8") as f:
+            found = json.load(f)["duplicates"]
+    result = []
+    for clone in found:
+        ends = (clone["firstFile"], clone["secondFile"])
+        sides = [(scanned_path(end["name"], paths), end["start"], end["end"]) for end in ends]
+        for (path, _, _), end in zip(sides, ends):
+            if path is None:
+                print(f"jscpd named a file this check didn't give it: {end['name']}",
+                      file=sys.stderr)
+                sys.exit(2)
+        if sides[0][0] != sides[1][0]:
+            result.append((sides[0], sides[1], clone["tokens"]))
+    return sorted(result)
+
+
+def test_file_imports(paths, texts):
+    hits = []
+    for path in paths:
+        text = blank_comments(texts[path])
+        # Where a match starts in a string, code_only has blanked it: not an import.
+        code = code_only(texts[path])
+        for m in MODULE.finditer(text):
+            if code[m.start()] != " " and TEST_MODULE.search(m.group(2)):
+                number = text.count("\n", 0, m.start()) + 1
+                line = texts[path].splitlines()[number - 1].strip()
+                hits.append(f"{path}:{number}: {line}")
+    return hits
+
+
+def main():
+    top = git_top()
+    if top is None:
+        return 2
+    os.chdir(top)
+    settings = read_settings("test-copies", DEFAULTS, top)
+    tokens = settings["min_tokens"]
+    if tokens < 1:
+        fail_settings(settings.path, f'"min_tokens" must be above 0, not {tokens}')
+    paths = scanned_files(top)
+    if not paths:
+        return 0
+    if not jscpd_listed():
+        print("59-test-copies runs jscpd, which package.json doesn't list: run "
+              "`pnpm add -D jscpd` and commit pnpm-lock.yaml (or list this step in "
+              ".claude/starter.json's \"skip_checks\").", file=sys.stderr)
+        return 1
+    texts = {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                texts[path] = f.read()
+        except UnicodeDecodeError as error:
+            print(f"{path}: not UTF-8, so it can't be scanned: {error}", file=sys.stderr)
+            return 2
+    failed = 0
+    found = copies(paths, texts, settings)
+    if found:
+        print(f"Test code copied between files: move it to {SUPPORT} and import it in "
+              "both (or, for a byte-for-byte expected value, list each of its lines in "
+              f"{settings.path}'s \"allow\"):", file=sys.stderr)
+        for (a, a_start, a_end), (b, b_start, b_end), count in found:
+            print(f"{a}:{a_start}-{a_end} and {b}:{b_start}-{b_end} ({count} tokens)",
+                  file=sys.stderr)
+        failed = 1
+    imports = test_file_imports(paths, texts)
+    if imports:
+        print(f"Import shared test code from {SUPPORT}, never from a test file:",
+              file=sys.stderr)
+        print("\n".join(imports), file=sys.stderr)
+        failed = 1
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -41,7 +41,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
    Pass `effort: medium` to the implementer of a small ticket (one area of the code, no schema change); other implementers run at their usual effort.
 
-5. Once an **implementer subagent** completes, review its branch against the integration branch by calling the Skill tool with `code-review`, while other implementers keep working. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Who runs it: **Squashing into the spec branch** in `docs/agents/implementing.md`.
+5. Once an **implementer subagent** completes, review its branch by ref from the main checkout, while other implementers keep working: run `git fetch origin`, then call the Skill tool with `code-review`, the fixed point `origin/<PREFIX>-<spec>` and the ref `origin/<PREFIX>-<ticket>`. Never check the ticket branch out, and never review in its worktree. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Who runs it: **Squashing into the spec branch** in `docs/agents/implementing.md`.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 

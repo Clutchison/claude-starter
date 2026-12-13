@@ -2,20 +2,9 @@
 case and separator form, in code and in Markdown, outside the exempt paths, and a
 backquoted literal named on its _Avoid_ line is skipped."""
 import json
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
-_tests = Path(__file__).resolve().parent
-sys.path.insert(0, str(next(p for a in _tests.parents
-                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
-                            if p.is_dir())))
-from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
-
-STEP = Path(__file__).resolve().parents[1] / "check.d/25-glossary-avoid"
+from check_d_case import CheckDCase
 
 GLOSSARY = """# Wibs
 
@@ -33,21 +22,12 @@ _Avoid_: zap key (except `x-zap-key`, `ACME_ZAP_KEY`)
 """
 
 
-class GlossaryAvoid(unittest.TestCase):
+class GlossaryAvoid(CheckDCase, unittest.TestCase):
+    step = "25-glossary-avoid"
+
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(remove_tree, self.root)
-        subprocess.run(["git", "init", "-q", self.root], check=True)
+        super().setUp()
         self.write("GLOSSARY.md", GLOSSARY)
-
-    def write(self, rel, text):
-        p = self.root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-        subprocess.run(["git", "add", rel], cwd=self.root, check=True)
-
-    def run_step(self):
-        return subprocess.run(command([STEP]), cwd=self.root, capture_output=True, text=True)
 
     def assertFails(self, rel, text, term):
         self.write(rel, text)
@@ -173,8 +153,7 @@ class GlossaryAvoid(unittest.TestCase):
 
     def test_no_glossary_passes(self):
         (self.root / "GLOSSARY.md").unlink()
-        subprocess.run(["git", "rm", "-q", "--cached", "GLOSSARY.md"], cwd=self.root,
-                       check=True)
+        self.git("rm", "-q", "--cached", "GLOSSARY.md")
         self.assertPasses("src/a.py", "wib_card = 1\n")
 
 

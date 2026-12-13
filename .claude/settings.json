@@ -21,6 +21,15 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/git_guardrails.py"
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/git_guardrails.py"
+          }
+        ]
       }
     ],
     "SessionStart": [

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""List the test titles a branch removed.
+
+    scripts/removed-tests <base> [<ref>]
+
+Prints `<file>: <title>` for each test title in a test file at the merge base of
+<base> and <ref> (default HEAD) that <ref> no longer has, in file then source order.
+Both trees are read through git (ls-tree, cat-file), never checked out, so a reviewer
+can run it on a branch it hasn't checked out; the working tree and HEAD are untouched.
+
+It reads two kinds of test file:
+- TypeScript, as ts_scan.py's TEST_FILE names them (`*.test.*`, `*.spec.*`, for .ts,
+  .tsx, .mts and .cts): each `it(`, `test(` or `describe(` title, with any
+  `.each(...)`, `.skip`, `.only` and so on. Comments are ignored: a title inside one
+  isn't a test, and one before a title or inside an `.each` table doesn't hide it.
+- pytest, as pytest_scan.py's TEST_FILE names them (`test_*.py`, `*_test.py`): each
+  `def test*` (with or without `async`) at any indentation and each `class Test*`,
+  pytest's default prefixes.
+When the merge base holds no file of either kind, it prints one line saying so, not
+in `<file>: <title>` form, so an empty report isn't read as "nothing removed".
+
+Titles are counted per file and per occurrence, then netted per title: a title lost
+from one file is listed unless the same title was gained in another file (a move). So a
+moved test, or a renamed test file, lists nothing; a renamed test lists its old title;
+and removing one of two tests with the same title lists it, even when the other stays.
+
+Limits: a title passed as a variable (`it(name, ...)`) isn't read; a template title
+holding a nested backtick (`${`x`}`) ends early; a title whose only change is its
+escaping (`'it\'s'` to `"it's"`) lists as removed; a deleted test is hidden when an
+unrelated new test with the same title appears in another file, since moves are netted
+per title; titles are netted by count per file, so the same title removed under one
+`describe` or class and added under another in the same file nets away; a removal left
+after netting is reported against the first file in the base's order that lost
+that title, though another file that lost it may be the one not accounted for; a regular-expression literal holding a
+quote or `//`, or an apostrophe outside a string (JSX text such as `Don't`), can
+confuse the TypeScript scan; a `def test...` line inside a Python triple-quoted string
+reads as a test.
+
+It is a report, not a check: it exits 0 whatever it finds, and non-zero only when git
+fails (a <base> or <ref> that isn't a commit, or a pair that shares no history). A
+hand-back maps each line it prints to the test that now carries its assertions, or
+says why it was dropped (docs/agents/implementing.md, Building a ticket)."""
+import os
+import subprocess
+import sys
+from collections import Counter
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import pytest_scan  # noqa: E402
+import ts_scan  # noqa: E402
+
+FILE_SHAPES = ("TypeScript *.test.* and *.spec.* files in .ts, .tsx, .mts and .cts, "
+               "and pytest test_*.py and *_test.py files")
+
+
+# Not workflow.git: this one sends and reads bytes (cat-file --batch's sized blobs).
+def git(*args, stdin=None, error=""):
+    """git's stdout as bytes; on failure, print git's stderr and error, and exit 1."""
+    out = subprocess.run(["git", *args], input=stdin, capture_output=True)
+    if out.returncode != 0:
+        sys.stderr.write(out.stderr.decode("utf-8", "replace") + error)
+        sys.exit(1)
+    return out.stdout
+
+
+def path_text(raw):
+    """A path from git as text; a byte that isn't UTF-8 survives as a surrogate, so
+    the name round-trips to git (and to stdout) unchanged."""
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def scanner(path):
+    """The titles() that reads the test file at path, or None when it isn't one."""
+    if ts_scan.TEST_FILE.search(path):
+        return ts_scan.titles
+    if pytest_scan.TEST_FILE.search(path):
+        return pytest_scan.titles
+    return None
+
+
+def test_files(rev):
+    """rev's test files, from the top of the tree whatever the current directory."""
+    return [f for f in map(path_text, git("ls-tree", "-r", "--full-tree", "--name-only",
+                                          "-z", rev).split(b"\0")) if scanner(f)]
+
+
+def tests_at(rev, files):
+    """[(file, title)] for every test title in rev's test files `files`."""
+    if not files:
+        return []
+    batch = git("cat-file", "--batch",
+                stdin=b"".join(f"{rev}:{f}\n".encode("utf-8", "surrogateescape")
+                               for f in files))
+    pairs, pos = [], 0
+    for f in files:
+        header_end = batch.index(b"\n", pos)
+        header = batch[pos:header_end]
+        if header.endswith(b" missing"):
+            sys.stderr.write(f"removed-tests: git cat-file found no {rev}:{f}\n")
+            sys.exit(1)
+        size = int(header.split()[2])
+        body = batch[header_end + 1:header_end + 1 + size].decode("utf-8", "replace")
+        pos = header_end + 1 + size + 1
+        pairs += [(f, t) for t in scanner(f)(body)]
+    return pairs
+
+
+def removed(before, after):
+    """The (file, title) pairs of before that after lost, net of each title's gains
+    elsewhere (a move), in before's order."""
+    count_before, count_after = Counter(before), Counter(after)
+    # (file, title) -> how many of that file's occurrences of the title are gone
+    lost_from_file = Counter({pair: n - count_after[pair]
+                              for pair, n in count_before.items() if n > count_after[pair]})
+    # title -> occurrences lost from their files, less those gained in other files
+    unaccounted = Counter()
+    for (_, title), n in lost_from_file.items():
+        unaccounted[title] += n
+    for pair, n in count_after.items():
+        unaccounted[pair[1]] -= max(0, n - count_before[pair])
+    out, seen_in_file = [], Counter()
+    for pair in before:
+        seen_in_file[pair] += 1
+        # a file's lost occurrences are taken to be its last ones
+        if (unaccounted[pair[1]] > 0
+                and seen_in_file[pair] > count_before[pair] - lost_from_file[pair]):
+            unaccounted[pair[1]] -= 1
+            out.append(pair)
+    return out
+
+
+def main(argv):
+    if len(argv) not in (1, 2):
+        sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+        return 2
+    base_name, ref_name = (argv + ["HEAD"])[:2]
+    base_tip, ref = (git("rev-parse", "--verify", "--quiet", "--end-of-options",
+                         f"{name}^{{commit}}",
+                         error=f"removed-tests: {name} is not a commit\n").decode().strip()
+                     for name in (base_name, ref_name))
+    base = git("merge-base", base_tip, ref,
+               error=f"removed-tests: {base_name} and {ref_name} have no merge base "
+                     "(unrelated history)\n").decode().strip()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    base_files = test_files(base)
+    if not base_files:
+        # Not `<file>: <title>`, so an empty report isn't read as "nothing removed".
+        print(f"removed-tests read no test files at the merge base {base[:12]} "
+              f"(it reads {FILE_SHAPES})")
+        return 0
+    for f, t in removed(tests_at(base, base_files), tests_at(ref, test_files(ref))):
+        print(f"{f}: {t}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

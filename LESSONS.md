@@ -271,6 +271,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #21 (claude-starter #19).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 6 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
 
+### A user-visible criterion's evidence is a run that drives the real app, started as `## Run` says
+- **Why:** Features were marked done on unit tests and `curl` against a server, then failed end to end; having the agent drive the app as a user would (browser automation) "dramatically improved performance".
+- **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### The implementer brief names `gh workflow run check.yml --ref <PREFIX>-<ticket>` and waits on the run at the exact tip
 - **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run.
 - **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6).

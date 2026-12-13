@@ -97,6 +97,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
 - **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
 
+### A new glossary term renames every mention of the old name in the same change, swept with `git grep -iw` until only exempt files and `except` literals remain
+- **Why:** In bean-gpt spec #31, "Bean setup" replaced "startup", but the standards file, an ADR, a module, a type field and a test helper kept the old names; five review items were renames. The existing rules add the new term and avoid drifting words; nothing asked for the sweep of the old one.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
+- **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
+
 ### A standards doc's backticked paths and names still resolve, or the check fails naming `doc:line:`
 - **Why:** A rename stranded a pointer: a standards doc's backticked path or name went stale, ticket #34 missed one, and spec #31's renames were repointed by hand in review. A dead pointer sends the implementer to code that isn't there.
 - **Origin:** bean-gpt spec #31 review items 6–7 and #34, through Clutchison/bean-gpt#40 and #50 (claude-starter #73).

@@ -97,6 +97,21 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter design session.
 - **Enforced:** core skill patch `implement`; code `coding-standards` skill.
 
+### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
+- **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
+- **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file). Doc only.
+
+### A test-only option on production code throws on input it cannot honour exactly
+- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
+- **Origin:** over-notes spec #21, ticket #22; claude-starter #21.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._). Doc only.
+
+### A list the page loads is `null` until loaded; `[]` means empty
+- **Why:** over-notes' Category list started as `[]`; a click before it loaded read "no Categories" and cleared the Player's Category (the spec's only High finding).
+- **Origin:** over-notes spec #21, ticket #23; claude-starter #18.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › UI state (_Judgement._, kept only in projects with a UI). Doc only.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.

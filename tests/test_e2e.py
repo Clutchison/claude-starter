@@ -12,6 +12,13 @@ import unittest
 from pathlib import Path
 
 STARTER = Path(__file__).resolve().parent.parent / "bin" / "starter"
+BEGIN = "<!-- starter:begin -->"  # the CLAUDE.md managed block's opening marker
+
+
+def split_claude(proj: Path) -> tuple[str, str]:
+    """A project's CLAUDE.md as (project section, managed block and what follows)."""
+    project, managed = (proj / "CLAUDE.md").read_text().split(BEGIN, 1)
+    return project, managed
 
 
 class EndToEnd(unittest.TestCase):
@@ -19,11 +26,13 @@ class EndToEnd(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
+    def starter(self, *args):
+        r = subprocess.run([str(STARTER), *args], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def new(self, *args):
         proj = self.tmp / "proj"
-        r = subprocess.run([str(STARTER), "new", str(proj), "--project", "demo",
-                            "--prefix", "DM", *args], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.starter("new", str(proj), "--project", "demo", "--prefix", "DM", *args)
         return proj
 
     def test_full_process_project_passes_its_own_check(self):
@@ -59,6 +68,43 @@ class EndToEnd(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    # #57: a code project's CLAUDE.md records how to start its app and one smoke test.
+    RUN = "## Run\n"
+    START, SMOKE = "- **Start**: ", "- **Smoke test**: "
+    RULE = "when the project section has no `## Run`"
+
+    def test_a_code_project_gets_a_run_section_above_the_managed_block(self):
+        project, managed = split_claude(self.new("--code"))
+        run = project[project.index(self.RUN):]
+        self.assertIn(self.START, run)
+        self.assertIn(self.SMOKE, run)
+        self.assertIn(self.RULE, managed)
+
+    def test_a_core_only_project_has_no_run_section_and_no_rule(self):
+        claude = (self.new() / "CLAUDE.md").read_text()
+        self.assertNotIn(self.RUN, claude)
+        self.assertNotIn(self.RULE, claude)
+
+    def test_update_leaves_an_edited_run_section_byte_for_byte(self):
+        proj = self.new("--code")
+        claude = proj / "CLAUDE.md"
+        project, managed = split_claude(proj)
+        start = project.index(self.RUN)
+        edited = (project[:start] + "## Run\n\n- **Start**: `make serve`\n"
+                  "- **Smoke test**: open /, see the home page\n\n")
+        claude.write_text(edited + BEGIN + managed)
+        self.starter("update", "--root", str(proj))
+        after, _ = split_claude(proj)
+        self.assertEqual(after, edited)
+
+    def test_upgrade_adding_the_code_layer_installs_the_rule_not_the_section(self):
+        proj = self.new()
+        before, _ = split_claude(proj)
+        self.starter("upgrade", "--root", str(proj), "--process", "full", "--tracker", "github")
+        project, managed = split_claude(proj)
+        self.assertEqual(project, before)
+        self.assertNotIn(self.RUN, project)
+        self.assertIn(self.RULE, managed)
 
 
 def job(workflow: str, name: str) -> str:

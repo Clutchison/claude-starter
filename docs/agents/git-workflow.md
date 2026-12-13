@@ -13,10 +13,11 @@ How a change is built and landed. Branch names, who may merge and what never to 
    ```
 
    The main checkout stays on `main`; branch work happens only in a worktree. Then **run `scripts/setup` in the worktree**, since a worktree without it tests the main checkout's stale build.
-4. **Build** with `tdd`, to `CODING_STANDARDS.md` when it exists.
-5. **Green**: `scripts/check` passes on the branch. Commit, push with `git push -u origin <branch>`.
-6. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting on CI**).
-7. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
+4. **Baseline: `scripts/check` before the first edit.** Done when it exits 0 on the branch before any edit. If it is red, stop and say so, naming the failing step, rather than building on it: a red base found later is mixed with your own changes. When your issue is the fix for that red step (a fix for a red tip), go on: the fix is the work.
+5. **Build** with `tdd`, to `CODING_STANDARDS.md` when it exists.
+6. **Green**: `scripts/check` passes on the branch. Commit, push with `git push -u origin <branch>`.
+7. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting on CI**).
+8. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
 
 Never stack work on a red tip, local or CI: fix it on a new branch first.
 

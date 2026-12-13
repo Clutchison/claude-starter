@@ -1,0 +1,14 @@
+# Why: Upstream says to confirm every seam with the user; an implementer subagent has no user, and our Building a ticket rule takes seams from the ticket. Ticket-named seams count as agreed; without a ticket the skill still asks, and only then asks its seam question.
+# Origin: spec #54 (claude-starter#58): audit of vendored skills against our process docs.
+
+diff --git a/.agents/skills/tdd/SKILL.md b/.agents/skills/tdd/SKILL.md
+--- a/.agents/skills/tdd/SKILL.md
++++ b/.agents/skills/tdd/SKILL.md
+@@ -21,5 +21,5 @@
+ 
+-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
++**Test only at pre-agreed seams.** Before writing any test, write down the seams under test. When the ticket you are building names them, they are the agreed seams (**Building a ticket** in `docs/agents/implementing.md`, where the project has it); otherwise confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
+ 
+-Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
++When you confirm them with the user, ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
+ 

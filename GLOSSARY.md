@@ -39,7 +39,7 @@ _Avoid_: software factory (except `software-factory`), heavy mode
 ## Lessons
 
 **Lesson**:
-A rule learned from something that went wrong or was corrected in a real project, kept with its reason and its origin.
+A rule learned from something that went wrong or was corrected in a real project, or adopted from published research, kept with its reason and its origin.
 _Avoid_: pro tip, best practice
 
 **Local mod**:
@@ -59,3 +59,7 @@ _Avoid_: review meeting, post-mortem
 **Spec branch**:
 The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.
 _Avoid_: feature branch, epic branch
+
+**Spec log**:
+The one comment on a spec issue that the orchestrator keeps current: where the spec stands and what to do next, read first by any session that resumes the spec.
+_Avoid_: progress file, status comment, run log

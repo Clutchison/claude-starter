@@ -8,7 +8,7 @@ Implement the work described by the user in the spec or tickets.
 
 Before starting work: if the working tree is dirty, stop and ask. Otherwise switch to `main`, pull it up to date (`git pull --ff-only`), then start the branch as `docs/agents/issue-tracker.md` → `## Branch rules` says. In a fresh worktree, run `scripts/setup` before building or testing anything.
 
-If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
+If the user passes a ticket reference, fetch it (and its spec, if any) from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
 Fetch the ticket with its comments, and read the body and every comment before planning or touching code. Comments can narrow, amend or override the body; where they conflict, the latest comment wins. If a comment leaves the scope unclear, ask.
 

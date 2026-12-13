@@ -43,7 +43,6 @@ so the fix goes on the ticket branch and the command is simply run again. Exit s
 0 done, 1 refused or failed, 2 usage.
 """
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -73,13 +72,6 @@ def git(cwd, *args, check=True):
     return run(["git", *args], cwd, check).stdout.strip()
 
 
-def gh_json(cwd, *args):
-    out = run(["gh", *args], cwd, check=False)
-    if out.returncode != 0:
-        raise Refused(f"`gh {' '.join(args)}` failed: {out.stderr.strip()}")
-    return json.loads(out.stdout)
-
-
 def say(line):
     print(line, flush=True)
 
@@ -92,7 +84,7 @@ def parse(argv):
         argv.remove("--local-green")
     review = argv[:1] == ["--review"]
     rest = argv[1:] if review else argv
-    if len(rest) != 1 or not rest[0].isdigit() or int(rest[0]) == 0:
+    if len(rest) != 1 or not (rest[0].isascii() and rest[0].isdigit()) or int(rest[0]) == 0:
         return None
     return local_green, review, int(rest[0])
 
@@ -128,7 +120,7 @@ class Target(NamedTuple):
 
 
 def target(main, prefix, review, n):
-    issue = gh_json(main, "issue", "view", str(n), "--json", "number,title,parent")
+    issue = workflow.gh_json(main, "issue", "view", str(n), "--json", "number,title,parent")
     parent = issue.get("parent")
     if review:
         if parent:
@@ -147,8 +139,8 @@ def require_labels(main):
     wanted = workflow.triage_labels(str(main))
     if not wanted:
         return
-    have = {label["name"] for label in gh_json(main, "label", "list", "--json", "name",
-                                                "--limit", "1000")}
+    listed = workflow.gh_json(main, "label", "list", "--json", "name", "--limit", "1000")
+    have = {label["name"] for label in listed}
     missing = [name for name, _ in wanted if name not in have]
     if missing:
         raise Refused(f"the tracker lacks label(s) {', '.join(missing)} that "
@@ -157,16 +149,17 @@ def require_labels(main):
 
 
 def require_spec_open(main, spec_branch):
-    merged = gh_json(main, "pr", "list", "--head", spec_branch, "--state", "merged",
-                     "--json", "number,url")
+    merged = workflow.gh_json(main, "pr", "list", "--head", spec_branch, "--state", "merged",
+                              "--json", "number,url")
     if merged:
         raise Refused(f"{spec_branch}'s PR #{merged[0]['number']} has merged, so a commit on "
                       f"it would never reach main: open a new issue and branch instead")
 
 
 def require_green(main, branch, tip):
-    runs = gh_json(main, "run", "list", "--branch", branch, "--workflow", WORKFLOW,
-                   "--json", "databaseId,headSha,status,conclusion,url", "--limit", "20")
+    runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", WORKFLOW,
+                            "--json", "databaseId,headSha,status,conclusion,url",
+                            "--limit", "20")
     on_tip = [r for r in runs if r.get("headSha") == tip]
     if not on_tip:
         raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: push {branch}, start one "
@@ -347,7 +340,7 @@ def main(argv):
         return 2
     try:
         squash(*parsed)
-    except (Refused, RuntimeError) as why:
+    except (Refused, RuntimeError, ValueError) as why:
         print(f"squash-ticket: {why}", file=sys.stderr)
         return 1
     return 0

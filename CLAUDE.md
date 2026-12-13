@@ -4,6 +4,11 @@ The template every new project starts from, plus the user layer (`~/.claude`) an
 
 This repo is a Self-hosted Starter: a project built from itself (layers core and code, process full), so the managed block below, `.claude/`, `.agents/skills/`, `docs/agents/` and the managed `scripts/` are installed from its own `template/` by `bin/starter update` and committed.
 
+## Run
+
+- **Start**: n/a (no app; `bin/starter new <scratch dir> --project demo --prefix DM --code` builds a project from `template/`)
+- **Smoke test**: n/a (that scratch project's `scripts/setup` and `scripts/check` pass)
+
 <!-- starter:begin -->
 ## Agent docs
 
@@ -14,10 +19,11 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 
 ## Workflow
 
-- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first commit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
+- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first edit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
 - **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
 - **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
 - **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+- **Running the app**: when the project section has no `## Run`, add it the first time you need to start the app: a **Start** line (the command that starts it, or "n/a") and a **Smoke test** line (one action a user takes, and what they should see, or "n/a").
 
 ## Specs (full process)
 
@@ -35,7 +41,7 @@ user/                      user layer; installed by symlink into ~/.claude (see 
 template/                  what projects are built from, one dir per layer
   core/                      every project
   code/                      code projects (light process)
-  full/                      full process, on top of code
+  full/                      full process, on top of code (scripts/squash-ticket, scripts/spec-log)
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
 bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
@@ -57,6 +63,7 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
 - **`_seed/`**: *owned* files, copied only by `starter new` (and by `upgrade` when absent), never touched again. Examples: `GLOSSARY.md` stub, the project section of `CLAUDE.md`.
 - **`_fragments/`**: pieces composed across layers, in layer order core → code → full → overlays:
   - `CLAUDE.md`: concatenated into the managed block of the project's `CLAUDE.md`, between `<!-- starter:begin -->` and `<!-- starter:end -->`. Text outside the markers is owned by the project.
+  - `CLAUDE.project.md` (code layer today): the project-section piece, appended to the seeded `CLAUDE.md` just above `<!-- starter:begin -->`, only by `starter new` and only for the layers chosen there (so `## Run` reaches code projects, never core-only ones). Owned once written: `update` never writes it, and `upgrade` never appends it, even when it adds the layer, since the project's `CLAUDE.md` already exists.
   - `settings.json`: deep-merged into `.claude/settings.json` (objects merge, lists concatenate without duplicates).
   - `gitignore`: concatenated into `.gitignore`'s managed block (`# starter:begin` / `# starter:end`).
   - `gitattributes`: concatenated into `.gitattributes`' managed block (same markers), so a project keeps its own lines (e.g. `export-ignore`) below it.
@@ -87,5 +94,6 @@ Adopting an existing repo: there is no `adopt` command. Add the `CLAUDE.md` mark
 
 - **Changing a managed file** (anything listed under `managed` in `.claude/starter.json`, the managed block above, or the `.gitignore`/`.gitattributes` blocks): edit it under `template/`, run `bin/starter update`, and commit both the `template/` change and the root copies. Never edit the root copy; step `83-self-hosted-in-sync` fails on a hand-edited root copy and on a `template/` change committed without the update. No hook runs `update` for you.
 - Upstream skills are pristine under `template/core/.agents/skills/`; every local change is a patch in `template/core/.claude/skill-patches/` (ADR 0001). Never edit a vendored skill in place.
+- **Bumping the vendored skills**: `template/core/scripts/update-skills --root template/core --pristine [--ref REF]` fetches upstream into the pristine copy and records the commit in `skills-lock.json`, applying no patch. Then refit each patch that no longer applies to the pristine copy (its `# Why:` header says what to keep; redo the change against the new upstream file and regenerate the patch by diffing the pristine copy against the edit; delete a patch whose intent upstream now carries). Then `bin/starter update`, and commit the template and the root copies together. Never run it without `--pristine` against `template/core`: that applies the patches into the pristine copy.
 - Every lesson added to a layer gets a `LESSONS.md` entry with its enforcement.
 - Overlays install packages, so `tests/test_e2e.py` leaves them out: after changing an overlay, build a project with it (`bin/starter new <scratch dir> ... --overlay <name>`) and run its `scripts/setup` and `scripts/check`.

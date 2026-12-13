@@ -97,10 +97,20 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.
 - **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
 
+### Run `scripts/check` before the first edit; a red base stops the work
+- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes.
+- **Origin:** `docs/research/long-running-harnesses.md`; spec #54 (claude-starter #56).
+- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (red: report to the orchestrator, don't build). Doc only.
+
 ### A script sets up every worktree it checks or leaves checked out
 - **Why:** A ticket or PR that adds a dependency left the spec worktree (or, after a merge, the main checkout) on the old install: the squash's `scripts/check` failed on `tsc` from a stale `node_modules`, and `main` was red until someone ran `scripts/setup` by hand.
 - **Origin:** over-notes spec #1 and bean-gpt spec #1 (#2, #25); bean-gpt#16 (#28).
 - **Enforced:** code `workflow.set_up()`, run by `merge-pr` in the main checkout once `main` moves and by `--local-green` in its throwaway worktree; full `squash-ticket` runs it in the spec worktree before `scripts/check`. Tests: `test_squash_ticket.py` `Setup`, `test_merge_pr.py` `SetUpMain`.
+
+### A code project's `CLAUDE.md` says how to start its app and one smoke test, in `## Run`
+- **Why:** Without it, each session works out again how to run the app, and proving behaviour the way a user meets it has no starting point; the article's fix is an `init.sh` every session reads.
+- **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #57.
+- **Enforced:** code `_fragments/CLAUDE.project.md` (the `## Run` piece, appended by `starter new`) and the managed rule in `_fragments/CLAUDE.md` (add it when missing); user `new-project` asks for both lines; `tests/test_e2e.py` (new, core-only, update, upgrade).
 
 ### Hooks are tested against a sandbox repo with a fake `gh`
 - **Why:** Hook regressions block every session; they were caught only by hand before tests existed.
@@ -159,6 +169,21 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** skill inventory 2026-12-02. ADR 0001.
 - **Enforced:** code `check.d/20-skill-patches` (`update-skills --check`).
 
+### The Starter's pristine skills are refreshed fetch-only, never patched in place
+- **Why:** `update-skills --root template/core` fetched and then applied every patch into `template/core/.agents/skills/`, so the only way to bump the vendored skills left the pristine copy patched, and every patch would then fail against it.
+- **Origin:** spec #54 (claude-starter#55).
+- **Enforced:** core `update-skills --pristine` (fetch and record only; refused with `--from` or `--check` and on a tree with a patch applied; replaces nothing when a locked skill is missing upstream), tested in `tests/test_update_skills.py` (`Pristine`); `check.d/83-self-hosted-in-sync`; `check.d/20-skill-patches`. The bump steps: this repo's `CLAUDE.md` → Working here.
+
+### A vendored skill that contradicts our process gets a pointer patch, not a restatement
+- **Why:** `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
+- **Origin:** spec #54 (claude-starter#58).
+- **Enforced:** code `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply, not that each pointer names the right doc and heading; `check.d/83-self-hosted-in-sync`. Pointer targets are checked at review.
+
+### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
+- **Why:** Upstream `handoff` and `claude-handoff` save only to the temp directory, which breaks the user layer's rule that results outliving a session go somewhere durable (`user/CLAUDE.md` › Hand-offs); the article's end-of-session progress summary is what the next session resumes from. The skills point to the owners (**Spec log**, **Branch rules**, the tracker doc) rather than restating them, and redact before posting, since an issue comment is public to the repo.
+- **Origin:** `docs/research/long-running-harnesses.md` (the article's `claude-progress.txt` summary at the end of each session); spec #54 (claude-starter#60).
+- **Enforced:** core skill patches 0016 (`handoff`) and 0017 (`claude-handoff`); code `check.d/20-skill-patches` proves they apply, `check.d/83-self-hosted-in-sync`. The destinations themselves are doc only.
+
 ### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
 - **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
 - **Enforced:** core skill patch `code-review`.
@@ -171,7 +196,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
 - **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 5 (the hand-back names the break, step 10). Doc only.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 6 (the hand-back names the break, step 11). Doc only.
 
 ### A test-only option on production code throws on input it cannot honour exactly
 - **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
@@ -244,27 +269,32 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
 - **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
 - **Origin:** over-notes spec #21 (claude-starter #19).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 5 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 6 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
+
+### A user-visible criterion's evidence is a run that drives the real app, started as `## Run` says
+- **Why:** Features were marked done on unit tests and `curl` against a server, then failed end to end; having the agent drive the app as a user would (browser automation) "dramatically improved performance".
+- **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
 ### The implementer brief names `gh workflow run check.yml --ref <PREFIX>-<ticket>` and waits on the run at the exact tip
 - **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run.
 - **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6).
-- **Enforced:** full `docs/agents/implementer-brief.md` step 9; `scripts/squash-ticket` refuses a branch without a green run on its exact tip.
+- **Enforced:** full `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip.
 
 ### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
 - **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
 ### Never change another ticket's test assertion to make your change pass; stop and report the conflict
 - **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 5 and 10. Doc only.
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 6 and 11. Doc only.
 
 ### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
 - **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
 - **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
 
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.
@@ -289,6 +319,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### `squash-ticket` merges a ticket into its spec branch only on green CI at the exact tip, then closes the ticket
 - **Origin:** poker-coach `scripts/squash-ticket`.
 - **Enforced:** full `scripts/squash-ticket`.
+
+### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
+- **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
+- **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.
+- **Enforced:** full `scripts/spec-log` (finds the comment whose first line is `<!-- spec-log -->`, replaces only it, refuses an issue without the `spec` label, re-lists before retrying a failed create); tests: `test_spec_log.py`. When to write and read it: full `docs/agents/spec-workflow.md` › Spec log, pointed to by the `implement-spec` patch (0005); doc only.
 
 ### Parallel orchestrators keep their worktrees until their PR merges; implementers get distinct scratch names
 - **Why:** A pruned orchestrator worktree could not be resumed; shared scratch names clobbered each other.

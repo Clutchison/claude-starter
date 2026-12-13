@@ -150,6 +150,17 @@ class Refusals(SquashTicket):
         self.refused(self.squash("21"), "has no parent spec")
         self.assertEqual(self.squash("x").returncode, 2)
         self.assertEqual(self.squash().returncode, 2)
+        out = self.squash("\u00b2")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_gh_printing_non_json_is_refused_without_a_traceback(self):
+        self.s.set_gh(not_json=["run list"])
+        before = self.state()
+        out = self.squash("21")
+        self.refused(out, "squash-ticket:")
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(self.state(), before)
 
     def test_refuses_once_the_spec_pr_has_merged(self):
         self.s.set_gh(prs=[self.s.pr(3, "XX-17", state="MERGED")])

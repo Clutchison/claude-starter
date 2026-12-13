@@ -1,30 +1,78 @@
 name: check
 
 # The one definition of green, run on GitHub: scripts/setup then scripts/check, as
-# every fresh worktree and the pre-commit hook do. The job's name, `check`, is the
-# required status check in .github/ruleset.json; renaming it blocks every merge.
+# every fresh worktree and the pre-commit hook do, on every OS the project ships to.
+#
+# `os` reads `ci_os` from .claude/starter.json (default: ubuntu-latest alone);
+# `checks` runs the check once per OS in it; `check` passes only when every one of
+# them passed. `check` is the required status check in .github/ruleset.json:
+# renaming it blocks every merge.
+#
 # workflow_dispatch lets squash-ticket's CI gate run on a ticket branch:
 #   gh workflow run check.yml --ref <branch>
+#
+# Read-only: no job gets a write scope, and no checkout keeps the token in .git/config.
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: check
+  os:
+    name: os list
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      list: ${{ steps.read.outputs.list }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .claude/starter.json
+          sparse-checkout-cone-mode: false
+      - id: read
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          oses = json.load(open(".claude/starter.json", encoding="utf-8")).get(
+              "ci_os", ["ubuntu-latest"])
+          if not (isinstance(oses, list) and oses
+                  and all(isinstance(o, str) and o for o in oses)):
+              sys.exit(f"ci_os in .claude/starter.json must be a non-empty list of "
+                       f"runner names, e.g. [\"ubuntu-latest\", \"windows-latest\"]; "
+                       f"got {oses!r}")
+          print("list=" + json.dumps(oses))
+          PY
+
+  checks:
+    name: check on ${{ matrix.os }}
+    needs: os
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.os.outputs.list) }}
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows: scripts/setup and scripts/check are sh
+    env:
+      PYTHONUTF8: '1' # read files as UTF-8 on Windows too, as on Linux and macOS
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
@@ -39,3 +87,17 @@ jobs:
         uses: astral-sh/setup-uv@v6
       - run: scripts/setup
       - run: scripts/check
+
+  check:
+    name: check
+    needs: [os, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          OS_RESULT: ${{ needs.os.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+        run: |
+          echo "os list: $OS_RESULT; check on every OS: $CHECKS_RESULT"
+          test "$OS_RESULT" = success && test "$CHECKS_RESULT" = success

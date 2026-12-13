@@ -262,7 +262,8 @@ def squash(local_green, review, n):
 
     say(f"running scripts/check in {spec_wt}")
     try:
-        checked = subprocess.run([str(spec_wt / "scripts" / "check")], cwd=spec_wt).returncode
+        checked = subprocess.run(workflow.script(spec_wt / "scripts" / "check"),
+                                 cwd=spec_wt).returncode
     except OSError as error:
         checked = error
     if checked != 0:

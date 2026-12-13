@@ -1,6 +1,7 @@
 """catch_up.py, run as the SessionStart hook runs: from CLAUDE_PROJECT_DIR, always
 exiting 0, one "catch-up: " line per step."""
 import json
+import os
 import subprocess
 import unittest
 
@@ -125,6 +126,8 @@ class Prune(CatchUp):
         wt = self.merged_worktree()
         self.assertIn("kept: PR #5 merged, but you are inside it", self.catch_up(cwd=wt))
 
+    @unittest.skipUnless(os.path.isdir("/proc"), "finding a process's directory reads /proc, "
+                         "which only Linux has; elsewhere the hook finds none")
     def test_keeps_a_worktree_a_running_process_is_in(self):
         wt = self.merged_worktree()
         proc = subprocess.Popen(["sleep", "30"], cwd=wt)

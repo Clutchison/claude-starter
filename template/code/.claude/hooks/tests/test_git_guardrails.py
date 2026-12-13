@@ -64,7 +64,9 @@ class CommitsOnMain(Guardrails):
 
     def test_from_a_worktree_dash_c_the_main_checkout_is_blocked(self):
         wt = self.s.worktree("XX-2")
-        self.blocked(f"git -C {self.s.repo} commit -m x", "while on main", cwd=wt)
+        # as_posix: in a shell command a Windows path's backslashes are escapes
+        self.blocked(f"git -C {self.s.repo.as_posix()} commit -m x", "while on main",
+                     cwd=wt)
 
     def test_ff_only_passes_only_when_it_is_the_last_ff_flag(self):
         for command in ("git merge --ff-only origin/main", "git pull --ff-only",

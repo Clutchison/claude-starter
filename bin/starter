@@ -187,13 +187,16 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
     sp.write_text(json.dumps(settings, indent=2) + "\n")
     managed.append(".claude/settings.json")
 
-    # .gitignore managed block
-    gi = root / ".gitignore"
-    block = "\n".join(f.strip() for f in fragments(layers, "gitignore"))
-    text = gi.read_text() if gi.exists() else ""
-    if IGNORE_BEGIN not in text:
-        text = f"{IGNORE_BEGIN}\n{IGNORE_END}\n" + text
-    gi.write_text(replace_block(text, IGNORE_BEGIN, IGNORE_END, block, ".gitignore"))
+    # .gitignore and .gitattributes managed blocks; the lines outside them are the project's
+    for fragment, dotfile in (("gitignore", ".gitignore"), ("gitattributes", ".gitattributes")):
+        block = "\n".join(f.strip() for f in fragments(layers, fragment))
+        path = root / dotfile
+        if not block and not path.exists():
+            continue
+        text = path.read_text() if path.exists() else ""
+        if IGNORE_BEGIN not in text:
+            text = f"{IGNORE_BEGIN}\n{IGNORE_END}\n" + text
+        path.write_text(replace_block(text, IGNORE_BEGIN, IGNORE_END, block, dotfile))
 
     # stale managed files from a previous version
     for rel in sorted(old_managed - set(managed)):

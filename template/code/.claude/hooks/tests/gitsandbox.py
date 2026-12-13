@@ -12,6 +12,14 @@ processes. Not a test module; the hook and script tests import it.
 inside it hit the sandbox, never a real repo or GitHub. HOME and git's global and
 system config are isolated too.
 
+Windows
+-------
+Windows cannot start a script by its `#!` line (WinError 193), so there `run` (and
+`command`) starts a Python script as `[sys.executable, script]` and a shell script as
+`["sh", script]`; elsewhere it starts the script itself, as a hook or CI does. A temp
+tree with git's read-only object files is removed by `remove_tree`, which clears the
+read-only bit and retries (WinError 5 otherwise).
+
 Fake `gh`
 ---------
 Every call appends its argv as a JSON line to `gh-calls` (`gh_calls()`). It answers
@@ -37,19 +45,26 @@ Any other call (`issue comment`, `pr merge`, `api --method POST ...`) succeeds s
 assert on it through `gh_calls()`.
 """
 
+import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unittest
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # The project root: a built project, or template/code in the starter repo
 ROOT = HERE.parents[2]
 PREFIX = "XX"
+
+sys.path.insert(0, str(HERE.parent))
+import workflow  # noqa: E402  (the hooks' module: how a script is started on this OS)
 
 FAKE_GH = r'''
 import json, os, subprocess, sys
@@ -165,6 +180,46 @@ sys.exit(main())
 '''
 
 
+def command(argv):
+    """argv as a list of str, startable on this OS (workflow.script: on Windows a
+    script's #! line is turned into its interpreter)."""
+    return workflow.script(*argv)
+
+
+def fake_gh_exe(dest):
+    """Write the fake gh as dest, a gh.exe, for Windows: `subprocess.run(["gh", ...])`
+    there finds only gh.exe on PATH, so a script named gh would be passed over for the
+    real gh. The exe is pip's script launcher followed by a #! line naming this Python
+    and a zip whose __main__.py is FAKE_GH, as pip builds its own pip.exe. Without
+    pip's launcher the test is skipped, never run against the real gh."""
+    try:
+        from pip._vendor import distlib
+    except ImportError:
+        raise unittest.SkipTest("Windows: no pip launcher here to build a fake gh.exe")
+    launcher = Path(distlib.__file__).parent / "t64.exe"
+    if not launcher.is_file():
+        raise unittest.SkipTest(f"Windows: no {launcher.name} here to build a fake gh.exe")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("__main__.py", FAKE_GH)
+    dest.write_bytes(launcher.read_bytes() + f'#!"{sys.executable}"\r\n'.encode()
+                     + archive.getvalue())
+
+
+def remove_tree(path):
+    """shutil.rmtree that clears the read-only bit Windows sets on git's object files
+    and retries, instead of failing with WinError 5. A missing path is fine."""
+    def retry(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    if not os.path.lexists(path):
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
+
+
 def source(rel):
     """The file rel (a project path, e.g. scripts/merge-pr) in this project, or, in the
     starter repo, in whichever template layer holds it."""
@@ -188,9 +243,12 @@ class GitSandbox:
         self.gh_log = self.root / "gh-calls"
         self.gh_state = self.root / "gh-state.json"
         self.bin.mkdir()
-        gh = self.bin / "gh"
-        gh.write_text(f"#!{sys.executable}\n" + FAKE_GH)
-        gh.chmod(0o755)
+        if os.name == "nt":
+            fake_gh_exe(self.bin / "gh.exe")
+        else:
+            gh = self.bin / "gh"
+            gh.write_text(f"#!{sys.executable}\n" + FAKE_GH)
+            gh.chmod(0o755)
         self.gh_log.touch()
         self.gh_state.write_text(json.dumps({"repo": "example/repo"}))
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -220,7 +278,7 @@ class GitSandbox:
         self.git("push", "--quiet", "origin", "main")
 
     def close(self):
-        shutil.rmtree(self.root, ignore_errors=True)
+        remove_tree(self.root)
 
     # --- git ---
 
@@ -305,7 +363,7 @@ class GitSandbox:
 
     def run(self, argv, cwd=None, input=None, timeout=60, env=None):
         start = time.monotonic()
-        result = subprocess.run([str(a) for a in argv], cwd=cwd or self.repo,
+        result = subprocess.run(command(argv), cwd=cwd or self.repo,
                                 env={**self.env, **(env or {})}, input=input,
                                 capture_output=True, text=True, timeout=timeout)
         result.seconds = time.monotonic() - start

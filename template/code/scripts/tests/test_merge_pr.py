@@ -123,6 +123,8 @@ class Paths(MergePr):
 
 
 class RetriedReads(MergePr):
+    @unittest.skipIf(sys.platform == "win32", "wraps the fake gh in a shell script, "
+                     "which Windows cannot start as gh (only gh.exe)")
     def test_reads_failing_in_the_wait_loop_are_said_and_retried(self):
         self.pr(states=["OPEN", "OPEN", "MERGED"])
         # merge-pr's own first read happens before `pr merge`; fail the next two

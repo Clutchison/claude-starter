@@ -1,6 +1,7 @@
 """scripts/check, copied into a scratch project: it runs every step, and skips only
 the steps .claude/starter.json names in skip_checks."""
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -29,7 +30,10 @@ class Check(unittest.TestCase):
         (self.root / ".claude/starter.json").write_text(json.dumps(cfg))
 
     def check(self):
-        return subprocess.run([self.root / "scripts/check"], capture_output=True, text=True)
+        # Windows cannot start a script by its #! line; there sh (Git Bash's) runs it.
+        sh = ["sh"] if os.name == "nt" else []
+        return subprocess.run([*sh, self.root / "scripts/check"], capture_output=True,
+                              text=True)
 
     def test_without_a_manifest_every_step_runs(self):
         out = self.check()

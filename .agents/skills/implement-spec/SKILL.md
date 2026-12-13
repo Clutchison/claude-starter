@@ -10,6 +10,8 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
 
+Keep the spec's **Spec log** as `docs/agents/spec-workflow.md` → `## Spec log` says.
+
 The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
 
 Delegate all hands-on work, including debugging, to subagents, each started with a fresh context window.

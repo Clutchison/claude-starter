@@ -35,7 +35,7 @@ user/                      user layer; installed by symlink into ~/.claude (see 
 template/                  what projects are built from, one dir per layer
   core/                      every project
   code/                      code projects (light process)
-  full/                      full process, on top of code
+  full/                      full process, on top of code (scripts/squash-ticket, scripts/spec-log)
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
 bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift

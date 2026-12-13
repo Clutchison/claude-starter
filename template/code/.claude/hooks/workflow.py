@@ -1,7 +1,7 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
-Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr and
-scripts/squash-ticket import it from this directory. Rules it encodes are the Branch
+Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
+scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it encodes are the Branch
 rules in docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
@@ -18,6 +18,9 @@ web UI, and scripts/merge-pr runs it once its PR has merged.
 
 set_up() is the one way a script sets up a worktree it is about to check or leave
 checked out (scripts/setup, as CI runs it before scripts/check).
+
+gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
+gh_json() parses that output as JSON.
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
@@ -88,13 +91,15 @@ def kill_tree(proc):
         os.killpg(proc.pid, signal.SIGKILL)
 
 
-def run(argv, cwd, timeout=None):
-    """Run argv in cwd; return (returncode, stdout, stderr). On timeout kill its whole
-    process group and return returncode None; one that can't start returns 127."""
+def run(argv, cwd, timeout=None, encoding=None):
+    """Run argv in cwd; return (returncode, stdout, stderr), decoded with encoding (the
+    locale's when None). On timeout kill its whole process group and return returncode
+    None; one that can't start returns 127."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                errors="replace", start_new_session=True)
+                                encoding=encoding, errors="replace",
+                                start_new_session=True)
     except OSError as e:
         return 127, "", str(e)
     try:
@@ -108,6 +113,20 @@ def run(argv, cwd, timeout=None):
 
 def git(cwd, *args, timeout=None):
     return run(["git", *args], cwd, timeout)
+
+
+def gh_out(cwd, *args):
+    """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
+    on failure."""
+    code, out, err = run(["gh", *args], cwd, encoding="utf-8")
+    if code != 0:
+        raise RuntimeError(f"`gh {' '.join(args)}` failed: {err.strip()}")
+    return out
+
+
+def gh_json(cwd, *args):
+    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure."""
+    return json.loads(gh_out(cwd, *args))
 
 
 def git_out(cwd, *args):

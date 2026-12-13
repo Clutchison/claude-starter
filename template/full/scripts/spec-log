@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Print, create or replace a spec's Spec log: the one comment on the spec issue that
+says where the spec stands. When to write it: ## Spec log in
+docs/agents/spec-workflow.md.
+
+    scripts/spec-log <spec#>                    print the Spec log's body
+    scripts/spec-log <spec#> --body-file <f>    create or replace it with f; print its URL
+
+The Spec log is the comment whose body's first line is the marker <!-- spec-log -->,
+found among all the issue's comments (never "my last comment", which may be a
+hand-back); a stray BOM or whitespace around the marker on that line still counts. The
+marker is prepended when f lacks it and left off when printing. With two or more
+marked comments the newest is used, with one warning naming the others.
+
+It refuses an issue without the `spec` label, so a Spec log never lands on a ticket. An
+update replaces the Spec log in place and touches no other comment. A create that `gh`
+reports failed may still have landed, so the comments are listed again before the one
+retry, and a second marked comment is never posted.
+"""
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
+import workflow  # noqa: E402
+
+MARKER = "<!-- spec-log -->"
+LABEL = "spec"
+USAGE = "usage: scripts/spec-log <spec#> [--body-file <file>]"
+
+
+class Refused(Exception):
+    """Why spec-log stopped; printed to stderr, exit 1."""
+
+
+def first_line(text):
+    """text's first line without a byte-order mark or surrounding whitespace, which a
+    web-UI edit can leave on the marker line."""
+    return (text or "").split("\n", 1)[0].lstrip("\ufeff").strip()
+
+
+def is_spec_log(body):
+    return first_line(body) == MARKER
+
+
+def after_marker(body):
+    """body without its marker line."""
+    return body.split("\n", 1)[1] if "\n" in body else ""
+
+
+def require_spec(cwd, n):
+    issue = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{n}")
+    if LABEL not in [label["name"] for label in issue.get("labels", [])]:
+        raise Refused(f"#{n} has no `{LABEL}` label, so it is not a spec; a Spec log goes "
+                      "only on a spec issue")
+
+
+def spec_logs(cwd, spec):
+    """The Spec log comments on spec, oldest first. `--paginate --slurp` prints an array
+    of pages (and cannot be combined with --jq), so the pages are joined here."""
+    pages = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{spec}/comments",
+                             "--paginate", "--slurp")
+    return [c for page in pages for c in page if is_spec_log(c.get("body"))]
+
+
+def newest(found):
+    """The newest Spec log, or None when there is none."""
+    return found[-1] if found else None
+
+
+def warn_if_several(found):
+    if len(found) > 1:
+        others = ", ".join(c["html_url"] for c in found[:-1])
+        print(f"spec-log: warning: {len(found)} comments carry {MARKER}; using the newest, "
+              f"{found[-1]['html_url']}. Delete the others by hand: {others}",
+              file=sys.stderr)
+
+
+def read(cwd, spec):
+    found = spec_logs(cwd, spec)
+    warn_if_several(found)
+    if not found:
+        raise Refused(f"no Spec log on #{spec}")
+    return after_marker(newest(found)["body"])
+
+
+def write(cwd, spec, text):
+    """Replace the Spec log with text, or create it; text starts with the exact marker
+    line (added when missing, replacing a loose one). Return its URL."""
+    text = f"{MARKER}\n{after_marker(text) if is_spec_log(text) else text}"
+    with tempfile.TemporaryDirectory(prefix="spec-log-") as tmp:
+        body = Path(tmp) / "body.md"
+        body.write_text(text, encoding="utf-8")
+        found = spec_logs(cwd, spec)
+        warn_if_several(found)
+        log = newest(found)
+        if log is not None:
+            return workflow.gh_json(
+                cwd, "api", "-X", "PATCH",
+                f"repos/{{owner}}/{{repo}}/issues/comments/{log['id']}",
+                "-F", f"body=@{body}")["html_url"]
+        for attempt in (1, 2):
+            try:
+                return workflow.gh_out(cwd, "issue", "comment", str(spec), "--body-file",
+                                       str(body)).strip()
+            except RuntimeError as why:
+                landed = newest(spec_logs(cwd, spec))
+                if landed is not None:
+                    print(f"spec-log: warning: gh reported an error ({why}), but the Spec "
+                          "log was created", file=sys.stderr)
+                    return landed["html_url"]
+                if attempt == 2:
+                    raise
+
+
+def main(argv):
+    workflow.clean_git_env()
+    body_file = None
+    if len(argv) == 3 and argv[1] == "--body-file":
+        body_file = argv[2]
+    elif len(argv) != 1:
+        argv = []
+    if not argv or not argv[0].isdigit() or int(argv[0]) == 0:
+        print(USAGE, file=sys.stderr)
+        return 2
+    spec, cwd = int(argv[0]), Path.cwd()
+    try:
+        text = None if body_file is None else Path(body_file).read_text(encoding="utf-8")
+        require_spec(cwd, spec)
+        out = read(cwd, spec) if text is None else write(cwd, spec, text) + "\n"
+        sys.stdout.buffer.write(out.encode("utf-8"))
+    except (Refused, OSError, RuntimeError, ValueError) as why:
+        print(f"spec-log: {why}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

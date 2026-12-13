@@ -32,18 +32,28 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   mergeStateStatus CLEAN).
   `pr view [<n>|<branch>]` (no selector: the cwd's branch) and
   `pr list --head <b> --state <s>` read them.
-- `issues`: {"<n>": {title, state, parent}}; an issue not listed is OPEN, titled
-  "Ticket <n>", with no parent. `issue create` prints a new URL (from `next_issue`).
+- `issues`: {"<n>": {title, state, parent, labels, comments}}; an issue not listed is
+  OPEN, titled "Ticket <n>", with no parent, labels or comments. `labels` is a list of
+  names; `comments` a list of {id, body, html_url}, oldest first. `issue create` prints
+  a new URL (from `next_issue`). `issue comment <n> --body <b>` (or `--body-file <f>`)
+  appends a comment with the next id (from `next_comment`) and prints its URL.
+  `api repos/{owner}/{repo}/issues/<n>` prints {number, title, state, labels: [{name}]};
+  `api .../issues/<n>/comments` prints the comments, or with `--slurp` an array of
+  pages of `page_size` (default 30) each, as `--paginate --slurp` does;
+  `api -X PATCH .../issues/comments/<id> -F body=@<file>` (or `-f body=<text>`)
+  replaces that comment's body and prints it.
 - `runs`: list of {headBranch, headSha, status, conclusion, databaseId, url} for
   `run list --branch <b>`.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
 - `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
   lists (`workflow.triage_labels()`), so the fixture cannot drift from the doc.
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
-  `fail_times`: {prefix: n} fails only the next n such calls; `hang`: prefixes that
-  sleep 60s (in a child) first.
+  `fail_times`: {prefix: n} fails only the next n such calls; `land_then_fail`:
+  {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
+  write that errors after it landed; `hang`: prefixes that sleep 60s (in a child)
+  first.
 
-Any other call (`issue comment`, `pr merge`, `api --method POST ...`) succeeds silently;
+Any other call (`issue close`, `pr merge`, `api --method POST ...`) succeeds silently;
 assert on it through `gh_calls()`.
 """
 
@@ -126,6 +136,11 @@ if once:
 if hit or once:
     print("gh: fake failure", file=sys.stderr)
     sys.exit(1)
+landed = state.get("land_then_fail", {})
+fail_after = matches([p for p, n in landed.items() if n > 0])
+if fail_after:
+    landed[fail_after] -= 1
+    save()
 
 
 def option(name, default=None):
@@ -141,6 +156,90 @@ def positional(start):
             continue
         return rest[i]
     return None
+
+
+def method():
+    return option("-X", option("--method", "GET")).upper()
+
+
+def emit(value):
+    """Print value as JSON in raw UTF-8, as `gh api` does, whatever the locale."""
+    sys.stdout.buffer.write((json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def field(name):
+    """The value of `-f name=v` or `-F name=v` (`-F name=@file` reads the file)."""
+    for flag, value in zip(args, args[1:]):
+        if flag in ("-f", "-F", "--raw-field", "--field") and value.startswith(name + "="):
+            value = value[len(name) + 1:]
+            if flag in ("-F", "--field") and value.startswith("@"):
+                with open(value[1:], encoding="utf-8") as f:
+                    return f.read()
+            return value
+    return None
+
+
+def issue_of(n):
+    """Issue n's state, created when absent, to write to."""
+    return state.setdefault("issues", {}).setdefault(str(n), {})
+
+
+def issue_read(n):
+    """Issue n's state as listed, or {} when it isn't; never writes."""
+    return state.get("issues", {}).get(str(n), {})
+
+
+def all_comments():
+    return [c for issue in state.get("issues", {}).values()
+            for c in issue.get("comments", [])]
+
+
+def api():
+    path = next((a for a in args[1:] if a.startswith("repos/")), args[1])
+    parts = path.split("/")
+    if path.endswith("/rulesets") and method() == "GET":
+        print(json.dumps(state.get("rulesets", [])))
+    elif parts[-2:-1] == ["issues"] and parts[-1].isdigit() and method() == "GET":
+        n = parts[-1]
+        issue = {"number": int(n), "title": f"Ticket {n}", "state": "OPEN"}
+        issue.update({k: v for k, v in issue_read(n).items()
+                      if k in ("title", "state")})
+        issue["labels"] = [{"name": name}
+                           for name in issue_read(n).get("labels", [])]
+        print(json.dumps(issue))
+    elif parts[-1] == "comments" and parts[-2].isdigit() and method() == "GET":
+        comments = issue_read(parts[-2]).get("comments", [])
+        if "--slurp" in args:
+            size = state.get("page_size", 30)
+            pages = [comments[i:i + size] for i in range(0, len(comments), size)] or [[]]
+            emit(pages)
+        else:
+            emit(comments)
+    elif parts[-3:-1] == ["issues", "comments"] and method() == "PATCH":
+        comment = next((c for c in all_comments() if str(c["id"]) == parts[-1]), None)
+        if comment is None:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        comment["body"] = field("body")
+        save()
+        emit(comment)
+    else:
+        print("{}")
+    return 0
+
+
+def comment(n):
+    body = option("--body")
+    if body is None and option("--body-file") is not None:
+        with open(option("--body-file"), encoding="utf-8") as f:
+            body = f.read()
+    cid = state.get("next_comment", 1000)
+    state["next_comment"] = cid + 1
+    url = (f"https://github.com/{state.get('repo', 'example/repo')}/issues/{n}"
+           f"#issuecomment-{cid}")
+    issue_of(n).setdefault("comments", []).append({"id": cid, "body": body, "html_url": url})
+    save()
+    print(url)
 
 
 def find_pr(selector):
@@ -180,10 +279,13 @@ def main():
     elif cmd == ["issue", "view"]:
         n = positional(2)
         issue = {"number": int(n), "title": f"Ticket {n}", "state": "OPEN", "parent": None}
-        issue.update(state.get("issues", {}).get(n, {}))
+        issue.update({k: v for k, v in issue_read(n).items()
+                      if k not in ("comments", "labels")})
         if isinstance(issue.get("parent"), int):
             issue["parent"] = {"number": issue["parent"]}
         print(json.dumps(issue))
+    elif cmd == ["issue", "comment"]:
+        comment(positional(2))
     elif cmd == ["issue", "create"]:
         n = state.get("next_issue", 100)
         state["next_issue"] = n + 1
@@ -197,14 +299,15 @@ def main():
     elif cmd == ["repo", "view"]:
         print(json.dumps({"nameWithOwner": state.get("repo", "example/repo")}))
     elif args[:1] == ["api"]:
-        if args[1].endswith("/rulesets") and "--method" not in args:
-            print(json.dumps(state.get("rulesets", [])))
-        else:
-            print("{}")
+        return api()
     return 0
 
 
-sys.exit(main())
+code = main()
+if fail_after:
+    print("gh: fake failure after the call landed", file=sys.stderr)
+    code = 1
+sys.exit(code)
 '''
 
 

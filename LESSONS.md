@@ -305,6 +305,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** poker-coach `scripts/squash-ticket`.
 - **Enforced:** full `scripts/squash-ticket`.
 
+### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
+- **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
+- **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.
+- **Enforced:** full `scripts/spec-log` (finds the comment whose first line is `<!-- spec-log -->`, replaces only it, refuses an issue without the `spec` label, re-lists before retrying a failed create); tests: `test_spec_log.py`. When to write and read it: full `docs/agents/spec-workflow.md` › Spec log, pointed to by the `implement-spec` patch (0005); doc only.
+
 ### Parallel orchestrators keep their worktrees until their PR merges; implementers get distinct scratch names
 - **Why:** A pruned orchestrator worktree could not be resumed; shared scratch names clobbered each other.
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`; poker-coach `implementer-brief.md`.

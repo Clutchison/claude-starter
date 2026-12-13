@@ -432,6 +432,16 @@ class TestCopies(Repo):
             self.assertEqual(args[args.index("--min-tokens") + 1], want, value)
             self.assertEqual(args[args.index("--min-lines") + 1], "4")
 
+    # Review of #76, 9: jscpd 5 skips a file over --max-size (1mb by default).
+    def test_jscpd_is_told_to_read_the_largest_file_given(self):
+        big = SCREENS + "const pad = 1;\n" * 80_000
+        self.write("src/app/a.test.ts", big)
+        self.write("src/app/b.test.ts", SCREENS)
+        self.assertPasses()
+        args = self.calls()[-1]
+        self.assertGreaterEqual(int(args[args.index("--max-size") + 1]),
+                                len(big.encode("utf-8")))
+
     def test_a_min_tokens_that_is_not_a_whole_number_exits_2_naming_the_file(self):
         self.write("src/app/a.test.ts", SCREENS)
         for value in ("30", 22.5, True, 0):
@@ -560,6 +570,19 @@ class TestCopies(Repo):
         self.write("src/app/a.test.ts", text)
         self.assertSeen("src/app/a.test.ts", "\n" * 7 + SCREENS.replace(";", "")
                         + "const after = { done: true };\n")
+
+    # Review of #76, 6: test.extend makes a fixture, not a test; it is compared.
+    def test_a_fixture_made_with_test_extend_is_compared_whole(self):
+        text = ("const screenTest = test.extend({\n  screens: async ({}, use) => {\n"
+                + indented(indented(SCREENS)) + "    await use(twoScreens);\n  },\n});\n")
+        self.write("src/app/a.test.ts", text)
+        self.assertSeen("src/app/a.test.ts", text)
+
+    # Review of #76, 8: an import alias without a `;` ends at its line.
+    def test_an_import_alias_without_a_semicolon_ends_at_its_line(self):
+        code = SCREENS.replace(";", "")
+        self.write("src/app/a.test.ts", "import Screen = Geometry.Screen\n" + code)
+        self.assertSeen("src/app/a.test.ts", "\n" + code)
 
     # Item 3: a path is matched whole, never by the end of a longer one.
     def test_a_path_ending_in_another_scanned_path_is_named_whole(self):

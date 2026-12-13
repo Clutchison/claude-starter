@@ -10,7 +10,8 @@ Fails on:
 
 - a block copied between two of those files, found by jscpd (`pnpm exec jscpd`:
   exact tokens, at least "min_tokens" tokens, and more than MIN_LINES lines as
-  jscpd counts them), naming both files and line ranges. A block repeated within
+  jscpd counts them; every file read, whatever its size), naming both files and
+  line ranges. A block repeated within
   one file passes.
 - an import of a test file: `from`, `import`, `import(`, `require(` or any
   `vi.<name>(` (`vi.mock`, `vi.importActual`) naming a `.test` or `.spec`
@@ -21,15 +22,16 @@ Fails on:
   the fix (`pnpm add -D jscpd`). To go without the check, list this step in
   .claude/starter.json's "skip_checks".
 
-What jscpd compares: each file less its import statements, its `export … from`
-re-exports, and the calls to `it`, `test`, `beforeEach`, `afterEach`,
-`beforeAll` and `afterAll` at any depth (with `.each`, `.skipIf` and so on, and
-tagged templates), each blanked whole with its line numbers kept. `describe`
-bodies stay, so a fixture, fake or helper declared at module scope or in a
-describe is compared. Inside test and hook bodies, tests repeat setup and expect
-lines that read as copies at any threshold that catches a copied fixture.
-Strings, templates and comments are read with scripts/lib/ts_scan.py, so nothing
-in them reads as code.
+What jscpd compares: each file less its import statements (an alias,
+`import X = Ns.Y`, ending at its line), its `export … from` re-exports, and the
+calls to `it`, `test`, `beforeEach`, `afterEach`, `beforeAll` and `afterAll` at
+any depth (with `.each`, `.skipIf` and so on, and tagged templates), each blanked
+whole with its line numbers kept. `describe` bodies stay, and so does
+`test.extend(...)`, so a fixture, fake or helper declared at module scope, in a
+describe or with `test.extend` is compared. Inside test and hook bodies, tests
+repeat setup and expect lines that read as copies at any threshold that catches
+a copied fixture. Strings, templates and comments are read with
+scripts/lib/ts_scan.py, so nothing in them reads as code.
 
 Settings: the project's own .claude/checks/test-copies.json, one JSON object
 whose keys each override a default (a key left out, or no file, keeps it):
@@ -65,7 +67,8 @@ import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import allowed, fail_settings, git_top, read_settings, tracked  # noqa: E402
+from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
+                        squeeze, tracked)
 from ts_scan import (TEST_FILE, blank, blank_comments, call_end,  # noqa: E402
                      code_only, test_call)
 
@@ -74,11 +77,13 @@ MIN_LINES = 4
 SUPPORT = "src/test-support/"
 SOURCE = re.compile(r"\.(?:tsx?|[cm]ts)$")
 
-# An import statement, ending at its module string or a `;`, whichever comes
-# first (so a file without semicolons is read too); a re-export,
+# An import alias (`import X = Ns.Y`, `import X = require('…')`), ending at its
+# line; an import statement, ending at its module string or a `;`, whichever
+# comes first (so a file without semicolons is read too); a re-export,
 # `export (type) * (as x) from '…'` or `export (type) {…} from '…'`. Read on
 # code_only text, where a string's quotes are left and its contents blanked.
-IMPORT = re.compile(r"^[ \t]*import\b(?!\s*[.(])[^;'\"]*(?:['\"][^'\"]*['\"])?[ \t]*;?"
+IMPORT = re.compile(r"^[ \t]*import\s+(?:type\s+)?[\w$]+[ \t]*=[^;\n]*;?"
+                    r"|^[ \t]*import\b(?!\s*[.(])[^;'\"]*(?:['\"][^'\"]*['\"])?[ \t]*;?"
                     r"|^[ \t]*export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^{}]*\})"
                     r"\s*from\s*['\"][^'\"]*['\"][ \t]*;?", re.M)
 # The spaces and `;` after a test or hook call, blanked with it.
@@ -129,7 +134,7 @@ def compared(text, allow):
         i = TRAILER.match(code, call_end(code, m)).end()
         text = blanked(text, m.start(), i)
     # A line left as spaces is emptied: jscpd would count its whitespace.
-    return "\n".join("" if not line.strip() or " ".join(line.split()) in allow
+    return "\n".join("" if not line.strip() or squeeze(line) in allow
                      else line for line in text.split("\n"))
 
 
@@ -146,15 +151,20 @@ def copies(paths, texts, settings):
     Exits 2 when jscpd fails or names a file it wasn't given."""
     allow = allowed(settings)
     with tempfile.TemporaryDirectory() as tmp:
+        largest = 0
         for path in paths:
             # .ts on every copy, so jscpd reads .tsx, .mts and .cts as TypeScript
             copy = os.path.join(tmp, "files", path + ".ts")
             os.makedirs(os.path.dirname(copy), exist_ok=True)
-            with open(copy, "w", encoding="utf-8", newline="\n") as f:
-                f.write(compared(texts[path], allow))
+            data = compared(texts[path], allow).encode("utf-8")
+            with open(copy, "wb") as f:
+                f.write(data)
+            largest = max(largest, len(data))
         ran = subprocess.run(
             ["sh", "-c", 'exec pnpm exec jscpd "$@"', "jscpd",
              "--min-tokens", str(settings["min_tokens"]), "--min-lines", str(MIN_LINES),
+             # jscpd 5 skips a file over --max-size (1mb by default): read every one
+             "--max-size", str(largest + 1),
              "--format", "typescript", "--reporters", "json",
              "--output", os.path.join(tmp, "report"), "--absolute", "--silent",
              "--no-gitignore", os.path.join(tmp, "files")],

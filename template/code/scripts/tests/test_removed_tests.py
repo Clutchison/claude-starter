@@ -160,6 +160,12 @@ it( // why
 it("real", () => {}); // it("trailing")
 """), ["real"])
 
+    # Review of #76, 10: a call inside a string is not a test.
+    def test_a_title_inside_a_string_is_not_a_test(self):
+        self.assertEqual(self.deleted_titles("""it("renders", () => fmt("it('nested')"));
+describe('outer', () => { log(`test("tpl")`); });
+"""), ["renders", "outer"])
+
     def test_reads_every_typescript_test_file_extension(self):
         for path in ("src/e.spec.tsx", "src/e.test.mts", "src/e.spec.cts", "src/e.test.tsx"):
             with self.subTest(path):

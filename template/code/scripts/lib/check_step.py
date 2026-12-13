@@ -129,9 +129,15 @@ def read_settings(step, defaults, root=None):
     return Settings({**defaults, **values}, path)
 
 
+def squeeze(text):
+    """text with each run of whitespace one space and its ends trimmed, as an
+    "allow" value and the text it is matched against are compared."""
+    return " ".join(text.split())
+
+
 def allowed(settings):
     """The `"allow"` entries' values, each with its whitespace runs squeezed to
     one space and its ends trimmed. read_settings has already checked each
     entry is an object with a string "value" and a string "reason" (other keys
     are kept but not read); the reason is never read."""
-    return {" ".join(entry["value"].split()) for entry in settings.get("allow", [])}
+    return {squeeze(entry["value"]) for entry in settings.get("allow", [])}

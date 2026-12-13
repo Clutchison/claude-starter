@@ -417,11 +417,37 @@ def listed_regenerable(tree):
                  if name.strip() and not name.strip().startswith("#"))
 
 
+_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f",
+            "r": "\r", '"': '"', "\\": "\\"}
+
+
+def status_path(line):
+    """The path of a `git status --porcelain` line, unquoted: git wraps one holding
+    a space, a quote, a backslash or a control character in quotes, C-escaped
+    (`!! "ig a/"`); a byte it writes as octal (`\\303`)."""
+    path = line[3:]
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    out, i, body = bytearray(), 0, path[1:-1]
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+            i += 4
+        elif c == "\\" and i + 1 < len(body):
+            out += _ESCAPES.get(body[i + 1], body[i + 1]).encode("utf-8")
+            i += 2
+        else:
+            out += c.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
 def regenerable(line, names=()):
     """Whether a `git status --porcelain --ignored=matching` line is ignored build or
     install output, which removing a worktree loses nothing by deleting: a path with a
     part named in CACHES or names, a .pyc or an .egg-info."""
-    path = line[3:].rstrip("/")
+    path = status_path(line).rstrip("/")
     return line.startswith("!! ") and (path.endswith(".pyc") or any(
         part in CACHES or part in names or part.endswith(".egg-info")
         for part in path.split("/")))
@@ -458,8 +484,8 @@ def changes(path, untracked_all=False):
                                      "--porcelain", "--ignored=matching",
                                      *extra).splitlines()
             if not regenerable(line, names)
-            and not (line.startswith("!! ") and line.endswith("/")
-                     and is_empty_tree(os.path.join(path, line[3:-1])))]
+            and not (line.startswith("!! ") and status_path(line).endswith("/")
+                     and is_empty_tree(os.path.join(path, status_path(line))))]
 
 
 def is_commit(main, ref):

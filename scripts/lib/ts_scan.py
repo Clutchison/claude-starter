@@ -83,12 +83,13 @@ def skip_parens(text, i):
 def test_call(names):
     """A pattern for a call to one of `names` (`it`, `describe`, `beforeEach`),
     not as a member of something else (`x.it(` isn't one), with its chain:
-    the name, any `.word` parts after it (group `chain`: `.skip`, `.each`),
+    the name, any `.word` parts after it but `.extend` (group `chain`: `.skip`,
+    `.each`; `test.extend(...)` makes a fixture, not a test),
     then any type arguments (`<number>`, nested one level: `<Array<number>>`),
     then the `(` or the backtick of a tagged template that opens the call
     (group `open`)."""
     return re.compile(rf"(?<![\w.$])(?:{'|'.join(names)})"
-                      r"(?P<chain>(?:\s*\.\s*\w+)*)"
+                      r"(?P<chain>(?:\s*\.\s*(?!extend\b)\w+)*)"
                       r"(?:\s*<(?:[^<>()]|<[^<>()]*>)*>)?"
                       r"\s*(?P<open>[(`])")
 
@@ -120,22 +121,25 @@ def titles(text):
     """Each `it`, `test` and `describe` title in text, in source order (with any
     `.each(...)`, `.skip`, `.only` and so on). Comments are ignored: a title inside
     one isn't a test, and one before a title or inside an `.each` table doesn't hide
-    it. A title passed as a variable (`it(name, ...)`) isn't read."""
+    it. Nor is a call inside a string or template (`fmt("it('x')")`): calls are
+    matched on code_only() text, and each title is taken from the original. A
+    title passed as a variable (`it(name, ...)`) isn't read."""
     text = blank_comments(text)
+    code = code_only(text)
     found = []
-    for m in CALL.finditer(text):
+    for m in CALL.finditer(code):
         i = m.end()
         if TABLE.search(m.group("chain")):
             # .each([...])(title) or the tagged template .each`...`(title)
-            i = skip_call(text, m.start("open"))
-            follow = FOLLOW.match(text, i)
+            i = skip_call(code, m.start("open"))
+            follow = FOLLOW.match(code, i)
             if not follow:
                 continue
             i = follow.end()
         elif m.group("open") != "(":
             continue
-        while i < len(text) and text[i].isspace():
+        while i < len(code) and code[i].isspace():
             i += 1
-        if i < len(text) and text[i] in QUOTES:
+        if i < len(code) and code[i] in QUOTES:
             found.append(text[i + 1:skip_string(text, i) - 1])
     return found

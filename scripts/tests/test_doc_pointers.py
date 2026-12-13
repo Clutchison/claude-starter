@@ -64,6 +64,16 @@ class DocPointers(DocPointersCase, unittest.TestCase):
                    "`src/x?.ts`, `src/[ab].ts`, `src/{a,b}.ts`.\n")
         self.assertPasses()
 
+    # Review of #76, 7: 25-glossary-avoid needs an _Avoid_ line's literals kept out of code.
+    def test_an_avoid_line_is_not_read_by_the_span_rule(self):
+        self.write("GLOSSARY.md",
+                   "**Widget**: a part.\n"
+                   "_Avoid_: blorp key (except `BlorpKeyField`, `src/blorp.ts`)\n"
+                   "Not `GoneWidgetName`.\n")
+        out = self.assertFails("GLOSSARY.md:3: `GoneWidgetName`")
+        self.assertNotIn("Blorp", out.stderr)
+        self.assertNotIn("blorp", out.stderr)
+
     # Review of #73, 1: a command's first word is the path.
     def test_a_path_followed_by_arguments_checks_only_the_path(self):
         self.write("scripts/tool", "echo\n")

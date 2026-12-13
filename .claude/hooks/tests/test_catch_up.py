@@ -127,6 +127,17 @@ class Prune(CatchUp):
         self.assertIn("XX-5: removed", self.catch_up())
         self.assertFalse(wt.exists())
 
+    def test_an_empty_ignored_folder_named_with_a_space_does_not_keep_it(self):
+        """Review of #76, 11: git quotes the name (`!! "ig a/"`)."""
+        wt = self.merged_worktree()
+        self.s.commit("ignore", {".gitignore": "ig a/\n"}, cwd=wt)
+        self.s.git("push", "--quiet", "origin", "XX-5", cwd=wt)
+        self.s.set_gh(prs=[self.s.pr(5, "XX-5", state="MERGED",
+                                     head=self.s.git("rev-parse", "HEAD", cwd=wt))])
+        (wt / "ig a" / "sub").mkdir(parents=True)
+        self.assertIn("XX-5: removed", self.catch_up())
+        self.assertFalse(wt.exists())
+
     def test_keeps_it_when_the_ignored_folder_holds_a_file(self):
         wt = self.merged_worktree()
         (wt / ".claude/worktrees/x").mkdir(parents=True)

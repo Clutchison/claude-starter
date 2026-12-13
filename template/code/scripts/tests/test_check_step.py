@@ -13,7 +13,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import subprocess  # noqa: E402
 
-from check_step import allowed, read_settings, tracked  # noqa: E402
+from check_d_case import remove_tree  # noqa: E402  (gitsandbox's, found as check_d_case finds it)
+from check_step import allowed, read_settings, squeeze, tracked  # noqa: E402
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -21,7 +22,7 @@ DEFAULTS = {"names": ["x"], "allow": []}
 class ReadSettings(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
-        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.addCleanup(remove_tree, self.root)
 
     def settings(self, values):
         folder = Path(self.root, ".claude/checks")
@@ -50,6 +51,9 @@ class ReadSettings(unittest.TestCase):
         self.settings({"allow": [{"value": " a  b ", "reason": "why", "until": "v2"}]})
         self.assertEqual(allowed(self.read()), {"a b"})
 
+    def test_squeeze_makes_each_whitespace_run_one_space_and_trims_the_ends(self):
+        self.assertEqual(squeeze(" \ta  b\n c "), "a b c")
+
     # Review of #65, 5: a whole-number default takes only a whole number.
     def test_a_whole_number_default_rejects_a_fraction_and_true(self):
         for value in (22.5, True):
@@ -72,7 +76,7 @@ class ReadSettings(unittest.TestCase):
 class Tracked(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.addCleanup(remove_tree, self.root)
 
     def test_it_lists_tracked_files_from_root_under_the_pathspec(self):
         subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)

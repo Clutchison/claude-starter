@@ -32,6 +32,9 @@ checked. Fails, naming doc:line: and the span:
   files (OWN_FILES: the step, its test, its settings) are left out too, at any
   depth. Parts under four characters are skipped.
 
+A span on an `_Avoid_:` line is skipped: 25-glossary-avoid keeps its terms out
+of code, and its `except` literals are another project's names.
+
 Any other span is skipped by its shape: a placeholder (`InThing…`,
 `<name>.test.ts`), a command (`git grep -i`), a piece of code (`new Thing()`,
 `ThingResult<Made>`), a hyphenated word (`gone-pressed`) or a bare file name
@@ -103,7 +106,8 @@ from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import allowed, fail_settings, git_top, read_settings, tracked  # noqa: E402
+from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
+                        squeeze, tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
@@ -144,6 +148,9 @@ WHOLLY_BOLD = re.compile(BOLD)
 LIST_ITEM = re.compile(rf"\s*(?:[-*+]|\d{{1,9}}[.)])\s+{BOLD}")
 OPENS_BOLD = re.compile(rf"\s*{BOLD}")
 TICKS = re.compile(r"`+")
+# A GLOSSARY.md `_Avoid_:` line: its terms and `except` literals are words to keep
+# out of code (25-glossary-avoid), so it holds no pointer.
+AVOID = re.compile(r"\s*_Avoid_\s*:")
 
 
 class NotUtf8(Exception):
@@ -175,8 +182,11 @@ def prose(text):
 
 
 def spans(text):
-    """Each (line number, inline code span) in text, fenced blocks left out."""
+    """Each (line number, inline code span) in text, fenced blocks and
+    `_Avoid_:` lines left out."""
     for number, line in prose(text):
+        if AVOID.match(line):
+            continue
         for match in SPAN.finditer(line):
             span = match.group(2)
             if len(span) > 2 and span[0] == span[-1] == " " and span.strip():
@@ -251,11 +261,6 @@ def dead_path(root, span, prefixes):
     return not (root / path).exists()
 
 
-def squeezed(text):
-    """text with each run of whitespace one space, its ends trimmed."""
-    return " ".join(text.split())
-
-
 def unled(text):
     """text less one trailing `.` or `:`, as a bold lead is compared."""
     return text[:-1] if text.endswith((".", ":")) else text
@@ -278,7 +283,7 @@ def targets(text):
         if heading:
             title = (heading.group(1) or "").strip()
             bold = WHOLLY_BOLD.fullmatch(title)
-            headings.add(squeezed(bold.group(1) if bold else title))
+            headings.add(squeeze(bold.group(1) if bold else title))
             opens = True
             continue
         if not line.strip():
@@ -286,7 +291,7 @@ def targets(text):
             continue
         lead = LIST_ITEM.match(line) or (OPENS_BOLD.match(line) if opens else None)
         if lead:
-            leads.add(unled(squeezed(lead.group(1))))
+            leads.add(unled(squeeze(lead.group(1))))
         opens = False
     return headings, leads
 
@@ -363,7 +368,7 @@ def dead_headings(root, exclude):
             if path not in cache:
                 cache[path] = targets(read(root / path))
             headings, leads = cache[path]
-            if squeezed(x) not in headings and unled(squeezed(x)) not in leads:
+            if squeeze(x) not in headings and unled(squeeze(x)) not in leads:
                 dead.append(f"{rel}:{number}: **{x}** in `{doc}`: no heading"
                             " or bold lead there")
     return dead
@@ -406,7 +411,7 @@ def main():
             for number, span in spans(read(root / doc_path)):
                 if prefixes and dead_path(root, span, prefixes):
                     dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
-                if " ".join(span.split()) in known:
+                if squeeze(span) in known:
                     continue
                 for part in names(span):
                     if part in known:

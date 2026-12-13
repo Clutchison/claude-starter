@@ -1,0 +1,14 @@
+#!/bin/sh
+# .claude/settings.json (and settings.local.json, if present) parse as JSON.
+status=0
+for f in .claude/settings.json .claude/settings.local.json; do
+	if [ ! -e "$f" ]; then
+		[ "$f" = .claude/settings.json ] && { echo "$f is missing" >&2; status=1; }
+		continue
+	fi
+	python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$f" || {
+		echo "$f is not valid JSON" >&2
+		status=1
+	}
+done
+exit $status

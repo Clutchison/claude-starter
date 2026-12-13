@@ -1,17 +1,70 @@
 #!/bin/sh
-# Green for claude-starter: its own tests, every layer's tests, shell lint, JSON parse.
-set -eu
-cd "$(dirname "$0")/.."
-fail=0
-step() { printf '== %s\n' "$1"; shift; "$@" || { echo "FAILED: $*"; fail=1; }; }
+# The one definition of green: the pre-commit hook and CI's `check` job both run it.
+# Runs every executable in scripts/check.d in name order, printing each step, and
+# fails if any fails (it runs them all, then names the failures). Run it before
+# every push:
+#
+#   scripts/check
+#
+# Steps: 00-29 code layer, 30-49 full, 50-79 overlays, 80-99 the project's own.
+# A non-executable file there fails the check: a lost mode bit would skip it.
+# A step named in `skip_checks` in .claude/starter.json is skipped, and says so; use it
+# only for a managed step that cannot fit the project (a project-owned step is deleted).
+#
+# CI-only steps live in scripts/check.d/ci/ (same names and ranges). They run after
+# the others, only when CI is set (CI sets it; so does --local-green), so heavy suites
+# (browser e2e, real-engine tests) stay out of the pre-commit hook. Without CI each one
+# is named as skipped. skip_checks names them as ci/NN-name.
 
-step "bin/starter + end-to-end tests" python3 -m unittest discover -s tests -t tests -q
-for d in $(find template -type d -name tests -not -path '*/.agents/*' | sort); do
-  step "layer tests: $d" python3 -m unittest discover -s "$d" -t "$d" -q
+# A git hook runs with these set; left set they point every git call at the wrong repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
+root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+cd "$root" || exit 1
+
+# One step name per line; none when there is no manifest or no skip_checks.
+skips=$(python3 -c 'import json,sys
+try: m=json.load(open(".claude/starter.json"))
+except FileNotFoundError: sys.exit()
+print("\n".join(m.get("skip_checks", [])))') || exit 1
+
+failed=""
+# run_step <path> <name>: run one step, or say why not, adding failures to $failed.
+run_step() {
+	if printf '%s\n' "$skips" | grep -qxF -- "$2"; then
+		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
+		return
+	fi
+	if [ ! -f "$1" ] || [ ! -x "$1" ]; then
+		echo "==> $2: not an executable file" >&2
+		failed="$failed $2"
+		return
+	fi
+	echo "==> $2"
+	if ! "$1"; then
+		echo "--> $2 FAILED" >&2
+		failed="$failed $2"
+	fi
+}
+
+for step in scripts/check.d/*; do
+	[ -e "$step" ] || continue # an empty dir leaves the glob unexpanded
+	[ "$step" = scripts/check.d/ci ] && [ -d "$step" ] && continue # CI-only, below
+	run_step "$step" "${step##*/}"
 done
-step "JSON parses" sh -c 'find template user -name "*.json" -not -path "*/.agents/*" -print0 | xargs -0 -n1 python3 -m json.tool >/dev/null'
-if command -v shellcheck >/dev/null; then sc=shellcheck
-else sc="uvx --from shellcheck-py==0.10.0.1 shellcheck"; fi
-# shellcheck disable=SC2086
-step "shellcheck" sh -c "grep -rlE '^#!/bin/(ba)?sh' scripts user template --exclude-dir=.agents --exclude-dir=__pycache__ | xargs -r $sc"
-exit $fail
+
+for step in scripts/check.d/ci/*; do
+	[ -e "$step" ] || continue
+	if [ -n "${CI:-}" ]; then
+		run_step "$step" "ci/${step##*/}"
+	else
+		echo "==> ci/${step##*/}: skipped (CI-only; CI is not set)"
+	fi
+done
+
+echo
+if [ -n "$failed" ]; then
+	echo "check FAILED:$failed" >&2
+	exit 1
+fi
+echo "check passed"

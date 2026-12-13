@@ -1,0 +1,13 @@
+# Why: Glossary and ADR edits (and grilling decisions) from a grilling session belong on the branch the Branch rules name, not on main.
+# Origin: swantisserie 37a6d13, 04ecb6b.
+
+diff --git a/.agents/skills/grill-with-docs/SKILL.md b/.agents/skills/grill-with-docs/SKILL.md
+index 62b9efb..d60a4c2 100644
+--- a/.agents/skills/grill-with-docs/SKILL.md
++++ b/.agents/skills/grill-with-docs/SKILL.md
+@@ -5,3 +5,5 @@ disable-model-invocation: true
+ ---
+ 
+ Call the Skill tool twice, for "grilling" and "domain-modeling".
++
++Before editing GLOSSARY.md, an ADR, research notes or .out-of-scope/, follow `docs/agents/issue-tracker.md` → Branch rules.

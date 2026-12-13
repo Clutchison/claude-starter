@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs shellcheck on every shell script in scripts/ and .githooks/ (a sh, bash or dash #!).
+# Uses shellcheck on PATH, else a pinned one through uvx.
+files=$(find scripts .githooks -type f 2>/dev/null | sort | while read -r f; do
+	head -n 1 "$f" | grep -qE '^#! *(/usr/bin/env +|/bin/|/usr/bin/)(ba|da)?sh( |$)' && echo "$f"
+done)
+[ -n "$files" ] || exit 0
+
+pinned="uvx --from shellcheck-py==0.10.0.1 shellcheck"
+if command -v shellcheck >/dev/null 2>&1; then
+	set -- shellcheck
+elif command -v uvx >/dev/null 2>&1 && $pinned --version >/dev/null 2>&1; then
+	# shellcheck disable=SC2086 # split into words on purpose
+	set -- $pinned
+else
+	echo "shellcheck is not installed: install it (apt install shellcheck, brew install shellcheck) or uv (https://docs.astral.sh/uv/)" >&2
+	exit 1
+fi
+# shellcheck disable=SC2086 # one file per word; script paths have no spaces
+"$@" $files

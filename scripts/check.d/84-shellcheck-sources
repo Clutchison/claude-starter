@@ -1,0 +1,18 @@
+#!/bin/sh
+# Shellcheck on the shell scripts under template/ and user/ (a sh, bash or dash #!), except
+# the vendored skills (.agents). The managed 15-shellcheck covers the root scripts/ and
+# .githooks/; this covers the sources, including layers the Starter does not install.
+files=$(find template user -path '*/.agents' -prune -o -type f -print | sort | while read -r f; do
+	head -n 1 "$f" | grep -qE '^#! *(/usr/bin/env +|/bin/|/usr/bin/)(ba|da)?sh( |$)' && echo "$f"
+done)
+[ -n "$files" ] || exit 0
+
+pinned="uvx --from shellcheck-py==0.10.0.1 shellcheck"
+if command -v shellcheck >/dev/null 2>&1; then
+	set -- shellcheck
+else
+	# shellcheck disable=SC2086 # split into words on purpose
+	set -- $pinned
+fi
+# shellcheck disable=SC2086 # one file per word; script paths have no spaces
+"$@" $files

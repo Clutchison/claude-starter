@@ -10,6 +10,7 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 
 ## Hand-offs
 
+- Work on a repo from a session started inside it: skills and settings come from the repo's own `.claude/`, not from a parent folder's.
 - Results that must outlive the session go somewhere durable (a ticket comment, a committed file). Subagent reports and scratchpad files get cleared.
 - Before handing the user a step, run its read-only commands yourself and give them only what needs their hands.
 - Settings files: agents cannot write `.claude/settings.json`; hand the user the exact JSON. After any settings edit, confirm the file still parses.

@@ -1,0 +1,14 @@
+# Why: A background research agent sharing the caller's clone committed onto whatever branch was checked out; the caller commits the note, on the branch the Branch rules name.
+# Origin: swantisserie 659eaad, 04ecb6b.
+
+diff --git a/.agents/skills/research/SKILL.md b/.agents/skills/research/SKILL.md
+index ffc9eb8..30f53b3 100644
+--- a/.agents/skills/research/SKILL.md
++++ b/.agents/skills/research/SKILL.md
+@@ -10,3 +10,6 @@ Its job:
+ 1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them. Follow every claim back to the source that owns it.
+ 2. Write the findings to a single Markdown file, citing each claim's source.
+ 3. Save it where the repo already keeps such notes; match the existing convention, and if there is none, put it somewhere sensible and say where.
++4. When it runs in the caller's clone, leave the file uncommitted: the session that asked for it commits the note.
++
++Before editing GLOSSARY.md, an ADR, research notes or .out-of-scope/, follow `docs/agents/issue-tracker.md` → Branch rules.

@@ -310,6 +310,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt#16: claude-starter#25 duplicated #2, and its `dist/` comment duplicated #3 (claude-starter#30).
 - **Enforced:** core skill patch `retro`; code `retro-for-spec` skill. Doc only.
 
+### The Starter works under its own rules, tools and skills (a Self-hosted Starter)
+- **Why:** Spec #41 ran on a stale, unpatched skill copy from a parent folder, so none of the Starter's own skill patches applied, and its PR skipped `merge-pr`.
+- **Origin:** claude-starter spec #45, after spec #41 (PR #42).
+- **Enforced:** check step `83-self-hosted-in-sync` (`bin/starter update --check`: root copies match `template/`); the ruleset (`.github/ruleset.json`, applied by `scripts/apply-ruleset`); user `CLAUDE.md` (a session starts inside the repo it works on).
+
 ## Editing
 
 ### Patch with Edit after Read; run formatters only right before committing

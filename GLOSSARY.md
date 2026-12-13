@@ -13,8 +13,8 @@ The template repo a new project is created from; it holds only what belongs insi
 _Avoid_: boilerplate, project scaffold, template project
 
 **Self-hosted Starter**:
-The **Starter** is itself a project built from the **Starter**, under the same rules, tools and skills it gives every other project.
-_Avoid_: dogfooding, bootstrap, meta-project
+A project built from its own `template/`: its manifest source is `.`, so `update` installs the root's working tree into the root, and the managed copies are committed and must match `template/`. The **Starter** is one.
+_Avoid_: dogfooding, meta-project
 
 **Core**:
 The part of the **Starter** every project gets, code or not: agent conventions, glossary, ADRs, the issue process.

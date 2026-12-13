@@ -38,7 +38,7 @@ template/                  what projects are built from, one dir per layer
   full/                      full process, on top of code
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
-bin/starter                the one tool that builds and updates projects (new | update | upgrade)
+bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
 scripts/check              the managed green check; this repo's own steps are scripts/check.d/80-99:
   80-starter-tests           tests/ (bin/starter and the end-to-end build)
   81-layer-tests             every layer's tests under template/

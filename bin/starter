@@ -221,6 +221,17 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
     return cfg
 
 
+def untrack_bytecode(root: Path) -> None:
+    """Stage `git rm --cached` for every tracked .pyc: older templates shipped bytecode as
+    managed files, which every test run rewrote (#10). The files stay on disk, ignored."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.pyc"],
+                            capture_output=True, text=True)
+    pyc = [p for p in listed.stdout.split("\0") if p] if listed.returncode == 0 else []
+    if pyc:
+        subprocess.run(["git", "-C", str(root), "rm", "--cached", "--quiet", "--", *pyc], check=True)
+        print(f"starter: untracked {len(pyc)} .pyc file(s); commit the removal")
+
+
 def source_dir(a, cfg: dict) -> Path:
     return Path(a.source or cfg["source"]).expanduser().resolve()
 
@@ -258,7 +269,9 @@ def cmd_new(a) -> dict:
 def cmd_update(a) -> dict:
     root = Path(a.root).resolve()
     cfg = load(root)
-    return build(root, cfg, source_dir(a, cfg), seed="none")
+    out = build(root, cfg, source_dir(a, cfg), seed="none")
+    untrack_bytecode(root)
+    return out
 
 
 def cmd_upgrade(a) -> dict:
@@ -277,6 +290,7 @@ def cmd_upgrade(a) -> dict:
     if a.tracker:
         cfg["tracker"] = a.tracker
     out = build(root, cfg, source_dir(a, cfg), seed="absent")
+    untrack_bytecode(root)
     if "code" in out["layers"] and (root / ".githooks").is_dir():
         subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=False)
     return out

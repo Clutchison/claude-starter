@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""No `npm` or `npx` command in .github/workflows/*.yml or package.json `scripts`:
+dependencies go through pnpm (`pnpm add`, `pnpm install`), tools run with
+`pnpm exec` (or `pnpm dlx` for one not in the lockfile). npm and npx ignore
+pnpm-lock.yaml, resolve other versions, and npx runs packages that are not
+dependencies. Matches the bare words only (`npm-run-all`, `.npmrc` pass)."""
+import json
+import re
+import sys
+from pathlib import Path
+
+WORD = re.compile(r"(?<![\w./@-])(npm|npx)(?![\w.-])")
+
+
+def main():
+    hits = []
+    for path in sorted(Path(".github/workflows").glob("*.y*ml")):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if WORD.search(re.sub(r"(^|\s)#.*", "", line)):
+                hits.append(f"{path}:{n}: {line.strip()}")
+    try:
+        with open("package.json") as f:
+            scripts = json.load(f).get("scripts") or {}
+    except FileNotFoundError:
+        scripts = {}
+    hits += [f"package.json scripts.{name}: {cmd}" for name, cmd in scripts.items()
+             if WORD.search(cmd)]
+    if hits:
+        print("Use pnpm (pnpm install, pnpm exec, pnpm dlx), not npm or npx:",
+              file=sys.stderr)
+        print("\n".join(hits), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

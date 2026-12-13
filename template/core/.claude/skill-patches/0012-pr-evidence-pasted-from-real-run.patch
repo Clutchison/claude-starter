@@ -1,0 +1,16 @@
+# Why: Reviewers trust Evidence more than any other part of a PR body; a composed sample reads as proof, proves nothing, and can be wrong.
+# Origin: over-notes PR #20 (spec #14): a sample 85-boundaries failure written from memory did not match the script (claude-starter#12).
+
+diff --git a/.agents/skills/pr/SKILL.md b/.agents/skills/pr/SKILL.md
+index 84dd4fb..b22f32d 100644
+--- a/.agents/skills/pr/SKILL.md
++++ b/.agents/skills/pr/SKILL.md
+@@ -163,6 +163,8 @@ Screenshots are S-tier - when the environment is set up for it and the change is
+ 
+ Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
+ 
++Paste every output block (test runs, check output, error messages) from a real run. Never compose or paraphrase one: a composed sample reads as proof but proves nothing, and it can be wrong.
++
+ ### Merge Danger
+ 
+ Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.

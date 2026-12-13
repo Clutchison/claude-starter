@@ -15,6 +15,15 @@ rules in docs/agents/issue-tracker.md:
 
 catch_up() is the one catch-up: the SessionStart hook runs it for PRs merged in the
 web UI, and scripts/merge-pr runs it once its PR has merged.
+
+set_up() is the one way a script sets up a worktree it is about to check or leave
+checked out (scripts/setup, as CI runs it before scripts/check).
+
+triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
+
+Ignored build output is regenerable (regenerable()): the names in CACHES plus those
+the project lists in its owned .claude/regenerable, one per line. Only an ignored path
+can be regenerable, so a listed name never hides a file git would commit.
 """
 
 import json
@@ -36,7 +45,10 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMM
            "GIT_OBJECT_DIRECTORY")
 # ignored paths that are only build or install output, so removing them loses nothing
 CACHES = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "node_modules",
-          ".venv")
+          ".venv", "dist", ".angular", "test-results", "playwright-report", "build",
+          "coverage")
+# the project's own regenerable directory names (owned, seeded with comments only)
+REGENERABLE = os.path.join(".claude", "regenerable")
 # the commit status merge-pr --local-green posts; the ruleset requires it
 CHECK_CONTEXT = "check"
 
@@ -128,6 +140,23 @@ def config(here):
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")
+_LABEL_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*$")
+
+
+def triage_labels(root):
+    """[(label, meaning)] for every row of a table in root's docs/agents/triage-labels.md
+    whose first cell is a backquoted label, in order; None if the doc is absent. The
+    doc is the one list of the tracker's labels: scripts/apply-ruleset creates them and
+    scripts/squash-ticket refuses while one is missing."""
+    try:
+        with open(os.path.join(root, TRIAGE_LABELS)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return [(m.group(1), m.group(2)) for m in map(_LABEL_ROW.match, lines) if m]
 
 
 def branch_of(directory):
@@ -353,22 +382,37 @@ def working_in(directory):
     return found
 
 
-def regenerable(line):
+def listed_regenerable(tree):
+    """The directory names tree's .claude/regenerable lists (blank lines and # comments
+    skipped); () when it has none."""
+    try:
+        with open(os.path.join(tree, REGENERABLE)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ()
+    return tuple(name.strip().strip("/") for name in lines
+                 if name.strip() and not name.strip().startswith("#"))
+
+
+def regenerable(line, names=()):
     """Whether a `git status --porcelain --ignored=matching` line is ignored build or
-    install output, which removing a worktree loses nothing by deleting."""
+    install output, which removing a worktree loses nothing by deleting: a path with a
+    part named in CACHES or names, a .pyc or an .egg-info."""
     path = line[3:].rstrip("/")
     return line.startswith("!! ") and (path.endswith(".pyc") or any(
-        part in CACHES or part.endswith(".egg-info") for part in path.split("/")))
+        part in CACHES or part in names or part.endswith(".egg-info")
+        for part in path.split("/")))
 
 
 def changes(path, untracked_all=False):
     """Uncommitted changes, untracked and ignored files in path, but not build output."""
     extra = ["--untracked-files=all"] if untracked_all else []
+    names = listed_regenerable(path)
     # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
     return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
                                      "--porcelain", "--ignored=matching",
                                      *extra).splitlines()
-            if not regenerable(line)]
+            if not regenerable(line, names)]
 
 
 def is_commit(main, ref):
@@ -460,26 +504,48 @@ def catch_up(here, seconds):
     return lines
 
 
-# --- local green -----------------------------------------------------------------
+# --- setting up and checking a worktree --------------------------------------------
+
+def set_up(tree, say=print, env=None):
+    """Run tree's scripts/setup in tree, as CI does before scripts/check; return
+    whether it passed (True when tree has none). Its output goes to this process's.
+    env, when given, replaces this process's environment for it."""
+    exe = os.path.join(tree, "scripts", "setup")
+    if not os.path.exists(exe):
+        return True
+    say(f"running scripts/setup in {tree}")
+    try:
+        code = subprocess.run(script(exe), cwd=tree, env=env).returncode
+    except OSError as e:
+        say(f"scripts/setup could not start in {tree}: {one_line(e)}")
+        return False
+    if code != 0:
+        say(f"scripts/setup failed in {tree} (exit {code})")
+    return code == 0
+
 
 def check_locally(main, sha, say=print):
-    """Run scripts/setup (if any) then scripts/check on commit sha, in a throwaway
-    worktree; return whether both passed. Their output goes to this process's."""
+    """Set up (set_up()) then run scripts/check on commit sha, in a throwaway worktree;
+    return whether both passed. Their output goes to this process's. Both run with
+    CI=1, as in CI, so scripts/check runs the CI-only steps (scripts/check.d/ci/) too:
+    a local green stands in for CI's and must not check less."""
+    env = {**os.environ, "CI": "1"}
     tmp = tempfile.mkdtemp(prefix="local-green-")
     path = os.path.join(tmp, "tree")
     try:
         git_out(main, "worktree", "add", "--quiet", "--detach", path, sha)
-        for step in ("scripts/setup", "scripts/check"):
-            exe = os.path.join(path, step)
-            if not os.path.exists(exe):
-                if step == "scripts/check":
-                    say(f"local green: {sha[:12]} has no scripts/check")
-                    return False
-                continue
-            say(f"local green: running {step} on {sha[:12]}")
-            if subprocess.run(script(exe), cwd=path).returncode != 0:
-                say(f"local green: {step} failed on {sha[:12]}")
-                return False
+        exe = os.path.join(path, "scripts", "check")
+        if not os.path.exists(exe):
+            say(f"local green: {sha[:12]} has no scripts/check")
+            return False
+        if not set_up(path, say, env):
+            say(f"local green: scripts/setup failed on {sha[:12]}")
+            return False
+        say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
+            "so its CI-only steps (scripts/check.d/ci/) run too")
+        if subprocess.run(script(exe), cwd=path, env=env).returncode != 0:
+            say(f"local green: scripts/check failed on {sha[:12]}")
+            return False
         return True
     finally:
         git(main, "worktree", "remove", "--force", path)

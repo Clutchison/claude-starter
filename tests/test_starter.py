@@ -195,5 +195,27 @@ class StarterTest(unittest.TestCase):
         self.assertFalse((self.proj / "scripts/tests/__pycache__").exists())
 
 
+    def test_update_untracks_bytecode_an_older_template_shipped(self):
+        # #10: older templates shipped .pyc as managed files; test runs rewrote them
+        self.new("--code")
+        git = ["git", "-C", str(self.proj), "-c", "user.name=t", "-c", "user.email=t@e"]
+        pyc = ".claude/hooks/tests/__pycache__/gitsandbox.cpython-310.pyc"
+        write(self.proj / pyc, "bytecode")
+        write(self.proj / "keep.py", "x = 1\n")
+        subprocess.run([*git, "add", "--all", "--force"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "old"], check=True)
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        tracked = subprocess.run([*git, "ls-files"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertNotIn(pyc, tracked)
+        self.assertIn("keep.py", tracked)
+        self.assertTrue((self.proj / pyc).exists())  # untracked, not deleted
+
+    def test_update_outside_git_still_works(self):
+        self.new("--code")
+        subprocess.run(["rm", "-rf", str(self.proj / ".git")], check=True)
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

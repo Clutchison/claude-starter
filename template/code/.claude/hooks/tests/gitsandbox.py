@@ -37,6 +37,7 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 - `runs`: list of {headBranch, headSha, status, conclusion, databaseId, url} for
   `run list --branch <b>`.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
+- `labels`: names `label list` lists; unset, the six of docs/agents/triage-labels.md.
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
   `fail_times`: {prefix: n} fails only the next n such calls; `hang`: prefixes that
   sleep 60s (in a child) first.
@@ -166,6 +167,10 @@ def main():
     elif cmd == ["run", "list"]:
         branch = option("--branch")
         print(json.dumps([r for r in state.get("runs", []) if r.get("headBranch") == branch]))
+    elif cmd == ["label", "list"]:
+        names = state.get("labels", ["needs-triage", "needs-info", "ready-for-agent",
+                                     "ready-for-human", "wontfix", "spec"])
+        print(json.dumps([{"name": n} for n in names]))
     elif cmd == ["repo", "view"]:
         print(json.dumps({"nameWithOwner": state.get("repo", "example/repo")}))
     elif args[:1] == ["api"]:

@@ -24,7 +24,7 @@ Build a project from `~/code/claude-starter` with its `bin/starter` tool. The la
 
 5. **Publishing (code projects with the github tracker)**. Each step below publishes, so ask before each and act only on a yes:
    - `gh repo create <name> --private --source . --push`
-   - `scripts/apply-ruleset` to preview, then `scripts/apply-ruleset --yes`.
+   - `scripts/apply-ruleset` to preview, then `scripts/apply-ruleset --yes` (merge settings, the `main` ruleset, and every label in `docs/agents/triage-labels.md`).
 
    On a no, say the tracker stays `github` but nothing is pushed; `bin/starter upgrade --tracker local` switches to local issues instead.
 

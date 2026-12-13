@@ -62,8 +62,9 @@ Read the whole file, then put every rule and pointer through these questions:
 - **Duplicated**: does another rule, `docs/agents/` doc or `GLOSSARY.md` already say it?
 - **Still a judgement call**: rerun it through _The filter_; a rule that lands above rung 6 moves there.
 - **Pointer**: does the path, test name or heading it names still resolve?
+- **Skeleton**: is each rule in _Skeleton_ that applies to this project in the file? A missing one gets the verdict _add_.
 
-The step is done when every rule and pointer has a verdict: _keep_, _sharpen_ (with the new text), _move_ (and where), or _remove_ (and why). Present the verdicts as a table, removals and moves first. Apply only what the user approves.
+The step is done when every rule and pointer has a verdict: _keep_, _sharpen_ (with the new text), _move_ (and where), _remove_ (and why), or _add_. Present the verdicts as a table, removals and moves first. Apply only what the user approves.
 
 ## Skeleton
 
@@ -78,6 +79,22 @@ Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, an
 
 - Names: `GLOSSARY.md` terms, never those under _Avoid_.
 - Decisions: the ADRs in `docs/adr/`.
+
+## Tests
+
+### Take a test's expected value from the spec, a cited document or a literal, never from the code under test
+
+_Hard._ Never call the function under test, or a helper it shares, to compute what it should return. Show each new invariant test red once by breaking the code it guards, and name that break in the hand-back. Why: an expected value computed by the code under test passes by construction, and a test never seen red may test nothing. Origin: Clutchison/claude-starter#34.
+
+### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
+
+_Judgement._ Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too. Origin: Clutchison/claude-starter#21.
+
+## UI state
+
+### Hold a list the page loads as `null` until its first answer; `[]` means the server said it is empty
+
+_Judgement._ An action that needs the list does nothing while it is `null`, and retries the load. Why: a list that starts as `[]` cannot tell "not loaded" from "empty", so an early click reads "no items" and can destroy data. Origin: Clutchison/claude-starter#18.
 ```
 
-Check each pointer still resolves before writing the skeleton; drop any that doesn't.
+Check each pointer still resolves before writing the skeleton; drop any that doesn't. Drop _UI state_ when the project has no UI.

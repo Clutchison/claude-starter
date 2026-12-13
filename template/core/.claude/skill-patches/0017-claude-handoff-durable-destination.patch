@@ -1,4 +1,4 @@
-# Why: Same as 0016: the seed summary in the temp directory dies with the session. Post it, written and redacted, by handoff's destinations first, then seed the agent from the same file.
+# Why: Does 0016's job for claude-handoff.
 # Origin: spec #54 (claude-starter#60): long-running harness lessons.
 
 diff --git a/.agents/skills/claude-handoff/SKILL.md b/.agents/skills/claude-handoff/SKILL.md

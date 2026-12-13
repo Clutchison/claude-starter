@@ -161,6 +161,14 @@ class NotASpec(SpecLog):
         self.assertEqual(self.writes(), [])
 
 
+class Arguments(SpecLog):
+    def test_a_non_ascii_digit_prints_usage_and_exits_2(self):
+        out = self.spec_log("\u00b2")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("usage: scripts/spec-log", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
+
 class FailedWrites(SpecLog):
     def test_a_create_that_errors_but_landed_is_not_posted_twice(self):
         self.s.set_gh(land_then_fail={"issue comment": 1})

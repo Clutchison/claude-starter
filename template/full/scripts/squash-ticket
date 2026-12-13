@@ -84,7 +84,7 @@ def parse(argv):
         argv.remove("--local-green")
     review = argv[:1] == ["--review"]
     rest = argv[1:] if review else argv
-    if len(rest) != 1 or not rest[0].isdigit() or int(rest[0]) == 0:
+    if len(rest) != 1 or not (rest[0].isascii() and rest[0].isdigit()) or int(rest[0]) == 0:
         return None
     return local_green, review, int(rest[0])
 
@@ -340,7 +340,7 @@ def main(argv):
         return 2
     try:
         squash(*parsed)
-    except (Refused, RuntimeError) as why:
+    except (Refused, RuntimeError, ValueError) as why:
         print(f"squash-ticket: {why}", file=sys.stderr)
         return 1
     return 0

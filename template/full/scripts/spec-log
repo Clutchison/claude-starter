@@ -64,11 +64,6 @@ def spec_logs(cwd, spec):
     return [c for page in pages for c in page if is_spec_log(c.get("body"))]
 
 
-def newest(found):
-    """The newest Spec log, or None when there is none."""
-    return found[-1] if found else None
-
-
 def warn_if_several(found):
     if len(found) > 1:
         others = ", ".join(c["html_url"] for c in found[:-1])
@@ -82,7 +77,7 @@ def read(cwd, spec):
     warn_if_several(found)
     if not found:
         raise Refused(f"no Spec log on #{spec}")
-    return after_marker(newest(found)["body"])
+    return after_marker(found[-1]["body"])
 
 
 def write(cwd, spec, text):
@@ -94,22 +89,21 @@ def write(cwd, spec, text):
         body.write_text(text, encoding="utf-8")
         found = spec_logs(cwd, spec)
         warn_if_several(found)
-        log = newest(found)
-        if log is not None:
+        if found:
             return workflow.gh_json(
                 cwd, "api", "-X", "PATCH",
-                f"repos/{{owner}}/{{repo}}/issues/comments/{log['id']}",
+                f"repos/{{owner}}/{{repo}}/issues/comments/{found[-1]['id']}",
                 "-F", f"body=@{body}")["html_url"]
         for attempt in (1, 2):
             try:
                 return workflow.gh_out(cwd, "issue", "comment", str(spec), "--body-file",
                                        str(body)).strip()
             except RuntimeError as why:
-                landed = newest(spec_logs(cwd, spec))
-                if landed is not None:
+                landed = spec_logs(cwd, spec)
+                if landed:
                     print(f"spec-log: warning: gh reported an error ({why}), but the Spec "
                           "log was created", file=sys.stderr)
-                    return landed["html_url"]
+                    return landed[-1]["html_url"]
                 if attempt == 2:
                     raise
 
@@ -121,7 +115,7 @@ def main(argv):
         body_file = argv[2]
     elif len(argv) != 1:
         argv = []
-    if not argv or not argv[0].isdigit() or int(argv[0]) == 0:
+    if not argv or not (argv[0].isascii() and argv[0].isdigit()) or int(argv[0]) == 0:
         print(USAGE, file=sys.stderr)
         return 2
     spec, cwd = int(argv[0]), Path.cwd()

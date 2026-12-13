@@ -1,4 +1,4 @@
-# Why: Spec runs share a notes dir, review each ticket before it lands (findings to the same implementer), land tickets only via scripts/squash-ticket (which closes them after green CI), never merge into main without the user (scripts/merge-pr), and notify at the end. Where upstream contradicts our docs (when the draft PR opens, who runs the squash, what the final review covers and which findings get fixed), a one-line pointer names the doc and heading that own the rule. Point the orchestrator at the Spec log rule in spec-workflow.md, so the skill and the doc agree on keeping it. Stop on a non-full project, since squash-ticket and spec-workflow.md come only with the full process.
+# Why: Spec runs share a notes dir, review each ticket before it lands, and notify the user at the end. Tickets land only through scripts/squash-ticket, and only the user merges into main (scripts/merge-pr). Where upstream contradicts our docs, or our docs own a rule (draft PR, squash, final review, Spec log), a one-line pointer names the doc and heading. A non-full project stops at step 1, since squash-ticket and spec-workflow.md come only with the full process.
 # Origin: swantisserie d1398ba, e5499d0, 5593111, 37a6d13, 04ecb6b; user decisions on squash-ticket and merge-pr (ADR 0003); over-notes spec #1 (claude-starter#4); spec #54 (claude-starter#58): pointers for draft-PR timing, squash, final review; the Spec log pointer, spec #54 (claude-starter#59).
 
 diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-spec/SKILL.md
@@ -8,7 +8,7 @@ diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-s
  
  The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
  
-+Keep the spec's **Spec log** as `docs/agents/spec-workflow.md` → `## Spec log` says.
++Keep the spec's Spec log as **Spec log** in `docs/agents/spec-workflow.md` says.
 +
  The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
  
@@ -24,7 +24,7 @@ diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-s
 +2. Create a **notes directory** outside the repo, readable and writable by every subagent. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation - and save its markdown notes there. This lets **implementer subagents** focus on implementation rather than exploration.
  
 -3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
-+3. Start the integration branch (the spec branch) as `docs/agents/issue-tracker.md` → `## Branch rules` says. When to open its draft PR: step 2 (**Start**) in `docs/agents/spec-workflow.md`.
++3. Start the integration branch (the spec branch) as **Branch rules** in `docs/agents/issue-tracker.md` says. When to open its draft PR: **Start** in `docs/agents/spec-workflow.md`.
  
  4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
     - confirms its worktree is based on the integration branch before starting, and resets onto it if not;

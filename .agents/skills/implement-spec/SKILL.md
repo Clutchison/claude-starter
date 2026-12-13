@@ -10,7 +10,7 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
 
-Keep the spec's **Spec log** as `docs/agents/spec-workflow.md` → `## Spec log` says.
+Keep the spec's Spec log as **Spec log** in `docs/agents/spec-workflow.md` says.
 
 The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
 
@@ -26,7 +26,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 2. Create a **notes directory** outside the repo, readable and writable by every subagent. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation - and save its markdown notes there. This lets **implementer subagents** focus on implementation rather than exploration.
 
-3. Start the integration branch (the spec branch) as `docs/agents/issue-tracker.md` → `## Branch rules` says. When to open its draft PR: step 2 (**Start**) in `docs/agents/spec-workflow.md`.
+3. Start the integration branch (the spec branch) as **Branch rules** in `docs/agents/issue-tracker.md` says. When to open its draft PR: **Start** in `docs/agents/spec-workflow.md`.
 
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;

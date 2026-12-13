@@ -50,8 +50,8 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
   `fail_times`: {prefix: n} fails only the next n such calls; `land_then_fail`:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
-  write that errors after it landed; `hang`: prefixes that sleep 60s (in a child)
-  first.
+  write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
+  0; `hang`: prefixes that sleep 60s (in a child) first.
 
 Any other call (`issue close`, `pr merge`, `api --method POST ...`) succeeds silently;
 assert on it through `gh_calls()`.
@@ -136,6 +136,9 @@ if once:
 if hit or once:
     print("gh: fake failure", file=sys.stderr)
     sys.exit(1)
+if matches(state.get("not_json", [])):
+    print("<html>not JSON</html>")
+    sys.exit(0)
 landed = state.get("land_then_fail", {})
 fail_after = matches([p for p, n in landed.items() if n > 0])
 if fail_after:

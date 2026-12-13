@@ -1,8 +1,8 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
 Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
-scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it encodes are the Branch
-rules in docs/agents/issue-tracker.md:
+scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it
+encodes are the Branch rules in docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -125,7 +125,8 @@ def gh_out(cwd, *args):
 
 
 def gh_json(cwd, *args):
-    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure."""
+    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure, and
+    ValueError when the output is not JSON."""
     return json.loads(gh_out(cwd, *args))
 
 

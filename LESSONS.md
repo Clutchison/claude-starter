@@ -67,6 +67,21 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `coding-standards` skill; `glossary-avoid.txt`.
 - **Enforced:** code `check.d/25-glossary-avoid`; `coding-standards` skill's filter, rung 1.
 
+### An avoided glossary term fails in any case and separator form: "Player card" also catches `PlayerCard`, `playerCard`, `player-card`, `player_card`
+- **Why:** The check matched whole words only, so identifiers, CSS classes and selectors built from an avoided term passed; only a reviewer caught `PlayerCard.tsx`, and every later brief carried a manual warning.
+- **Origin:** over-notes spec #1 (#2's `PlayerCard`, `.player-card`); claude-starter #5.
+- **Enforced:** code `check.d/25-glossary-avoid` (words joined by space, `-`, `_` or nothing, at word or identifier boundaries); `scripts/tests/test_glossary_avoid.py`.
+
+### Avoided glossary terms are checked in Markdown too; only the glossary, research notes and vendored skills are exempt
+- **Why:** Names are introduced in ADRs, the README, `CODING_STANDARDS.md` and agent docs, then copied into code; skipping `*.md` and `docs/` let those slips through to a review round trip.
+- **Origin:** over-notes spec #14 (ADR 0002/0003, README, `CODING_STANDARDS.md`); claude-starter #11.
+- **Enforced:** code `check.d/25-glossary-avoid` (exempts every `GLOSSARY.md`, `docs/research/`, `.agents/`, `.claude/skills/`, the skill-patch folders); `scripts/tests/test_glossary_avoid.py`.
+
+### Put the single drifting word on the _Avoid_ line; name an external literal you cannot rename as an exception
+- **Why:** _Avoid_ lines held phrases, so the one word that drifted ("asleep" for a defined state) passed; and a word that is also an API's field could only be avoided by leaving it off the list.
+- **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
+- **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
+
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.
@@ -96,6 +111,28 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `docs/agents/implementing.md`.
 - **Enforced:** code `check.d/00-settings-json`; user `CLAUDE.md`.
 
+## Workflows and packages
+
+### A workflow that writes sets `permissions: {}` and `persist-credentials: false`; write scope only in a job that runs no project code
+- **Why:** A job that runs `pnpm install` or the build runs every dependency's install script; with a write token in scope, or left in `.git/config` by checkout, a compromised dependency can push or publish.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), release workflow Clutchison/bean-gpt#11; starter #38.
+- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow that grants a write scope); write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
+
+### TypeScript: `package.json` pins `packageManager`
+- **Why:** `pnpm/action-setup` without a `version` reads pnpm's version from `packageManager`; without it every CI run failed at setup while `scripts/check` passed locally.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#14; starter #29.
+- **Enforced:** typescript seed `package.json`; `check.d/51-package-manager` (fails when the field is missing while any workflow runs `pnpm/action-setup` without `version`).
+
+### TypeScript: pnpm and `pnpm exec`, never `npm` or `npx`
+- **Why:** `npm install` and `npx` ignore `pnpm-lock.yaml`, resolve other versions, and `npx` can run a package that isn't a dependency; review caught an `npm pkg set` that no check did.
+- **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#11; starter #39.
+- **Enforced:** typescript `check.d/53-pnpm-only` (workflows and `package.json` `scripts`); elsewhere (docs, shell scripts): typescript `CLAUDE.md` fragment, doc only.
+
+### A managed check step's header describes what it covers, not the files it happens to run
+- **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
+- **Origin:** over-notes spec #14 (#15); starter #13.
+- **Enforced:** doc only (review); `12-script-tests` header reworded.
+
 ## Skills
 
 ### Local skill mods are patch files over pristine upstream
@@ -115,7 +152,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
 - **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file). Doc only.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 5 (the hand-back names the break, step 10). Doc only.
 
 ### A test-only option on production code throws on input it cannot honour exactly
 - **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
@@ -188,7 +225,27 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
 - **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
 - **Origin:** over-notes spec #21 (claude-starter #19).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only. (The implementer brief's screenshot half is spec #41 group 9.)
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 5 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
+
+### The implementer brief names `gh workflow run check.yml --ref <PREFIX>-<ticket>` and waits on the run at the exact tip
+- **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run.
+- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6).
+- **Enforced:** full `docs/agents/implementer-brief.md` step 9; `scripts/squash-ticket` refuses a branch without a green run on its exact tip.
+
+### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
+- **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
+- **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
+
+### Never change another ticket's test assertion to make your change pass; stop and report the conflict
+- **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` steps 5 and 10. Doc only.
+
+### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
+- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
+- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 5. Doc only.
 
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.

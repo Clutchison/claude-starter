@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""package.json sets `packageManager` (`pnpm@<version>`) whenever a workflow in
+.github/workflows runs pnpm/action-setup without a `version` of its own: the action
+reads pnpm's version from that field, and without it every CI run fails at setup
+while scripts/check passes locally. Workflows are read by line and indentation
+(.claude/hooks/actions_yaml.py)."""
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+import actions_yaml as yml  # noqa: E402
+
+VERSION = re.compile(r"(?<![\w-])version\s*:")
+
+
+def unversioned(path):
+    steps = yml.steps_using(yml.read(path), "pnpm/action-setup")
+    return [f"{path}:{i + 1}" for i, step in steps
+            if not any(VERSION.search(s) for s in step)]
+
+
+def main():
+    uses = []
+    for path in yml.files():
+        uses += unversioned(path)
+    if not uses:
+        return 0
+    try:
+        with open("package.json") as f:
+            if json.load(f).get("packageManager"):
+                return 0
+    except FileNotFoundError:
+        pass
+    print("package.json has no `packageManager` (\"pnpm@<version>\"), but "
+          "pnpm/action-setup reads pnpm's version from it here:", file=sys.stderr)
+    print("\n".join(uses), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

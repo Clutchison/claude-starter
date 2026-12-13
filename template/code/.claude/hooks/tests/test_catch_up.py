@@ -1,6 +1,7 @@
 """catch_up.py, run as the SessionStart hook runs: from CLAUDE_PROJECT_DIR, always
 exiting 0, one "catch-up: " line per step."""
 import json
+import os
 import subprocess
 import unittest
 
@@ -108,6 +109,17 @@ class Prune(CatchUp):
         (wt / "__pycache__" / "m.pyc").write_text("x")
         self.assertIn("XX-5: removed", self.catch_up())
 
+    def test_ignored_build_output_does_not_keep_it(self):
+        wt = self.merged_worktree()
+        self.s.commit("ignore", {".gitignore": "dist/\ntest-results/\n"}, cwd=wt)
+        self.s.git("push", "--quiet", "origin", "XX-5", cwd=wt)
+        self.s.set_gh(prs=[self.s.pr(5, "XX-5", state="MERGED",
+                                     head=self.s.git("rev-parse", "HEAD", cwd=wt))])
+        for d in ("dist", "test-results"):
+            (wt / d).mkdir()
+            (wt / d / "out").write_text("x")
+        self.assertIn("XX-5: removed", self.catch_up())
+
     def test_keeps_a_merged_worktree_with_unpushed_commits(self):
         wt = self.merged_worktree()
         self.s.commit("after the merge", {"late.txt": "l"}, cwd=wt)
@@ -125,6 +137,8 @@ class Prune(CatchUp):
         wt = self.merged_worktree()
         self.assertIn("kept: PR #5 merged, but you are inside it", self.catch_up(cwd=wt))
 
+    @unittest.skipUnless(os.path.isdir("/proc"), "finding a process's directory reads /proc, "
+                         "which only Linux has; elsewhere the hook finds none")
     def test_keeps_a_worktree_a_running_process_is_in(self):
         wt = self.merged_worktree()
         proc = subprocess.Popen(["sleep", "30"], cwd=wt)

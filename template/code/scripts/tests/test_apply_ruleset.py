@@ -4,11 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-_root = Path(__file__).resolve().parents[2]
-for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".claude" / "hooks" / "tests"):
-    if _p.is_dir():
-        sys.path.insert(0, str(_p))
-        break
+# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
+_tests = Path(__file__).resolve().parent
+sys.path.insert(0, str(next(p for a in _tests.parents
+                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
+                            if p.is_dir())))
 from gitsandbox import GitSandbox, source  # noqa: E402
 
 
@@ -16,7 +16,8 @@ class ApplyRuleset(unittest.TestCase):
     def setUp(self):
         self.s = GitSandbox()
         self.addCleanup(self.s.close)
-        self.s.install("scripts/apply-ruleset", ".github/ruleset.json")
+        self.s.install("scripts/apply-ruleset", ".github/ruleset.json",
+                       ".claude/hooks/workflow.py", "docs/agents/triage-labels.md")
 
     def apply(self, *args):
         return self.s.run([self.s.repo / "scripts" / "apply-ruleset", *args])
@@ -49,6 +50,36 @@ class ApplyRuleset(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.writes()[1][:4],
                          ["api", "--method", "PUT", "repos/example/repo/rulesets/42"])
+
+    def labels_created(self):
+        return [c for c in self.s.gh_calls() if c[:2] == ["label", "create"]]
+
+    def test_with_yes_it_creates_every_label_the_triage_doc_names(self):
+        # #9: the labels docs/agents/triage-labels.md tells agents to use
+        out = self.apply("--yes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        created = self.labels_created()
+        self.assertEqual([c[2] for c in created],
+                         ["needs-triage", "needs-info", "ready-for-agent",
+                          "ready-for-human", "wontfix", "spec"])
+        for call in created:
+            self.assertIn("--force", call)
+            self.assertIn("--description", call)
+        self.assertIn("needs-triage", out.stdout)
+
+    def test_without_yes_it_names_the_labels_and_creates_none(self):
+        out = self.apply()
+        self.assertIn("needs-triage", out.stdout)
+        self.assertEqual(self.labels_created(), [])
+
+    def test_the_labels_are_read_from_the_doc(self):
+        self.s.commit("relabel", {"docs/agents/triage-labels.md":
+                                  "| Label | Meaning |\n| --- | --- |\n"
+                                  "| `alpha` | First |\n\nProse `lesson` is no label.\n"})
+        out = self.apply("--yes")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.labels_created(),
+                         [["label", "create", "alpha", "--force", "--description", "First"]])
 
     def test_bad_arguments_change_nothing(self):
         self.assertEqual(self.apply("--force").returncode, 2)

@@ -27,6 +27,7 @@ def make_source(root: Path) -> Path:
     write(t / "core/_seed/CLAUDE.md", "# {{project}}\n\n<!-- starter:begin -->\n<!-- starter:end -->\n\n## Project\n")
     write(t / "core/_fragments/CLAUDE.md", "core rules for {{prefix}}")
     write(t / "core/_fragments/gitignore", ".env")
+    write(t / "core/_fragments/gitattributes", "* text=auto eol=lf")
     write(t / "core/_fragments/settings.json", json.dumps({"permissions": {"allow": ["A"]}}))
     write(t / "core/docs/agents/domain.md", "domain")
     write(t / "core/_tracker/local/docs/agents/issue-tracker.md", "local\n## Branch rules\n")
@@ -149,6 +150,32 @@ class StarterTest(unittest.TestCase):
         self.assertEqual(cfg["ci"], "own")
         self.assertNotIn(".github/workflows/check.yml", cfg["managed"])
 
+    def test_ci_os_is_kept_on_update(self):
+        self.new("--code")
+        self.set_manifest(ci_os=["ubuntu-latest", "windows-latest"])
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        cfg = json.loads((self.proj / ".claude/starter.json").read_text())
+        self.assertEqual(cfg["ci_os"], ["ubuntu-latest", "windows-latest"])
+
+    def test_gitattributes_gets_a_managed_block_and_keeps_the_projects_lines(self):
+        self.new()
+        ga = self.proj / ".gitattributes"
+        self.assertIn("# starter:begin\n* text=auto eol=lf\n# starter:end", ga.read_text())
+        ga.write_text(ga.read_text() + "*.pack export-ignore\n")
+        write(self.src / "template/core/_fragments/gitattributes", "* text=auto eol=lf\n*.sh text")
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        text = ga.read_text()
+        self.assertIn("* text=auto eol=lf\n*.sh text\n# starter:end", text)
+        self.assertIn("*.pack export-ignore", text)
+
+    def test_an_existing_gitattributes_keeps_its_lines_below_the_block(self):
+        self.new()
+        ga = self.proj / ".gitattributes"
+        ga.write_text("*.pack export-ignore\n")  # as an adopted repo might have it
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        self.assertEqual(ga.read_text(), "# starter:begin\n* text=auto eol=lf\n"
+                                         "# starter:end\n*.pack export-ignore\n")
+
     def test_update_expands_a_tilde_in_the_manifest_source(self):
         self.new("--code")
         home = self.tmp / "home"
@@ -166,6 +193,28 @@ class StarterTest(unittest.TestCase):
         write(self.src / "template/code/scripts/tests/__pycache__/t.cpython-310.pyc", "x")
         self.new("--code")
         self.assertFalse((self.proj / "scripts/tests/__pycache__").exists())
+
+
+    def test_update_untracks_bytecode_an_older_template_shipped(self):
+        # #10: older templates shipped .pyc as managed files; test runs rewrote them
+        self.new("--code")
+        git = ["git", "-C", str(self.proj), "-c", "user.name=t", "-c", "user.email=t@e"]
+        pyc = ".claude/hooks/tests/__pycache__/gitsandbox.cpython-310.pyc"
+        write(self.proj / pyc, "bytecode")
+        write(self.proj / "keep.py", "x = 1\n")
+        subprocess.run([*git, "add", "--all", "--force"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "old"], check=True)
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        tracked = subprocess.run([*git, "ls-files"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertNotIn(pyc, tracked)
+        self.assertIn("keep.py", tracked)
+        self.assertTrue((self.proj / pyc).exists())  # untracked, not deleted
+
+    def test_update_outside_git_still_works(self):
+        self.new("--code")
+        subprocess.run(["rm", "-rf", str(self.proj / ".git")], check=True)
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,10 @@
     starter new DIR --project NAME --prefix PX [--code] [--process light|full]
                     [--overlay python|typescript ...] [--tracker local|github]
     starter update  [--root DIR] [--source DIR] [--check]   (manifest source "." = the root itself)
+    starter upgrade [--root DIR] [--process full] [--overlay NAME] [--tracker github]
 
 update --check builds into a throwaway copy of the root, writes nothing to the root,
 and exits 1 naming each path that update would create, change or remove.
-    starter upgrade [--root DIR] [--process full] [--overlay NAME] [--tracker github]
 
 The layer contract lives in claude-starter/CLAUDE.md; this file is its only
 implementation. Managed files are overwritten on every update; owned files
@@ -146,9 +146,19 @@ def source_version(source: Path) -> str:
         return "unknown"
 
 
-def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
-    """seed: 'new' (all seeds, refuse to overwrite), 'absent' (only missing seeds), 'none'."""
-    template = source / "template"
+def is_self_hosted(source: str) -> bool:
+    """A source of SELF is the root being built: its own template/, working tree included."""
+    return source == SELF
+
+
+def source_path(root: Path, source: str) -> Path:
+    return root if is_self_hosted(source) else Path(source).expanduser().resolve()
+
+
+def build(root: Path, cfg: dict, source: str, seed: str) -> dict:
+    """source: SELF or a path, as the manifest stores it.
+    seed: 'new' (all seeds, refuse to overwrite), 'absent' (only missing seeds), 'none'."""
+    template = source_path(root, source) / "template"
     if cfg.get("process") == "full" and cfg["tracker"] != "github":
         raise StarterError("the full process runs on GitHub issues (squash-ticket, hand-backs); add --tracker github")
     layers = layer_dirs(cfg, template)
@@ -221,12 +231,13 @@ def build(root: Path, cfg: dict, source: Path, seed: str) -> dict:
         if r.returncode:
             raise StarterError("scripts/update-skills failed; a skill patch no longer applies (see above)")
 
-    if cfg.get("source") == SELF and source == root:
-        # self-hosted: the root's own tree; no path or version, so the manifest never drifts
+    if is_self_hosted(source):
+        # no path or version, so the manifest never drifts
         cfg = {k: v for k, v in cfg.items() if k != "version"}
         cfg = dict(cfg, source=SELF, managed=sorted(set(managed)))
     else:
-        cfg = dict(cfg, source=str(source), version=source_version(source), managed=sorted(set(managed)))
+        path = source_path(root, source)
+        cfg = dict(cfg, source=str(path), version=source_version(path), managed=sorted(set(managed)))
     (root / MANIFEST).write_text(json.dumps(cfg, indent=2) + "\n")
     return cfg
 
@@ -242,11 +253,9 @@ def untrack_bytecode(root: Path) -> None:
         print(f"starter: untracked {len(pyc)} .pyc file(s); commit the removal")
 
 
-def source_dir(a, cfg: dict, root: Path) -> Path:
-    """--source wins; a manifest source of '.' is the root being updated (its working tree)."""
-    if not a.source and cfg["source"] == SELF:
-        return root
-    return Path(a.source or cfg["source"]).expanduser().resolve()
+def chosen_source(a, cfg: dict) -> str:
+    """--source wins, as an absolute path; otherwise the manifest's source (maybe SELF)."""
+    return str(Path(a.source).expanduser().resolve()) if a.source else cfg["source"]
 
 
 def load(root: Path) -> dict:
@@ -273,7 +282,7 @@ def cmd_new(a) -> dict:
         "starter_repo": a.starter_repo or "",
     }
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-    cfg = build(root, cfg, Path(a.source).resolve(), seed="new")
+    cfg = build(root, cfg, str(Path(a.source).resolve()), seed="new")
     if code and (root / ".githooks").is_dir():
         subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=True)
     return cfg
@@ -282,7 +291,7 @@ def cmd_new(a) -> dict:
 def cmd_update(a) -> dict:
     root = Path(a.root).resolve()
     cfg = load(root)
-    out = build(root, cfg, source_dir(a, cfg, root), seed="none")
+    out = build(root, cfg, chosen_source(a, cfg), seed="none")
     untrack_bytecode(root)
     return out
 
@@ -303,7 +312,7 @@ def is_ignored(rel: str, ignored: set[str]) -> bool:
     return rel in ignored or any("/".join(parts[:i]) + "/" in ignored for i in range(1, len(parts) + 1))
 
 
-def entries(root: Path, ignored: set[str]) -> dict[str, tuple]:
+def committable_contents(root: Path, ignored: set[str]) -> dict[str, tuple]:
     """rel -> what a commit would record: a link's target, or a file's bytes and exec bit."""
     out = {}
     for p, rel in walk(root):
@@ -317,7 +326,14 @@ def entries(root: Path, ignored: set[str]) -> dict[str, tuple]:
     return out
 
 
-def drift(root: Path, cfg: dict, source: Path | None) -> list[str]:
+def git_ignored_in_copy(copy: Path) -> set[str]:
+    """What the copy's (possibly rebuilt) .gitignore ignores; the copy gets a scratch repo."""
+    if subprocess.run(["git", "init", "-q", str(copy)], capture_output=True).returncode:
+        return set()
+    return git_ignored(copy)
+
+
+def drift(root: Path, cfg: dict, source: str) -> list[str]:
     """Run update's build on a copy of root and list what it would create, change or remove."""
     ignored = git_ignored(root)
     with tempfile.TemporaryDirectory(prefix="starter-check-") as tmp:
@@ -329,10 +345,10 @@ def drift(root: Path, cfg: dict, source: Path | None) -> list[str]:
             return [n for n in names if is_ignored(pre + n, ignored)]
 
         shutil.copytree(root, copy, symlinks=True, ignore=skip)
-        # source '.' is the copy itself, so it reads the copy's template/ and stores '.' again
-        build(copy, cfg, source or copy, seed="none")
-        ignored |= git_ignored_after(copy)
-        before, after = entries(root, ignored), entries(copy, ignored)
+        # a SELF source is now the copy itself: it reads the copy's template/ and stores SELF again
+        build(copy, cfg, source, seed="none")
+        ignored |= git_ignored_in_copy(copy)
+        before, after = committable_contents(root, ignored), committable_contents(copy, ignored)
     out = []
     for rel in sorted(before.keys() | after.keys()):
         if rel not in before:
@@ -344,18 +360,10 @@ def drift(root: Path, cfg: dict, source: Path | None) -> list[str]:
     return out
 
 
-def git_ignored_after(copy: Path) -> set[str]:
-    """What the copy's (possibly rebuilt) .gitignore ignores; the copy gets a scratch repo."""
-    if subprocess.run(["git", "init", "-q", str(copy)], capture_output=True).returncode:
-        return set()
-    return git_ignored(copy)
-
-
 def cmd_check(a) -> int:
     root = Path(a.root).resolve()
     cfg = load(root)
-    source = None if not a.source and cfg["source"] == SELF else source_dir(a, cfg, root)
-    lines = drift(root, cfg, source)
+    lines = drift(root, cfg, chosen_source(a, cfg))
     for line in lines:
         print(line)
     if lines:
@@ -380,7 +388,7 @@ def cmd_upgrade(a) -> dict:
             cfg["overlays"].append(o)
     if a.tracker:
         cfg["tracker"] = a.tracker
-    out = build(root, cfg, source_dir(a, cfg, root), seed="absent")
+    out = build(root, cfg, chosen_source(a, cfg), seed="absent")
     untrack_bytecode(root)
     if "code" in out["layers"] and (root / ".githooks").is_dir():
         subprocess.run(["git", "-C", str(root), "config", "core.hooksPath", ".githooks"], check=False)

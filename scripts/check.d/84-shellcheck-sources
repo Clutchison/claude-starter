@@ -2,6 +2,7 @@
 # Shellcheck on the shell scripts under template/ and user/ (a sh, bash or dash #!), except
 # the vendored skills (.agents). The managed 15-shellcheck covers the root scripts/ and
 # .githooks/; this covers the sources, including layers the Starter does not install.
+# Same shellcheck lookup as 15-shellcheck (PATH, else pinned via uvx, else an install hint).
 files=$(find template user -path '*/.agents' -prune -o -type f -print | sort | while read -r f; do
 	head -n 1 "$f" | grep -qE '^#! *(/usr/bin/env +|/bin/|/usr/bin/)(ba|da)?sh( |$)' && echo "$f"
 done)
@@ -10,9 +11,12 @@ done)
 pinned="uvx --from shellcheck-py==0.10.0.1 shellcheck"
 if command -v shellcheck >/dev/null 2>&1; then
 	set -- shellcheck
-else
+elif command -v uvx >/dev/null 2>&1 && $pinned --version >/dev/null 2>&1; then
 	# shellcheck disable=SC2086 # split into words on purpose
 	set -- $pinned
+else
+	echo "shellcheck is not installed: install it (apt install shellcheck, brew install shellcheck) or uv (https://docs.astral.sh/uv/)" >&2
+	exit 1
 fi
 # shellcheck disable=SC2086 # one file per word; script paths have no spaces
 "$@" $files

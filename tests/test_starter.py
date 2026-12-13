@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STARTER_BIN = HERE.parent / "bin" / "starter"
-loader = importlib.machinery.SourceFileLoader("starter", str(HERE.parent / "bin" / "starter"))
+loader = importlib.machinery.SourceFileLoader("starter", str(STARTER_BIN))
 spec = importlib.util.spec_from_loader("starter", loader)
 starter = importlib.util.module_from_spec(spec)
 loader.exec_module(starter)
@@ -197,7 +197,6 @@ class StarterTest(unittest.TestCase):
         self.new("--code")
         self.assertFalse((self.proj / "scripts/tests/__pycache__").exists())
 
-
     def test_update_untracks_bytecode_an_older_template_shipped(self):
         # #10: older templates shipped .pyc as managed files; test runs rewrote them
         self.new("--code")
@@ -294,7 +293,6 @@ class StarterTest(unittest.TestCase):
         self.assertEqual(cfg["source"], str(self.src.resolve()))
         self.assertIn("version", cfg)
 
-
     # ---------- update --check: report drift, write nothing ----------
 
     def snapshot(self, root=None):
@@ -315,9 +313,10 @@ class StarterTest(unittest.TestCase):
                     out[str(p.relative_to(root))] = ("dir", st.st_mode)
         return out
 
-    def check(self, root=None, *extra):
+    def check(self, *, root=None, source=None):
         """Run update --check and assert it left the root exactly as it was."""
         root = root or self.proj
+        extra = ["--source", str(source)] if source else []
         before = self.snapshot(root)
         r = self.run_starter("update", "--check", "--root", str(root), *extra, cwd=self.tmp)
         self.assertEqual(self.snapshot(root), before, "update --check wrote into the root")
@@ -335,12 +334,10 @@ class StarterTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("would", r.stdout)
 
-
     def test_check_fails_and_names_a_hand_edited_managed_copy(self):
         self.new("--code")
         write(self.proj / "docs/agents/domain.md", "edited by hand")
         self.assert_drift(self.check(), "would change: docs/agents/domain.md")
-
 
     def test_check_fails_and_names_the_copy_a_changed_template_file_would_change(self):
         self.new("--code")
@@ -415,8 +412,16 @@ class StarterTest(unittest.TestCase):
         self.new("--code")
         other = make_source(self.tmp / "other")
         write(other / "template/core/docs/agents/domain.md", "domain from the other source")
-        self.assertEqual(self.check(self.proj, "--source", str(self.src)).returncode, 0)
-        self.assert_drift(self.check(self.proj, "--source", str(other)), "would change: docs/agents/domain.md")
+        self.assertEqual(self.check(source=self.src).returncode, 0)
+        self.assert_drift(self.check(source=other), "would change: docs/agents/domain.md")
+
+    def test_check_with_an_absolute_source_path_in_the_manifest(self):
+        self.new("--code")
+        self.assertEqual(self.manifest()["source"], str(self.src.resolve()))
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        write(self.src / "template/core/docs/agents/domain.md", "domain changed at the source")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
 
 
 if __name__ == "__main__":

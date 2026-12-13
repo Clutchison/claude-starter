@@ -1,13 +1,16 @@
-# Why: Spec runs share a notes dir, review each ticket before it lands (findings to the same implementer), land tickets only via scripts/squash-ticket (which closes them after green CI), keep the final review to cross-ticket issues, never merge into main without the user (scripts/merge-pr), and notify at the end.
-# Origin: swantisserie d1398ba, e5499d0, 5593111, 37a6d13, 04ecb6b; user decisions on squash-ticket and merge-pr (ADR 0003).
+# Why: Spec runs share a notes dir, review each ticket before it lands (findings to the same implementer), land tickets only via scripts/squash-ticket (which closes them after green CI), keep the final review to cross-ticket issues, never merge into main without the user (scripts/merge-pr), and notify at the end. Stop on a non-full project, since squash-ticket and spec-workflow.md come only with the full process.
+# Origin: swantisserie d1398ba, e5499d0, 5593111, 37a6d13, 04ecb6b; user decisions on squash-ticket and merge-pr (ADR 0003); over-notes spec #1 (claude-starter#4).
 
 diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-spec/SKILL.md
-index 73d36c2..36e6c84 100644
+index 73d36c2..c2c77a5 100644
 --- a/.agents/skills/implement-spec/SKILL.md
 +++ b/.agents/skills/implement-spec/SKILL.md
-@@ -22,21 +22,31 @@ Communication to and from subagents should be sparse. Communicate primarily thro
+@@ -20,23 +20,33 @@ Communication to and from subagents should be sparse. Communicate primarily thro
  
- 1. Read the spec and tickets to understand the task graph.
+ ## Steps
+ 
+-1. Read the spec and tickets to understand the task graph.
++1. Read `process` in `.claude/starter.json`. Unless it is `full`, stop before starting anything: step 5 lands tickets with `scripts/squash-ticket` and follows `docs/agents/spec-workflow.md`, and both come only with the full process. Tell the user to run `bin/starter upgrade --process full` from the starter checkout (`source` in the same file), or to build the tickets one at a time with `/implement`. Otherwise, read the spec and tickets to understand the task graph.
  
 -2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 +2. Create a **notes directory** outside the repo, readable and writable by every subagent. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation - and save its markdown notes there. This lets **implementer subagents** focus on implementation rather than exploration.

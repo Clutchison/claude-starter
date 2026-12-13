@@ -52,7 +52,7 @@ Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 ## Building a ticket
 
 - **The orchestrator points each implementer at [`implementer-brief.md`](implementer-brief.md)** with its slots filled, rather than writing a brief of its own.
-  - **Before starting the next implementer, read the earlier hand-backs' notes for later tickets** and fill `<helpers>` with each new shared helper or constant, by path. A helper is reused only by an implementer told it exists.
+  - **Before starting the next implementer, read the earlier hand-backs' notes for later tickets** and fill `<helpers>` with each new shared helper or constant, by path. A helper is reused only by an implementer told it exists. Name only importable helpers (a test-support module or a production module), never one inside a test file: it can be reused only by copying it or importing from the test, and pointing an implementer at it invites both.
 - **Test seams come from the ticket.** Tests drive the real code through the seam the ticket names and assert what the outside sees.
   - **A test's expected value comes from the spec, a cited document or a literal, never from the code under test** (no calling the function to compute what it should return). A test whose expected value the code computes passes by construction.
   - **A new invariant test is shown red once** by breaking the code it guards, and the hand-back names that break. A test never seen red may test nothing.

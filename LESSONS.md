@@ -172,6 +172,19 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#11; starter #39.
 - **Enforced:** typescript `check.d/53-pnpm-only` (workflows and `package.json` `scripts`); elsewhere (docs, shell scripts): typescript `CLAUDE.md` fragment, doc only.
 
+### TypeScript: test code two test files share lives once in `src/test-support/`; never copy it, never import from a test file
+- **Why:** a "never copy test helpers" rule in the standards file did not stop it: reviewers found copied fixtures, fakes and setup in six of eight ticket reviews of one spec, each costing a review round. A helper inside a test file can be reused only by copying it or importing from the test, so an orchestrator pointing an implementer at one (`<helpers>`) invites both.
+- **Calibration** (bean-gpt#44), for a project tuning `min_tokens` in `.claude/checks/test-copies.json`:
+  - Plain jscpd over whole test files can't tell copies from idiom (the largest clones on the clean base were import lists and a describe/temp-folder/`beforeEach` idiom), so the step blanks imports, `export … from` re-exports and every `it`/`test`/`before…`/`after…` call, and compares module scope and `describe` bodies.
+  - The band is thin: at `--min-lines 4` only `--min-tokens` 21 and 22 caught both copy tips (23 and 24 tokens) and passed the base (largest copy 20); 22 is the default.
+  - Move shared setup into `src/test-support/` before tuning, then recalibrate on your own tips, running the step at each candidate value: jscpd splits clones differently at each `--min-tokens`, so one low run doesn't predict a higher one.
+  - jscpd 5's `--min-lines N` reports a clone only when it spans more than N lines.
+  - Limits: a copy adapted rather than copied (one of three tips, missed above 16 tokens) and a copy inside a test body are missed. It is a habit guard, not a proof.
+  - On Windows jscpd names files with a `\\?\` prefix, so its paths are matched by their end.
+  - It runs as `pnpm exec jscpd`, never npx (`53-pnpm-only`).
+- **Origin:** Clutchison/bean-gpt#31 review item 12 (copied window setup, copied credit-refusal fixtures), also #33, #34, #38; retro of bean-gpt spec #31, filed as Clutchison/bean-gpt#40 through #50; calibration Clutchison/bean-gpt#44; starter #65.
+- **Enforced:** typescript `check.d/59-test-copies` (cross-file copies by jscpd, imports of `.test`/`.spec` modules; threshold and allow list in the owned `.claude/checks/test-copies.json`) and its tests in typescript `scripts/tests/test_pnpm_checks.py`; `jscpd` in the typescript seed `package.json`; importable helpers only: the `<helpers>` slot in `implementer-brief.md` and **Building a ticket** in `implementing.md`, doc only.
+
 ### A managed check step's header describes what it covers, not the files it happens to run
 - **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
 - **Origin:** over-notes spec #14 (#15); starter #13.

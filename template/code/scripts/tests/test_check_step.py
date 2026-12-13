@@ -26,13 +26,13 @@ class ReadSettings(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "made-up.json").write_text(json.dumps(values), encoding="utf-8")
 
-    def read(self):
-        return read_settings("made-up", DEFAULTS, root=self.root)
+    def read(self, defaults=DEFAULTS):
+        return read_settings("made-up", defaults, root=self.root)
 
-    def assertExits2(self, *where):
+    def assertExits2(self, *where, defaults=DEFAULTS):
         err = StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as exited:
-            self.read()
+            self.read(defaults)
         self.assertEqual(exited.exception.code, 2)
         for w in [".claude/checks/made-up.json", *where]:
             self.assertIn(w, err.getvalue())
@@ -47,6 +47,18 @@ class ReadSettings(unittest.TestCase):
     def test_an_allow_entry_with_other_keys_is_read(self):
         self.settings({"allow": [{"value": " a  b ", "reason": "why", "until": "v2"}]})
         self.assertEqual(allowed(self.read()), {"a b"})
+
+    # Review of #65, 5: a whole-number default takes only a whole number.
+    def test_a_whole_number_default_rejects_a_fraction_and_true(self):
+        for value in (22.5, True):
+            with self.subTest(value=value):
+                self.settings({"limit": value})
+                self.assertExits2('"limit" must be a whole number', defaults={"limit": 22})
+
+    def test_a_fractional_default_takes_any_number(self):
+        for value in (1, 0.25):
+            self.settings({"ratio": value})
+            self.assertEqual(self.read({"ratio": 0.5})["ratio"], value)
 
     def test_an_absent_file_gives_the_defaults_and_its_path(self):
         settings = self.read()

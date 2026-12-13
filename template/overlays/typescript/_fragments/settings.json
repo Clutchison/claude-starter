@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Bash(pnpm exec jscpd:*)",
       "Bash(pnpm exec oxlint:*)",
       "Bash(pnpm exec prettier:*)",
       "Bash(pnpm exec tsc:*)",

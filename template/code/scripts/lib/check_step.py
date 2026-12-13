@@ -50,8 +50,16 @@ def json_kind(value):
     """The JSON name of value's type, for a failure message."""
     if isinstance(value, bool):
         return "true or false"
-    return {str: "a string", int: "a number", float: "a number", list: "a list",
+    return {str: "a string", int: "a whole number", float: "a number", list: "a list",
             dict: "an object"}.get(type(value), "null")
+
+
+def fits(value, want):
+    """Whether value is of the JSON kind of the default want: the same kind, or
+    any number where want is a fraction (a whole-number default takes only a
+    whole number)."""
+    kind = json_kind(value)
+    return kind == json_kind(want) or kind == "a whole number" and isinstance(want, float)
 
 
 def read_settings(step, defaults, root=None):
@@ -60,7 +68,8 @@ def read_settings(step, defaults, root=None):
     and each key's default when the file leaves it out.
 
     Exits 2, naming the file, when it isn't UTF-8 JSON holding one object, a
-    key is not in `defaults`, a value's type differs from its default's, or a
+    key is not in `defaults`, a value's type differs from its default's (a
+    whole-number default takes only a whole number), or a
     list's item differs in type from the first item of its default (a default
     empty list leaves its items to the step). When `defaults` has "allow",
     each of its entries must be an object with a string "value" and a string
@@ -88,12 +97,12 @@ def read_settings(step, defaults, root=None):
             fail_settings(path, f'unknown key "{key}"; the keys are '
                                 + ", ".join(f'"{k}"' for k in defaults))
         want = defaults[key]
-        if json_kind(value) != json_kind(want):
+        if not fits(value, want):
             fail_settings(path, f'"{key}" must be {json_kind(want)},'
                                 f" not {json_kind(value)}")
         if isinstance(want, list) and want:
             for item in value:
-                if json_kind(item) != json_kind(want[0]):
+                if not fits(item, want[0]):
                     fail_settings(path, f'"{key}" must list only items like'
                                         f" {json.dumps(want[0])}, {json_kind(want[0])};"
                                         f" it holds {json.dumps(item)}, {json_kind(item)}")

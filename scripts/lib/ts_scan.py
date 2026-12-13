@@ -25,7 +25,8 @@ def skip_string(text, i):
     return i + 1
 
 
-def _blank(part):
+def blank(part):
+    """part with every character but a newline turned to a space."""
     return re.sub(r"[^\n]", " ", part)
 
 
@@ -39,12 +40,12 @@ def _scan(text, strings):
             end = skip_string(text, i)
             part = text[i:end]
             if strings and len(part) >= 2:
-                part = part[0] + _blank(part[1:-1]) + part[-1]
+                part = part[0] + blank(part[1:-1]) + part[-1]
             out.append(part)
         elif pair in ("//", "/*"):
             close = text.find("\n" if pair == "//" else "*/", i + 2)
             end = len(text) if close < 0 else close + (0 if pair == "//" else 2)
-            out.append(_blank(text[i:end]))
+            out.append(blank(text[i:end]))
         else:
             end = i + 1
             out.append(c)
@@ -92,6 +93,25 @@ def test_call(names):
                       r"\s*(?P<open>[(`])")
 
 
+FOLLOW = re.compile(r"\s*\(")
+
+
+def skip_call(text, i):
+    """text[i] opens a call's arguments, a `(` or a tagged template's backtick;
+    return the index just past them."""
+    return skip_string(text, i) if text[i] == "`" else skip_parens(text, i)
+
+
+def call_end(text, m):
+    """The index just past the call that `m`, a test_call() match in text, opens,
+    with every call chained on it: `it.skipIf(c)(title, fn)`, `it.each([...])(…)`,
+    `it.each`…`(…)`."""
+    i = skip_call(text, m.start("open"))
+    while follow := FOLLOW.match(text, i):
+        i = skip_parens(text, follow.end() - 1)
+    return i
+
+
 CALL = test_call(["it", "test", "describe"])
 TABLE = re.compile(r"\.\s*(?:each|for)$")
 
@@ -107,8 +127,8 @@ def titles(text):
         i = m.end()
         if TABLE.search(m.group("chain")):
             # .each([...])(title) or the tagged template .each`...`(title)
-            i = skip_string(text, i - 1) if text[i - 1] == "`" else skip_parens(text, i - 1)
-            follow = re.compile(r"\s*\(").match(text, i)
+            i = skip_call(text, m.start("open"))
+            follow = FOLLOW.match(text, i)
             if not follow:
                 continue
             i = follow.end()

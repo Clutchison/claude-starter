@@ -71,6 +71,16 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.access(proj / "scripts/check.d" / step, os.X_OK), step)
         pkg = json.loads((proj / "package.json").read_text())
         self.assertRegex(pkg.get("packageManager", ""), r"^pnpm@\d+\.\d+\.\d+$")
+        # #65: the test-copies step, jscpd, and its owned settings with the defaults
+        self.assertTrue(os.access(proj / "scripts/check.d/59-test-copies", os.X_OK))
+        self.assertIn("jscpd", pkg["devDependencies"])
+        settings = json.loads((proj / ".claude/checks/test-copies.json").read_text())
+        self.assertEqual(settings, {"min_tokens": 22, "allow": []})
+        manifest = json.loads((proj / ".claude/starter.json").read_text())
+        self.assertNotIn(".claude/checks/test-copies.json", manifest["managed"])
+        self.assertIn("scripts/check.d/59-test-copies", manifest["managed"])
+        allow = json.loads((proj / ".claude/settings.json").read_text())["permissions"]["allow"]
+        self.assertIn("Bash(pnpm exec jscpd:*)", allow)
 
     def test_core_only_project_is_docs_and_skills(self):
         proj = self.new()

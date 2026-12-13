@@ -7,7 +7,7 @@ Slots:
 - `<ticket>`: the ticket being built.
 - `<spec>`: its spec, whose spec branch is `<PREFIX>-<spec>`.
 - `<worktree>`: `.claude/worktrees/<PREFIX>-<ticket>`, on branch `<PREFIX>-<ticket>`.
-- `<helpers>`: shared helpers and constants earlier tickets added, by path, or "none".
+- `<helpers>`: shared helpers and constants earlier tickets added, by path, or "none". Only importable ones: a test-support module or a production module, never a helper that lives inside a test file, which can be reused only by copying it or importing from the test.
 - `<squash order>`: the spec's squash order and this ticket's predecessor, or "none".
 - `<evidence tool>`: the project's tool that stores screenshots and other files durably and prints links to them (for example `scripts/attach-evidence`), or "none".
 

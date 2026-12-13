@@ -75,7 +75,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### Put the single drifting word on the _Avoid_ line; name an external literal you cannot rename as an exception
 - **Why:** _Avoid_ lines held phrases, so the one word that drifted ("asleep" for a defined state) passed; and a word that is also an API's field could only be avoided by leaving it off the list.
 - **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
-- **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0012 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
+- **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
 
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.

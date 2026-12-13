@@ -1,0 +1,5 @@
+# Directories of build output this project regenerates, one name per line.
+# scripts/squash-ticket and the catch-up treat an ignored path with a part named
+# here as safe to delete, like the built-in list in .claude/hooks/workflow.py
+# (node_modules, .venv, dist, build, coverage, ...). A name here counts only
+# where git ignores it, so add it to .gitignore too.

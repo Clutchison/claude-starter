@@ -22,7 +22,10 @@ In order it:
    again; only GitHub saying CLOSED is taken as closed. CLOSED or conflicting with
    main: exit 1, nothing changed locally; not merged in time: exit 3, run it again;
 5. once MERGED, catches up as the SessionStart hook does (workflow.catch_up): fetch,
-   fast-forward main when safe, prune finished worktrees.
+   fast-forward main when safe, prune finished worktrees;
+6. when main moved, sets the main checkout up again (workflow.set_up(): scripts/setup),
+   so dependencies the PR added are installed there. A failed setup exits 1, saying
+   what to run by hand; the PR stays merged.
 
 It is safe to run again after a timeout or an interrupted run: every step is
 idempotent. A Bash tool call is capped at 10 minutes, so the default wait (540s) fits
@@ -175,9 +178,18 @@ class Merger:
         if self.opts.no_wait:
             say(f"PR #{self.n}: not catching up (--no-wait)")
             return 0
+        before = self.main_tip()
         for line in workflow.catch_up(self.here, CATCH_UP_SECONDS):
             say(f"catch-up: {line}")
+        if self.main_tip() != before and not workflow.set_up(self.main, say):
+            raise Stop(f"PR #{self.n} merged and {MAIN} is fast-forwarded, but "
+                       f"scripts/setup failed in {self.main}: fix it, then run "
+                       f"scripts/setup there by hand")
         return 0
+
+    def main_tip(self):
+        return workflow.git(self.main, "rev-parse", "--verify", "--quiet",
+                            f"refs/heads/{MAIN}")[1].strip()
 
 
 def parse(argv):

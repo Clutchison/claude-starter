@@ -3,7 +3,10 @@
 
     starter new DIR --project NAME --prefix PX [--code] [--process light|full]
                     [--overlay python|typescript ...] [--tracker local|github]
-    starter update  [--root DIR] [--source DIR]   (manifest source "." = the root itself)
+    starter update  [--root DIR] [--source DIR] [--check]   (manifest source "." = the root itself)
+
+update --check builds into a throwaway copy of the root, writes nothing to the root,
+and exits 1 naming each path that update would create, change or remove.
     starter upgrade [--root DIR] [--process full] [--overlay NAME] [--tracker github]
 
 The layer contract lives in claude-starter/CLAUDE.md; this file is its only
@@ -18,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 STARTER = Path(__file__).resolve().parent.parent
@@ -283,6 +287,84 @@ def cmd_update(a) -> dict:
     return out
 
 
+# ---------- update --check ----------
+
+def git_ignored(root: Path) -> set[str]:
+    """Paths (dirs end in '/') that root's .gitignore ignores, plus .git. Without git, only .git."""
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored",
+                        "--exclude-standard", "--directory"], capture_output=True, text=True,
+                       env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent)))
+    found = {p for p in r.stdout.split("\0") if p} if r.returncode == 0 else set()
+    return found | {".git/"}
+
+
+def is_ignored(rel: str, ignored: set[str]) -> bool:
+    parts = rel.split("/")
+    return rel in ignored or any("/".join(parts[:i]) + "/" in ignored for i in range(1, len(parts) + 1))
+
+
+def entries(root: Path, ignored: set[str]) -> dict[str, tuple]:
+    """rel -> what a commit would record: a link's target, or a file's bytes and exec bit."""
+    out = {}
+    for p, rel in walk(root):
+        r = rel.as_posix()
+        if is_ignored(r, ignored):
+            continue
+        if p.is_symlink():
+            out[r] = ("link", os.readlink(p))
+        else:
+            out[r] = ("file", p.read_bytes(), bool(p.stat().st_mode & 0o111))
+    return out
+
+
+def drift(root: Path, cfg: dict, source: Path | None) -> list[str]:
+    """Run update's build on a copy of root and list what it would create, change or remove."""
+    ignored = git_ignored(root)
+    with tempfile.TemporaryDirectory(prefix="starter-check-") as tmp:
+        copy = Path(tmp) / root.name
+
+        def skip(d, names):
+            rel = Path(d).relative_to(root).as_posix()
+            pre = "" if rel == "." else rel + "/"
+            return [n for n in names if is_ignored(pre + n, ignored)]
+
+        shutil.copytree(root, copy, symlinks=True, ignore=skip)
+        # source '.' is the copy itself, so it reads the copy's template/ and stores '.' again
+        build(copy, cfg, source or copy, seed="none")
+        ignored |= git_ignored_after(copy)
+        before, after = entries(root, ignored), entries(copy, ignored)
+    out = []
+    for rel in sorted(before.keys() | after.keys()):
+        if rel not in before:
+            out.append(f"would create: {rel}")
+        elif rel not in after:
+            out.append(f"would remove: {rel}")
+        elif before[rel] != after[rel]:
+            out.append(f"would change: {rel}")
+    return out
+
+
+def git_ignored_after(copy: Path) -> set[str]:
+    """What the copy's (possibly rebuilt) .gitignore ignores; the copy gets a scratch repo."""
+    if subprocess.run(["git", "init", "-q", str(copy)], capture_output=True).returncode:
+        return set()
+    return git_ignored(copy)
+
+
+def cmd_check(a) -> int:
+    root = Path(a.root).resolve()
+    cfg = load(root)
+    source = None if not a.source and cfg["source"] == SELF else source_dir(a, cfg, root)
+    lines = drift(root, cfg, source)
+    for line in lines:
+        print(line)
+    if lines:
+        print(f"starter: {root} is out of sync with its template: run bin/starter update", file=sys.stderr)
+        return 1
+    print("starter: update --check: in sync")
+    return 0
+
+
 def cmd_upgrade(a) -> dict:
     root = Path(a.root).resolve()
     cfg = load(root)
@@ -324,6 +406,8 @@ def main(argv=None) -> int:
     u = sub.add_parser("update")
     u.add_argument("--root", default=".")
     u.add_argument("--source")
+    u.add_argument("--check", action="store_true",
+                   help="write nothing; exit 1 naming each path update would change")
 
     g = sub.add_parser("upgrade")
     g.add_argument("--root", default=".")
@@ -334,6 +418,8 @@ def main(argv=None) -> int:
 
     a = p.parse_args(argv)
     try:
+        if a.cmd == "update" and a.check:
+            return cmd_check(a)
         cfg = {"new": cmd_new, "update": cmd_update, "upgrade": cmd_upgrade}[a.cmd](a)
     except StarterError as e:
         print(f"starter: {e}", file=sys.stderr)

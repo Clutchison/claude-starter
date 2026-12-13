@@ -295,5 +295,129 @@ class StarterTest(unittest.TestCase):
         self.assertIn("version", cfg)
 
 
+    # ---------- update --check: report drift, write nothing ----------
+
+    def snapshot(self, root=None):
+        """Every entry under the root but .git: kind, bytes or link target, mode, mtime."""
+        root = root or self.proj
+        out = {}
+        for dirpath, dirnames, filenames in os.walk(root):
+            if ".git" in dirnames:
+                dirnames.remove(".git")
+            for name in dirnames + filenames:
+                p = Path(dirpath) / name
+                st = p.lstat()
+                if p.is_symlink():
+                    out[str(p.relative_to(root))] = ("link", os.readlink(p))
+                elif p.is_file():
+                    out[str(p.relative_to(root))] = ("file", p.read_bytes(), st.st_mode, st.st_mtime_ns)
+                else:
+                    out[str(p.relative_to(root))] = ("dir", st.st_mode)
+        return out
+
+    def check(self, root=None, *extra):
+        """Run update --check and assert it left the root exactly as it was."""
+        root = root or self.proj
+        before = self.snapshot(root)
+        r = self.run_starter("update", "--check", "--root", str(root), *extra, cwd=self.tmp)
+        self.assertEqual(self.snapshot(root), before, "update --check wrote into the root")
+        return r
+
+    def assert_drift(self, r, *paths):
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        for path in paths:
+            self.assertIn(path, r.stdout)
+
+    def test_check_passes_and_writes_nothing_on_a_tree_update_just_produced(self):
+        self.new("--code")
+        self.assertEqual(starter.main(["update", "--root", str(self.proj)]), 0)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("would", r.stdout)
+
+
+    def test_check_fails_and_names_a_hand_edited_managed_copy(self):
+        self.new("--code")
+        write(self.proj / "docs/agents/domain.md", "edited by hand")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+
+    def test_check_fails_and_names_the_copy_a_changed_template_file_would_change(self):
+        self.new("--code")
+        write(self.src / "template/core/docs/agents/domain.md", "domain v2")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+    def test_check_fails_and_names_a_file_the_template_would_add(self):
+        self.new("--code")
+        write(self.src / "template/code/scripts/new-tool", "#!/bin/sh\n", 0o755)
+        self.assert_drift(self.check(), "would create: scripts/new-tool")
+
+    def test_check_fails_and_names_a_managed_file_dropped_from_the_template(self):
+        write(self.src / "template/code/scripts/old-tool", "x")
+        self.new("--code")
+        (self.src / "template/code/scripts/old-tool").unlink()
+        self.assert_drift(self.check(), "would remove: scripts/old-tool")
+
+    def test_check_fails_on_a_changed_exec_bit(self):
+        self.new("--code")
+        (self.proj / "scripts/check").chmod(0o644)
+        self.assert_drift(self.check(), "would change: scripts/check")
+
+    def test_check_fails_on_an_edit_inside_the_claude_md_block_and_passes_outside(self):
+        self.new("--code")
+        claude = self.proj / "CLAUDE.md"
+        original = claude.read_text()
+        claude.write_text(original + "owned notes\n")
+        self.assertEqual(self.check().returncode, 0)
+        claude.write_text(original.replace("code rules", "code rules, edited"))
+        self.assert_drift(self.check(), "would change: CLAUDE.md")
+
+    def test_check_fails_on_an_edit_inside_the_gitignore_block_and_passes_outside(self):
+        self.new("--code")
+        gi = self.proj / ".gitignore"
+        original = gi.read_text()
+        gi.write_text(original + "build/\n")
+        self.assertEqual(self.check().returncode, 0)
+        gi.write_text(original.replace(".env", ".env\n.cache"))
+        self.assert_drift(self.check(), "would change: .gitignore")
+
+    def test_check_fails_on_a_hand_edited_settings_json(self):
+        self.new("--code")
+        write(self.proj / ".claude/settings.json", "{}\n")
+        self.assert_drift(self.check(), "would change: .claude/settings.json")
+
+    def test_check_fails_on_a_hand_edit_to_a_patched_skill(self):
+        # the project's own update-skills patches the pristine copy, as the real one does
+        write(self.src / "template/core/scripts/update-skills",
+              '#!/bin/sh\nprintf "\\npatched\\n" >> "$2/.agents/skills/tdd/SKILL.md"\n', 0o755)
+        self.new("--code")
+        skill = self.proj / ".agents/skills/tdd/SKILL.md"
+        self.assertEqual(skill.read_text(), "tdd\npatched\n")
+        self.assertEqual(self.check().returncode, 0)
+        skill.write_text("tdd\npatched\nand a hand edit\n")
+        self.assert_drift(self.check(), "would change: .agents/skills/tdd/SKILL.md")
+
+    def test_check_ignores_what_gitignore_ignores(self):
+        self.new("--code")
+        write(self.proj / ".env", "SECRET=1")
+        write(self.proj / ".claude/worktrees/w/docs/agents/domain.md", "another worktree")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_check_with_source_dot_reads_the_roots_own_template(self):
+        self.self_hosted()
+        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        write(self.proj / "template/core/docs/agents/domain.md", "uncommitted template edit")
+        self.assert_drift(self.check(), "would change: docs/agents/domain.md")
+
+    def test_check_with_a_source_path_given_on_the_command_line(self):
+        self.new("--code")
+        other = make_source(self.tmp / "other")
+        write(other / "template/core/docs/agents/domain.md", "domain from the other source")
+        self.assertEqual(self.check(self.proj, "--source", str(self.src)).returncode, 0)
+        self.assert_drift(self.check(self.proj, "--source", str(other)), "would change: docs/agents/domain.md")
+
+
 if __name__ == "__main__":
     unittest.main()

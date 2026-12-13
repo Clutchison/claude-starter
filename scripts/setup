@@ -1,0 +1,26 @@
+#!/bin/sh
+# Installs dependencies: runs every executable in scripts/setup.d in name order and
+# stops at the first that fails. CI runs it before scripts/check, and so must every
+# fresh worktree (a worktree without setup silently tests the main checkout's build).
+#
+#   scripts/setup
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+
+root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+cd "$root" || exit 1
+
+for step in scripts/setup.d/*; do
+	[ -e "$step" ] || continue # an empty or missing dir leaves the glob unexpanded
+	name=${step##*/}
+	if [ ! -f "$step" ] || [ ! -x "$step" ]; then
+		echo "setup FAILED: $name is not an executable file" >&2
+		exit 1
+	fi
+	echo "==> $name"
+	if ! "$step"; then
+		echo "setup FAILED: $name" >&2
+		exit 1
+	fi
+done
+echo "setup done"

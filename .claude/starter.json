@@ -36,6 +36,8 @@
     ".claude/skill-patches/0011-retro-standards.patch",
     ".claude/skill-patches/0012-pr-evidence-pasted-from-real-run.patch",
     ".claude/skill-patches/0013-domain-modeling-avoid-single-words.patch",
+    ".claude/skill-patches/0014-to-tickets-paths-pointer.patch",
+    ".claude/skill-patches/0015-tdd-ticket-seams-pointer.patch",
     ".claude/skills/ask-matt",
     ".claude/skills/chief-of-staff",
     ".claude/skills/claude-handoff",

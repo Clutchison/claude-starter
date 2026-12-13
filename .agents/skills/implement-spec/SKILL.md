@@ -24,7 +24,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 2. Create a **notes directory** outside the repo, readable and writable by every subagent. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation - and save its markdown notes there. This lets **implementer subagents** focus on implementation rather than exploration.
 
-3. Start the integration branch (the spec branch) as `docs/agents/issue-tracker.md` → `## Branch rules` says. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
+3. Start the integration branch (the spec branch) as `docs/agents/issue-tracker.md` → `## Branch rules` says. When to open its draft PR: step 2 (**Start**) in `docs/agents/spec-workflow.md`.
 
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
@@ -39,11 +39,11 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
    Pass `effort: medium` to the implementer of a small ticket (one area of the code, no schema change); other implementers run at their usual effort.
 
-5. Once an **implementer subagent** completes, review its branch against the integration branch by calling the Skill tool with `code-review`, while other implementers keep working. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`, which waits for green CI and closes the ticket; don't merge tickets any other way. If the wait would block you, hand the run to a background subagent with `effort: low`.
+5. Once an **implementer subagent** completes, review its branch against the integration branch by calling the Skill tool with `code-review`, while other implementers keep working. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Who runs it: **Squashing into the spec branch** in `docs/agents/implementing.md`.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 
-7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch, limited to what spans tickets (each ticket was reviewed in step 5): the spec as a whole, and duplication or naming that differs between tickets. Fix all issues raised by the code review in a single fresh **implementer subagent**.
+7. Once all tickets are complete, review the spec and fix the findings as **Review before the PR to `main`** in `docs/agents/implementing.md` says.
 
 8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch. Only the user authorises merging the spec into main: never merge it unasked and never pass the merge to a subagent. When the user authorises it, merge with `scripts/merge-pr`.
 

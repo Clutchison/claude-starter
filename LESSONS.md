@@ -169,6 +169,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** spec #54 (claude-starter#55).
 - **Enforced:** core `update-skills --pristine` (fetch and record only; refused with `--from` or `--check` and on a tree with a patch applied; replaces nothing when a locked skill is missing upstream), tested in `tests/test_update_skills.py` (`Pristine`); `check.d/83-self-hosted-in-sync`; `check.d/20-skill-patches`. The bump steps: this repo's `CLAUDE.md` → Working here.
 
+### A vendored skill that contradicts our process gets a pointer patch, not a restatement
+- **Why:** `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
+- **Origin:** spec #54 (claude-starter#58).
+- **Enforced:** code `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply, not that each pointer names the right doc and heading; `check.d/83-self-hosted-in-sync`. Pointer targets are checked at review.
+
 ### Code review has three axes: Standards, Spec, Correctness; the Spec axis reads the spec issue's comments
 - **Origin:** issue_hud `31a4533` (#55), `5bc290d` (#226, retro of spec #175); poker-coach `002a053`.
 - **Enforced:** core skill patch `code-review`.

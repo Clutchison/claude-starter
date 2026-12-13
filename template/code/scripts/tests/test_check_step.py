@@ -11,7 +11,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from check_step import allowed, read_settings  # noqa: E402
+import subprocess  # noqa: E402
+
+from check_step import allowed, read_settings, tracked  # noqa: E402
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -64,6 +66,35 @@ class ReadSettings(unittest.TestCase):
         settings = self.read()
         self.assertEqual(settings, DEFAULTS)
         self.assertEqual(settings.path, ".claude/checks/made-up.json")
+
+
+
+class Tracked(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.root)
+
+    def test_it_lists_tracked_files_from_root_under_the_pathspec(self):
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+        for rel in ["a.md", "sub/b.md", "sub/c.txt", "loose.md"]:
+            (self.root / rel).parent.mkdir(exist_ok=True)
+            (self.root / rel).write_text("x\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "a.md", "sub"], check=True)
+        self.assertEqual(sorted(tracked(self.root)), ["a.md", "sub/b.md", "sub/c.txt"])
+        self.assertEqual(tracked(self.root, ".", ":(exclude)sub/c.txt"), ["a.md", "sub/b.md"])
+        self.assertEqual(sorted(tracked(self.root, untracked=True)),
+                         ["a.md", "loose.md", "sub/b.md", "sub/c.txt"])
+        (self.root / ".gitignore").write_text("ignored.md\n")
+        (self.root / "ignored.md").write_text("x\n")
+        self.assertEqual(sorted(tracked(self.root, "ignored.md", "loose.md", untracked=True)),
+                         ["loose.md"])
+
+    def test_outside_a_git_checkout_it_exits_2(self):
+        err = StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as exited:
+            tracked(self.root / "nowhere")
+        self.assertEqual(exited.exception.code, 2)
+        self.assertIn("git ls-files failed", err.getvalue())
 
 
 if __name__ == "__main__":

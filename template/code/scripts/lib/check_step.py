@@ -31,6 +31,20 @@ def git_top():
     return top.stdout.strip()
 
 
+def tracked(root, *pathspec, untracked=False):
+    """The files git tracks under root (limited to `pathspec` when given), as
+    paths from root; with `untracked`, the untracked files that aren't ignored
+    too. Exits 2, saying why, when git ls-files fails."""
+    others = ["--others", "--exclude-standard"] if untracked else []
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached",
+                             *others, "--", *pathspec], capture_output=True)
+    if listed.returncode != 0:
+        print("git ls-files failed: "
+              + listed.stderr.decode("utf-8", "replace").strip(), file=sys.stderr)
+        sys.exit(2)
+    return [p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p]
+
+
 class Settings(dict):
     """A step's settings, each key to its value; `path` is the file they came
     from, as it is named in a failure (.claude/checks/<step>.json)."""

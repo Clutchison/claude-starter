@@ -11,16 +11,18 @@ from check_d_case import CheckDCase
 SETTINGS = ".claude/checks/doc-pointers.json"
 
 
-class DocPointers(CheckDCase, unittest.TestCase):
+class DocPointersCase(CheckDCase):
     step = "26-doc-pointers"
 
+    def settings(self, **values):
+        self.write(SETTINGS, json.dumps(values))
+
+
+class DocPointers(DocPointersCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("CODING_STANDARDS.md", "# Standards\n")
         self.write("GLOSSARY.md", "# Glossary\n")
-
-    def settings(self, **values):
-        self.write(SETTINGS, json.dumps(values))
 
     # Paths
 
@@ -356,6 +358,213 @@ class DocPointers(CheckDCase, unittest.TestCase):
     def test_a_settings_file_that_is_not_an_object_exits_2_naming_it(self):
         self.write(SETTINGS, '["src/"]\n')
         self.assertBroken(SETTINGS, "object")
+
+
+class HeadingRule(DocPointersCase, unittest.TestCase):
+    """The heading rule: every `**X** in `doc`` pointer in a tracked *.md names
+    a heading or bold lead that doc has."""
+
+    def test_a_heading_of_any_level_resolves(self):
+        self.write("docs/guide.md", "# Top part\n\n### Deep part\n")
+        self.write("notes.md", "See **Top part** in `docs/guide.md`.\n\n"
+                               "And **Deep part** in `docs/guide.md`.\n")
+        self.assertPasses()
+
+    def test_a_renamed_heading_fails_naming_file_line_pointer_and_doc(self):
+        self.write("docs/guide.md", "# Top part\n\n## Renamed part\n")
+        self.write("skills/made-up/notes.md",
+                   "Intro.\n\nFollow **Old part** in `docs/guide.md`.\n")
+        self.assertFails("skills/made-up/notes.md:3:", "Old part", "docs/guide.md")
+
+    # Bold leads
+
+    def test_a_bold_lead_of_a_list_item_or_paragraph_resolves(self):
+        self.write("docs/rules.md",
+                   "# Rules\n\n"
+                   "- **Never stack a made-up tip.** Wait for it.\n"
+                   "- **Colon lead:** after it.\n\n"
+                   "1. Open.\n2. **Begin.** Then go.\n\n"
+                   "**Paragraph lead.** It opens the paragraph.\n")
+        self.write("notes.md",
+                   "**Never stack a made-up tip** in `docs/rules.md`, "
+                   "**Colon lead** in `docs/rules.md`,\n"
+                   "**Begin** in `docs/rules.md` and **Paragraph lead** in `docs/rules.md`.\n")
+        self.assertPasses()
+
+    def test_a_renamed_bold_lead_fails(self):
+        self.write("docs/rules.md", "1. Open.\n2. **Commence.** Then go.\n")
+        self.write("notes.md", "Do **Begin** in `docs/rules.md`.\n")
+        self.assertFails("notes.md:1:", "**Begin** in `docs/rules.md`")
+
+    def test_bold_text_that_is_not_a_lead_is_not_a_target(self):
+        self.write("docs/rules.md",
+                   "# Rules\n\nA sentence with **Mid bold** in it,\n"
+                   "**Wrapped bold** opening its second line.\n\n"
+                   "- An item, then **Item bold** later.\n")
+        self.write("notes.md", "**Mid bold** in `docs/rules.md`\n\n"
+                               "**Wrapped bold** in `docs/rules.md`\n\n"
+                               "**Item bold** in `docs/rules.md`\n")
+        self.assertFails("notes.md:1:", "notes.md:3:", "notes.md:5:")
+
+    def test_backticks_inside_the_pointer_are_matched_as_written(self):
+        self.write("docs/a.md", "## Run `tool`\n")
+        self.write("docs/b.md", "## Run tool\n")
+        self.write("notes.md", "**Run `tool`** in `docs/a.md`\n\n"
+                               "**Run `tool`** in `docs/b.md`\n")
+        out = self.assertFails("notes.md:3:")
+        self.assertNotIn("notes.md:1:", out.stderr)
+
+    # Where the doc is
+
+    def test_a_bare_name_reads_the_pointing_files_folder(self):
+        self.write("guide.md", "## Only at the root\n")
+        self.write("docs/guide.md", "## Something else\n")
+        self.write("docs/notes.md", "**Only at the root** in `guide.md`\n")
+        self.assertFails("docs/notes.md:1:", "`guide.md`")
+
+    def test_a_doc_with_a_slash_resolves_from_the_top(self):
+        self.write("docs/guide.md", "## At the top\n")
+        self.write("deep/er/notes.md", "**At the top** in `docs/guide.md`\n")
+        self.write("deep/er/docs/guide.md", "## Something else\n")
+        self.assertPasses()
+
+    # What is skipped
+
+    def test_a_target_that_is_not_markdown_is_skipped(self):
+        self.write("some/file.json", "{}\n")
+        self.write("notes.txt", "nothing\n")
+        self.write("notes.md", "**Gone part** in `some/file.json`, "
+                               "**Gone part** in `notes.txt`\n")
+        self.assertPasses()
+
+    def test_a_folder_target_is_ignored(self):
+        self.write("some/folder/a.md", "# A\n")
+        self.write("notes.md", "**Gone part** in `some/folder/`\n")
+        self.assertPasses()
+
+    def test_a_missing_doc_is_skipped(self):
+        self.write("notes.md", "**Gone part** in `docs/absent.md`, "
+                               "**Gone part** in `absent.md`\n")
+        self.assertPasses()
+
+    # Which files are read
+
+    def test_every_tracked_markdown_file_is_read_and_nothing_else(self):
+        self.write("docs/guide.md", "# Guide\n")
+        self.write(".agents/skills/made-up/SKILL.md", "Text.\n\n**Gone a** in `docs/guide.md`\n")
+        self.write("loose.md", "**Gone b** in `docs/guide.md`\n", track=False)
+        self.write(".claude/skill-patches/0001-x.patch", "+**Gone c** in `docs/guide.md`\n")
+        out = self.assertFails(".agents/skills/made-up/SKILL.md:3:")
+        self.assertNotIn("Gone b", out.stderr)
+        self.assertNotIn("Gone c", out.stderr)
+
+    def test_a_pointer_in_a_fence_is_not_read(self):
+        self.write("docs/guide.md", "# Guide\n")
+        self.write("notes.md", "```\n**Gone a** in `docs/guide.md`\n```\n"
+                               "~~~\n**Gone b** in `docs/guide.md`\n~~~\n"
+                               "**Gone c** in `docs/guide.md`\n")
+        out = self.assertFails("notes.md:7:")
+        self.assertNotIn("Gone a", out.stderr)
+        self.assertNotIn("Gone b", out.stderr)
+
+    def test_a_heading_in_a_fence_is_not_a_target(self):
+        self.write("docs/guide.md", "```md\n## Fenced part\n```\n")
+        self.write("notes.md", "**Fenced part** in `docs/guide.md`\n")
+        self.assertFails("notes.md:1:")
+
+    # The "heading_exclude" setting
+
+    def dead_pointer_under(self, *folders):
+        self.write("docs/guide.md", "# Guide\n")
+        for folder in folders:
+            self.write(f"{folder}/notes.md", "**Gone part** in `docs/guide.md`\n")
+
+    def test_an_excluded_prefix_is_not_read_and_others_are(self):
+        self.settings(heading_exclude=["template/"])
+        self.dead_pointer_under("template/code", "elsewhere")
+        out = self.assertFails("elsewhere/notes.md:1:")
+        self.assertNotIn("template/", out.stderr)
+
+    def test_with_no_settings_file_or_no_key_nothing_is_excluded(self):
+        self.dead_pointer_under("template/code")
+        self.assertFails("template/code/notes.md:1:")
+        self.settings(allow=[])
+        self.assertFails("template/code/notes.md:1:")
+
+    def test_a_heading_exclude_of_the_wrong_type_exits_2_naming_the_file(self):
+        for value in ["template/", [3], {"template/": True}]:
+            with self.subTest(value=value):
+                self.settings(heading_exclude=value)
+                self.assertBroken(SETTINGS, '"heading_exclude"')
+
+    # Review of #75
+
+    def test_only_one_trailing_dot_or_colon_is_dropped(self):
+        self.write("docs/rules.md", "- **Ends twice..** Text.\n- **Ends colon dot:.** Text.\n")
+        self.write("notes.md", "**Ends twice** in `docs/rules.md`\n\n"
+                               "**Ends colon dot** in `docs/rules.md`\n")
+        self.assertFails("notes.md:1:", "notes.md:3:")
+
+    def test_a_pointer_with_its_own_trailing_dot_matches_the_lead(self):
+        self.write("docs/rules.md", "- **Run.** do it\n")
+        self.write("notes.md", "**Run.** in `docs/rules.md` and **Run:** in `docs/rules.md`\n")
+        self.assertPasses()
+
+    def test_a_dot_slash_or_dot_dot_doc_reads_the_pointing_files_folder(self):
+        self.write("guide.md", "## At the top\n")
+        self.write("docs/guide.md", "## In docs\n")
+        self.write("docs/sub/notes.md", "**In docs** in `../guide.md`\n\n"
+                                        "**At the top** in `../guide.md`\n")
+        self.write("docs/notes.md", "**In docs** in `./guide.md`\n\n"
+                                    "**At the top** in `./guide.md`\n")
+        out = self.assertFails("docs/sub/notes.md:3:", "docs/notes.md:3:")
+        self.assertNotIn("notes.md:1:", out.stderr)
+
+    def test_a_pointer_inside_a_code_span_is_an_example(self):
+        self.write("docs/guide.md", "# Guide\n")
+        self.write("notes.md", "Write ``**Gone a** in `docs/guide.md` `` like so, "
+                               "or `**Gone b** in `docs/guide.md``.\n\n"
+                               "**Gone c** in `docs/guide.md`\n")
+        out = self.assertFails("notes.md:3:")
+        self.assertNotIn("Gone a", out.stderr)
+        self.assertNotIn("Gone b", out.stderr)
+
+    def test_a_doc_with_a_byte_order_mark_keeps_its_first_heading(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs/guide.md").write_bytes("\ufeff# First part\n".encode("utf-8"))
+        self.git("add", "docs/guide.md")
+        self.write("notes.md", "**First part** in `docs/guide.md`\n")
+        self.assertPasses()
+
+    def test_a_quoted_lead_a_wholly_bold_heading_and_extra_spaces_resolve(self):
+        self.write("docs/guide.md", "> Intro.\n>\n> **Quoted lead.** Text.\n\n"
+                                    "## **Bold head**\n\n## Spaced   out   head\n")
+        self.write("notes.md", "**Quoted lead** in `docs/guide.md`, "
+                               "**Bold head** in `docs/guide.md`,\n"
+                               "**Spaced out  head** in `docs/guide.md`\n")
+        self.assertPasses()
+
+    def test_a_doc_outside_the_checkout_is_skipped_without_a_traceback(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: (outside / "far.md").unlink())
+        (outside / "far.md").write_bytes(b"\xff\xfe not UTF-8\n")
+        self.write("notes.md", f"**Gone a** in `{outside}/far.md`\n\n"
+                               f"**Gone b** in `../{outside.name}/far.md`\n\n"
+                               "**Gone c** in `../../far.md`\n")
+        out = self.assertPasses()
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_a_pointing_file_that_is_not_utf_8_is_skipped(self):
+        self.write("docs/guide.md", "# Guide\n")
+        (self.root / "latin.md").write_bytes(b"caf\xe9 **Gone** in `docs/guide.md`\n")
+        self.git("add", "latin.md")
+        self.assertPasses()
+
+    def test_a_target_doc_that_is_not_utf_8_exits_2_naming_it(self):
+        (self.root / "latin.md").write_bytes(b"# caf\xe9\n")
+        self.git("add", "latin.md")
+        self.write("notes.md", "**Gone** in `latin.md`\n")
+        self.assertBroken("latin.md: not UTF-8")
 
 
 if __name__ == "__main__":

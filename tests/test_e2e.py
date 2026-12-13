@@ -39,6 +39,9 @@ class EndToEnd(unittest.TestCase):
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # #75: `new` tracks nothing; staged, the heading rule of 26-doc-pointers
+        # reads the project's own Markdown
+        subprocess.run(["git", "add", "-A"], cwd=proj, env=env, check=True)
         r = subprocess.run(["scripts/check"], cwd=proj, capture_output=True, text=True,
                            env=env, timeout=540)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
@@ -60,7 +63,8 @@ class EndToEnd(unittest.TestCase):
         # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed)
         settings = json.loads((proj / ".claude/checks/doc-pointers.json").read_text())
         self.assertEqual(settings, {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
-                                    "prefixes": ["src/", "scripts/"], "allow": []})
+                                    "prefixes": ["src/", "scripts/"], "allow": [],
+                                    "heading_exclude": []})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
 

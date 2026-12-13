@@ -65,7 +65,7 @@ import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import allowed, fail_settings, git_top, read_settings  # noqa: E402
+from check_step import allowed, fail_settings, git_top, read_settings, tracked  # noqa: E402
 from ts_scan import (TEST_FILE, blank, blank_comments, call_end,  # noqa: E402
                      code_only, test_call)
 
@@ -92,16 +92,10 @@ MODULE = re.compile(r"(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s
 TEST_MODULE = re.compile(r"\.(?:test|spec)(?:\.[cm]?[jt]sx?)?$")
 
 
-def scanned_files():
+def scanned_files(root):
     """The test files under src/ and the source in src/test-support/, tracked
     or untracked (not ignored), that exist in the working tree."""
-    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
-                             "--exclude-standard", "--", "src/"],
-                            capture_output=True, text=True, encoding="utf-8")
-    if listed.returncode != 0:
-        print(listed.stderr, end="", file=sys.stderr)
-        sys.exit(2)
-    return sorted({p for p in listed.stdout.split("\0")
+    return sorted({p for p in tracked(root, "src/", untracked=True)
                    if (TEST_FILE.search(p) or p.startswith(SUPPORT) and SOURCE.search(p))
                    and os.path.isfile(p)})
 
@@ -208,7 +202,7 @@ def main():
     tokens = settings["min_tokens"]
     if tokens < 1:
         fail_settings(settings.path, f'"min_tokens" must be above 0, not {tokens}')
-    paths = scanned_files()
+    paths = scanned_files(top)
     if not paths:
         return 0
     if not jscpd_listed():

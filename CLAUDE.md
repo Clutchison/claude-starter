@@ -53,7 +53,7 @@ scripts/check              the managed green check; this repo's own steps are sc
   83-self-hosted-in-sync     bin/starter update --check: root copies match template/
   84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
 scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
-.claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes)
+.claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes, and `template/` left out of its heading rule)
 tests/                     tests for bin/starter and the end-to-end build
 LESSONS.md                 every lesson: rule, why, origin, where enforced
 ```

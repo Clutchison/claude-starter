@@ -83,8 +83,9 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: lts/*
+      # setup-uv publishes no major tags after v7, only exact versions: bump by hand.
       - if: hashFiles('pyproject.toml') != ''
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.2
       - run: scripts/setup
       - run: scripts/check
 

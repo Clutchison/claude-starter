@@ -13,7 +13,7 @@ for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".clau
         break
 from gitsandbox import GitSandbox  # noqa: E402
 
-CHECK = "#!/bin/sh\necho checking\ntest ! -e FAIL\n"
+CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
 
 
 class MergePr(unittest.TestCase):
@@ -156,6 +156,23 @@ class LocalGreen(MergePr):
         names = [c[:2] for c in self.s.gh_calls()]
         self.assertLess(names.index(["api", "--method"]), names.index(["pr", "merge"]))
         self.assertEqual(self.s.git("worktree", "list").count("\n"), 0)  # temp one gone
+
+    def test_setup_and_check_run_with_ci_set_and_it_says_so(self):
+        """#8: --local-green stands in for CI, so the CI-only steps run too."""
+        setup = self.wt / "scripts/setup"
+        setup.parent.mkdir(exist_ok=True)
+        setup.write_text("#!/bin/sh\necho \"setup with CI=[$CI]\"\n")
+        setup.chmod(0o755)
+        self.tip = self.s.commit("setup", cwd=self.wt)
+        self.s.git("push", "--quiet", "origin", "XX-5", cwd=self.wt)
+        self.pr(states=["OPEN", "MERGED"])
+        out = self.s.run([self.s.repo / "scripts" / "merge-pr", "--interval", "0.05",
+                          "--local-green", "5"], env={"CI": ""})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("setup with CI=[1]", out.stdout)
+        self.assertIn("checking with CI=[1]", out.stdout)
+        self.assertIn("CI=1", out.stdout.split("checking with")[0])  # announced before
+        self.assertIn("CI-only", out.stdout)
 
     def test_red_locally_posts_nothing_and_does_not_merge(self):
         self.tip = self.s.commit("break", {"FAIL": "x"}, cwd=self.wt)

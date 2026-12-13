@@ -458,15 +458,16 @@ def catch_up(here, seconds):
 
 # --- setting up and checking a worktree --------------------------------------------
 
-def set_up(tree, say=print):
+def set_up(tree, say=print, env=None):
     """Run tree's scripts/setup in tree, as CI does before scripts/check; return
-    whether it passed (True when tree has none). Its output goes to this process's."""
+    whether it passed (True when tree has none). Its output goes to this process's.
+    env, when given, replaces this process's environment for it."""
     exe = os.path.join(tree, "scripts", "setup")
     if not os.path.exists(exe):
         return True
     say(f"running scripts/setup in {tree}")
     try:
-        code = subprocess.run([exe], cwd=tree).returncode
+        code = subprocess.run([exe], cwd=tree, env=env).returncode
     except OSError as e:
         say(f"scripts/setup could not start in {tree}: {one_line(e)}")
         return False
@@ -477,7 +478,10 @@ def set_up(tree, say=print):
 
 def check_locally(main, sha, say=print):
     """Set up (set_up()) then run scripts/check on commit sha, in a throwaway worktree;
-    return whether both passed. Their output goes to this process's."""
+    return whether both passed. Their output goes to this process's. Both run with
+    CI=1, as in CI, so scripts/check runs the CI-only steps (scripts/check.d/ci/) too:
+    a local green stands in for CI's and must not check less."""
+    env = {**os.environ, "CI": "1"}
     tmp = tempfile.mkdtemp(prefix="local-green-")
     path = os.path.join(tmp, "tree")
     try:
@@ -486,11 +490,12 @@ def check_locally(main, sha, say=print):
         if not os.path.exists(exe):
             say(f"local green: {sha[:12]} has no scripts/check")
             return False
-        if not set_up(path, say):
+        if not set_up(path, say, env):
             say(f"local green: scripts/setup failed on {sha[:12]}")
             return False
-        say(f"local green: running scripts/check on {sha[:12]}")
-        if subprocess.run([exe], cwd=path).returncode != 0:
+        say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
+            "so its CI-only steps (scripts/check.d/ci/) run too")
+        if subprocess.run([exe], cwd=path, env=env).returncode != 0:
             say(f"local green: scripts/check failed on {sha[:12]}")
             return False
         return True

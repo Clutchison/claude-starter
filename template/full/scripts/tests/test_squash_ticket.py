@@ -16,7 +16,7 @@ for _p in (_root / ".claude" / "hooks" / "tests", _root.parent / "code" / ".clau
         break
 from gitsandbox import GitSandbox  # noqa: E402
 
-CHECK = "#!/bin/sh\necho checking\ntest ! -e FAIL\n"
+CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
 TRAILER = "Co-Authored-By: Claude <noreply@example.com>"
 
 
@@ -104,6 +104,17 @@ class Happy(SquashTicket):
         self.assertIn(f"repos/{{owner}}/{{repo}}/statuses/{self.tip}", posts[0])
         self.assertIn("context=check", posts[0])
         self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
+
+
+    def test_local_green_runs_the_check_with_ci_set_and_says_so(self):
+        """#8: --local-green stands in for CI, so the CI-only steps run too."""
+        self.s.set_gh(runs=[])
+        out = self.s.run([self.s.repo / "scripts" / "squash-ticket", "--local-green", "21"],
+                         env={"CI": ""})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        local = out.stdout.split("posted status")[0]
+        self.assertIn("checking with CI=[1]", local)
+        self.assertIn("CI-only", local)
 
 
 class Refusals(SquashTicket):

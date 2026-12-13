@@ -44,6 +44,8 @@ A project records what it was built from in `.claude/starter.json`:
 {"source": "~/code/claude-starter", "version": "<git sha>", "layers": ["core","code"], "process": "light", "overlays": ["python"], "tracker": "github", "project": "<name>", "prefix": "<TICKET-PREFIX, e.g. PC>"}
 ```
 
+A `"source"` of `"."` means the root being updated, working tree and uncommitted changes included (the Self-hosted Starter); it is stored as `.` with no `version`, so an unchanged tree never changes the manifest. Any other source is stored as an absolute path with a `version`.
+
 Three optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
 - `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status.

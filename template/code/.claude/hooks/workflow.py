@@ -125,7 +125,7 @@ def one_line(text):
 def main_checkout(here):
     """The main checkout of the repo holding here (from any worktree)."""
     common = git_out(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return os.path.dirname(common)
+    return os.path.dirname(os.path.normpath(common))  # git says C:/... on Windows
 
 
 def config(here):

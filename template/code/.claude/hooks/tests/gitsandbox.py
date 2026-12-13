@@ -68,20 +68,45 @@ sys.path.insert(0, str(HERE.parent))
 import workflow  # noqa: E402  (the hooks' module: how a script is started on this OS)
 
 FAKE_GH = r'''
-import json, os, subprocess, sys
+import contextlib, json, os, subprocess, sys
 
 args = sys.argv[1:]
 env = os.environ
-with open(env["FAKE_GH_LOG"], "a") as f:
-    f.write(json.dumps(args) + "\n")
+
+
+@contextlib.contextmanager
+def locked():
+    """Hold the sandbox's gh lock: gh calls run in parallel (look_up), and on Windows
+    an append is a seek then a write, so two calls could overwrite each other's line."""
+    with open(os.path.join(os.path.dirname(env["FAKE_GH_LOG"]), "gh-lock"), "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+
+with locked():
+    with open(env["FAKE_GH_LOG"], "a") as f:
+        f.write(json.dumps(args) + "\n")
 path = env["FAKE_GH_STATE"]
-with open(path) as f:
-    state = json.load(f)
+with locked():
+    with open(path) as f:
+        state = json.load(f)
 
 
 def save():
-    with open(path, "w") as f:
-        json.dump(state, f)
+    with locked():
+        with open(path, "w") as f:
+            json.dump(state, f)
 
 
 def matches(prefixes):

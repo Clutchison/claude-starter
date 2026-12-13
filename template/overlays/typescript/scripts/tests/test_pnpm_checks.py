@@ -5,10 +5,18 @@ workflows or package.json scripts)."""
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+_root = Path(__file__).resolve().parents[2]  # the project, or the overlay in the starter
+for _p in (_root / ".claude/hooks/tests", *(a / "code/.claude/hooks/tests" for a in _root.parents)):
+    if _p.is_dir():
+        sys.path.insert(0, str(_p))
+        break
+from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
 
 STEPS = Path(__file__).resolve().parents[1] / "check.d"
 
@@ -36,7 +44,7 @@ class Repo(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
+        self.addCleanup(remove_tree, self.root)
         subprocess.run(["git", "init", "-q", self.root], check=True)
         (self.root / ".github/workflows").mkdir(parents=True)
 
@@ -47,7 +55,7 @@ class Repo(unittest.TestCase):
         (self.root / "package.json").write_text(json.dumps({"name": "demo", **fields}))
 
     def run_step(self):
-        return subprocess.run([STEPS / self.step], cwd=self.root, capture_output=True,
+        return subprocess.run(command([STEPS / self.step]), cwd=self.root, capture_output=True,
                               text=True)
 
     def assertPasses(self):

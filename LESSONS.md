@@ -61,6 +61,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes specs #1, #14, #21 and bean-gpt spec #1 (#3).
 - **Enforced:** code `workflow.CACHES` (adds `dist`, `.angular`, `test-results`, `playwright-report`, `build`, `coverage`) and the owned `.claude/regenerable` (seeded with comments only), read by `workflow.changes()` for `squash-ticket`'s clean check and the catch-up's pruning. Only an ignored path can be regenerable, so a listed name never hides a file git would commit. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py`.
 
+### An ignored folder with no files is no change; the doubled worktree path is blocked
+- **Why:** in bean-gpt spec #31 squash-ticket refused a ticket because of a stray empty `.claude/worktrees/` in its worktree, which loses nothing when removed. git prints the same `!! .claude/worktrees/` line for an empty folder and a full one, so only the folder on disk can tell them apart; listing `worktrees` as regenerable would drop real work. The stray folder comes from a Write or Edit into a worktree's own `.claude/worktrees/`.
+- **Origin:** retro of bean-gpt spec #31, Clutchison/bean-gpt#40 story 59 → #74.
+- **Enforced:** code `workflow.changes()` drops an ignored folder holding no files at any depth (`workflow.is_empty_tree()`; a symlink is content), for `squash-ticket`'s clean check and the catch-up's pruning; `git_guardrails.py` blocks a Write or Edit whose `file_path` holds `.claude/worktrees/` twice (`/` or `\`), registered for `Write|Edit` in the code layer's settings fragment. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py` `Prune`, `test_git_guardrails.py` `DoubledWorktreePath`, `tests/test_e2e.py` `test_full_process_project_passes_its_own_check`.
+
 ## Green
 
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it

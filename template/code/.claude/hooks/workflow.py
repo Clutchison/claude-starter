@@ -26,7 +26,10 @@ triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
-can be regenerable, so a listed name never hides a file git would commit.
+can be regenerable, so a listed name never hides a file git would commit. An ignored
+folder holding no files at any depth (is_empty_tree(), read on disk; a symlink is
+content) is no change either, so changes() drops both; `worktrees` is never listed,
+since a non-empty .claude/worktrees/ holds real work.
 """
 
 import json
@@ -424,15 +427,39 @@ def regenerable(line, names=()):
         for part in path.split("/")))
 
 
+def is_empty_tree(folder):
+    """Whether folder is a real folder holding nothing but folders, at any depth. A
+    symlink, to anything, is content and is not followed. Walked with a stack, so no
+    depth is too deep."""
+    if os.path.islink(folder):
+        return False
+    stack = [folder]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        return False
+                    stack.append(entry.path)
+        except OSError:  # gone, not a folder, unreadable: assume it holds work
+            return False
+    return True
+
+
 def changes(path, untracked_all=False):
-    """Uncommitted changes, untracked and ignored files in path, but not build output."""
+    """Uncommitted changes, untracked and ignored files in path, but not build output
+    (regenerable()) and not an ignored folder holding no files (is_empty_tree()):
+    git prints the same `!! dir/` line for an empty folder and a full one, so that is
+    read on disk."""
     extra = ["--untracked-files=all"] if untracked_all else []
     names = listed_regenerable(path)
     # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
     return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
                                      "--porcelain", "--ignored=matching",
                                      *extra).splitlines()
-            if not regenerable(line, names)]
+            if not regenerable(line, names)
+            and not (line.startswith("!! ") and line.endswith("/")
+                     and is_empty_tree(os.path.join(path, line[3:-1])))]
 
 
 def is_commit(main, ref):

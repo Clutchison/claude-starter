@@ -120,6 +120,20 @@ class Prune(CatchUp):
             (wt / d / "out").write_text("x")
         self.assertIn("XX-5: removed", self.catch_up())
 
+    def test_an_empty_ignored_folder_does_not_keep_it(self):
+        """#74: the sandbox ignores .claude/worktrees/; one holding no files is no change."""
+        wt = self.merged_worktree()
+        (wt / ".claude/worktrees/x").mkdir(parents=True)
+        self.assertIn("XX-5: removed", self.catch_up())
+        self.assertFalse(wt.exists())
+
+    def test_keeps_it_when_the_ignored_folder_holds_a_file(self):
+        wt = self.merged_worktree()
+        (wt / ".claude/worktrees/x").mkdir(parents=True)
+        (wt / ".claude/worktrees/x/f").write_text("work")
+        self.assertIn("kept: PR #5 merged, but it has uncommitted changes", self.catch_up())
+        self.assertTrue((wt / ".claude/worktrees/x/f").exists())
+
     def test_keeps_a_merged_worktree_with_unpushed_commits(self):
         wt = self.merged_worktree()
         self.s.commit("after the merge", {"late.txt": "l"}, cwd=wt)

@@ -5,6 +5,7 @@ run an overlay build by hand when an overlay changes (see CLAUDE.md, Working her
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -47,6 +48,11 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue((proj / f).exists(), f)
         settings = json.loads((proj / ".claude/settings.json").read_text())
         self.assertIn("SessionStart", settings["hooks"])
+        # #74: the guardrail runs on Write and Edit too (a matcher is a regex)
+        guarded = [e["matcher"] for e in settings["hooks"]["PreToolUse"]
+                   if any(h["command"].endswith("/git_guardrails.py") for h in e["hooks"])]
+        for tool in ("Bash", "Write", "Edit"):
+            self.assertTrue(any(re.fullmatch(m, tool) for m in guarded), (tool, guarded))
         # #3: the project's own regenerable list is seeded (owned, so not managed)
         self.assertTrue((proj / ".claude/regenerable").is_file())
         manifest = json.loads((proj / ".claude/starter.json").read_text())

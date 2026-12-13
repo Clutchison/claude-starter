@@ -4,6 +4,7 @@ The sandbox repo holds squash-ticket, the hooks' workflow.py and a scripts/check
 fails when a file FAIL exists; the spec's integration branch XX-17 (pushed, in its
 worktree) and ticket branch XX-21 cut from it with two pushed commits, in its
 worktree. The fake gh says #21's parent is #17."""
+import os
 import shutil
 import sys
 import unittest
@@ -39,6 +40,16 @@ class SquashTicket(unittest.TestCase):
         self.s.set_gh(runs=[{"databaseId": 1, "headBranch": "XX-21",
                              "headSha": sha or self.tip, "status": status,
                              "conclusion": conclusion, "url": "https://ci/1"}])
+
+    def review_worktree(self):
+        """The spec's review branch, XX-17-review, with one pushed commit and green CI;
+        returns its worktree and tip."""
+        review = self.s.worktree("XX-17-review", start="XX-17")
+        sha = self.s.commit("fix", {"fix.txt": "f\n"}, cwd=review)
+        self.s.git("push", "--quiet", "origin", "XX-17-review", cwd=review)
+        self.s.set_gh(runs=[{"headBranch": "XX-17-review", "headSha": sha,
+                             "status": "completed", "conclusion": "success"}])
+        return review, sha
 
     def squash(self, *args, cwd=None):
         return self.s.run([self.s.repo / "scripts" / "squash-ticket", *args],
@@ -83,11 +94,7 @@ class Happy(SquashTicket):
         self.assertEqual(self.s.git("branch", "--list", "XX-21"), "")
 
     def test_review_squashes_the_review_branch_and_comments_on_the_spec(self):
-        review = self.s.worktree("XX-17-review", start="XX-17")
-        sha = self.s.commit("fix", {"fix.txt": "f\n"}, cwd=review)
-        self.s.git("push", "--quiet", "origin", "XX-17-review", cwd=review)
-        self.s.set_gh(runs=[{"headBranch": "XX-17-review", "headSha": sha,
-                             "status": "completed", "conclusion": "success"}])
+        self.review_worktree()
         out = self.squash("--review", "17")
         self.assertEqual(out.returncode, 0, out.stderr)
         tip = self.origin_tip("XX-17")
@@ -292,6 +299,58 @@ class BuildOutput(SquashTicket):
                 self.fill(d)
                 self.refused(self.squash("21"), "uncommitted changes", word)
                 shutil.rmtree(self.ticket_wt / d)
+
+    def squashes_with_folders(self, *folders, wt=None, args=("21",)):
+        wt = wt or self.ticket_wt
+        for folder in folders:
+            (wt / folder).mkdir(parents=True)
+        out = self.squash(*args)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(wt.exists())
+
+    def test_an_empty_ignored_folder_is_no_change(self):
+        """#74: a stray .claude/worktrees/ left empty loses nothing when the worktree
+        goes."""
+        self.squashes_with_folders(".claude/worktrees")
+
+    def test_nested_empty_folders_are_empty_too(self):
+        self.squashes_with_folders(".claude/worktrees/x/y")
+
+    def test_empty_folders_deeper_than_pythons_recursion_limit_are_empty_too(self):
+        folder = str(self.ticket_wt / ".claude/worktrees")
+        os.mkdir(folder)
+        for _ in range(sys.getrecursionlimit() + 200):  # one at a time: makedirs recurses
+            folder = os.path.join(folder, "d")
+            os.mkdir(folder)
+        self.squashes_with_folders()
+
+    def test_a_file_anywhere_under_the_ignored_folder_still_refuses(self):
+        (self.ticket_wt / ".claude/worktrees/x").mkdir(parents=True)
+        (self.ticket_wt / ".claude/worktrees/x/f").write_text("work")
+        self.refused(self.squash("21"), "uncommitted changes", ".claude/worktrees/")
+
+    @unittest.skipUnless(sys.platform != "win32",
+                         "creating a symlink on Windows may need privileges")
+    def test_a_symlink_under_the_ignored_folder_is_content(self):
+        """A link to a folder is not followed into, and a dangling one is not skipped:
+        either may point at real work."""
+        (self.ticket_wt / ".claude/worktrees/x").mkdir(parents=True)
+        link = self.ticket_wt / ".claude/worktrees/x/link"
+        for target in (self.s.root, self.s.root / "nowhere"):
+            with self.subTest(target.name):
+                link.symlink_to(target, target_is_directory=True)
+                self.refused(self.squash("21"), "uncommitted changes",
+                             ".claude/worktrees/")
+                link.unlink()
+
+    def test_an_empty_ignored_file_is_still_a_change(self):
+        self.ignore(".claude/worktrees/\nkeep.txt\n")
+        (self.ticket_wt / "keep.txt").write_text("")
+        self.refused(self.squash("21"), "uncommitted changes", "keep.txt")
+
+    def test_review_reaches_the_same_check(self):
+        review, _ = self.review_worktree()
+        self.squashes_with_folders(".claude/worktrees", wt=review, args=("--review", "17"))
 
 
 if __name__ == "__main__":

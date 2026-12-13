@@ -1,6 +1,6 @@
 #!/bin/sh
-# The workflow scripts' tests (scripts/tests): check, merge-pr, apply-ruleset,
-# migrate-issues-to-github and, with the full process, squash-ticket.
+# Every test in scripts/tests/ (test_*.py): the managed scripts' and check steps'
+# tests, and any the project adds there.
 [ -d scripts/tests ] || exit 0
 exec env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
 	-s scripts/tests -t scripts/tests -p 'test_*.py'

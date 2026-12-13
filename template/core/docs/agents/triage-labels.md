@@ -14,7 +14,7 @@ One more label, outside the triage roles:
 
 | Label  | Meaning                                                                                                      |
 | ------ | ------------------------------------------------------------------------------------------------------------ |
-| `spec` | A parent issue written by `/to-spec`; its sub-issues are its tickets. Specs sit side by side, never nested. |
+| `spec` | A parent issue from `/to-spec`; its sub-issues are its tickets. Specs are never nested. |
 
 With the GitHub tracker, every label in a table above must exist on GitHub: `scripts/apply-ruleset --yes` creates them all (read from this file), and `scripts/squash-ticket` refuses while one is missing. A label added to a table is created on the next `apply-ruleset` run.
 

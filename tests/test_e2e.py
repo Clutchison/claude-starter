@@ -51,6 +51,12 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((proj / ".claude/regenerable").is_file())
         manifest = json.loads((proj / ".claude/starter.json").read_text())
         self.assertNotIn(".claude/regenerable", manifest["managed"])
+        # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed)
+        settings = json.loads((proj / ".claude/checks/doc-pointers.json").read_text())
+        self.assertEqual(settings, {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
+                                    "prefixes": ["src/", "scripts/"], "allow": []})
+        self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
+        self.assertIn("==> 26-doc-pointers", r.stdout)
 
     def test_typescript_overlay_installs_its_pnpm_steps_and_pins_pnpm(self):
         # Built only: setup would install packages (see the module docstring).

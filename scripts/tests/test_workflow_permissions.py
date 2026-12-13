@@ -2,21 +2,10 @@
 write scope sets top-level `permissions: {}` and `persist-credentials: false` on every
 actions/checkout; a workflow that only reads is left alone."""
 import shutil
-import subprocess
-import sys
-import tempfile
 import textwrap
 import unittest
-from pathlib import Path
 
-# gitsandbox: .claude/hooks/tests in a project; in the starter, the code layer's
-_tests = Path(__file__).resolve().parent
-sys.path.insert(0, str(next(p for a in _tests.parents
-                            for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
-                            if p.is_dir())))
-from gitsandbox import command, remove_tree  # noqa: E402  (start/remove on any OS)
-
-STEP = Path(__file__).resolve().parents[1] / "check.d" / "22-workflow-permissions"
+from check_d_case import CheckDCase
 
 # The shape the rule asks for (issue #38): no top-level scope, a read-only build job
 # whose checkout drops its token, and a publish job that alone may write.
@@ -47,33 +36,24 @@ GOOD = """\
 """
 
 
-class WorkflowPermissions(unittest.TestCase):
+class WorkflowPermissions(CheckDCase, unittest.TestCase):
+    step = "22-workflow-permissions"
+
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(remove_tree, self.root)
-        subprocess.run(["git", "init", "-q", self.root], check=True)
+        super().setUp()
         (self.root / ".github/workflows").mkdir(parents=True)
 
     def workflow(self, name, text):
-        (self.root / ".github/workflows" / name).write_text(textwrap.dedent(text))
-
-    def check(self):
-        return subprocess.run(command([STEP]), cwd=self.root, capture_output=True, text=True)
-
-    def assertFails(self, *words):
-        out = self.check()
-        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
-        for w in words:
-            self.assertIn(w, out.stderr)
+        self.write(f".github/workflows/{name}", textwrap.dedent(text), track=False)
 
     def test_a_writing_workflow_in_the_documented_shape_passes(self):
         self.workflow("release.yml", GOOD)
-        out = self.check()
+        out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_no_workflows_passes(self):
         shutil.rmtree(self.root / ".github")
-        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.run_step().returncode, 0)
 
     def test_a_read_only_workflow_needs_neither_rule(self):
         self.workflow("check.yml", """\
@@ -88,7 +68,7 @@ class WorkflowPermissions(unittest.TestCase):
                   - uses: actions/checkout@v4
                   - run: scripts/check
             """)
-        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.run_step().returncode, 0)
 
     def test_a_writing_workflow_without_top_level_permissions_fails(self):
         self.workflow("release.yml", GOOD.replace("    permissions: {}\n", ""))
@@ -124,7 +104,7 @@ class WorkflowPermissions(unittest.TestCase):
             "              persist-credentials: false\n",
             "          - with:\n              persist-credentials: 'false'\n"
             "            uses: actions/checkout@v4\n"))
-        out = self.check()
+        out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_the_next_steps_persist_credentials_does_not_count(self):
@@ -165,7 +145,7 @@ class WorkflowPermissions(unittest.TestCase):
                         permissions:
                           contents: write
             """)
-        out = self.check()
+        out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_a_write_named_only_in_a_comment_is_not_a_grant(self):
@@ -179,7 +159,7 @@ class WorkflowPermissions(unittest.TestCase):
                 steps:
                   - uses: actions/checkout@v4
             """)
-        out = self.check()
+        out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
 

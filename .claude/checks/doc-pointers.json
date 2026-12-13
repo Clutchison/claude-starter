@@ -1,0 +1,5 @@
+{
+  "docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
+  "prefixes": ["src/", "scripts/", "template/", "bin/", "tests/", "user/"],
+  "allow": []
+}

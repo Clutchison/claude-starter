@@ -38,6 +38,10 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue((proj / f).exists(), f)
         settings = json.loads((proj / ".claude/settings.json").read_text())
         self.assertIn("SessionStart", settings["hooks"])
+        # #3: the project's own regenerable list is seeded (owned, so not managed)
+        self.assertTrue((proj / ".claude/regenerable").is_file())
+        manifest = json.loads((proj / ".claude/starter.json").read_text())
+        self.assertNotIn(".claude/regenerable", manifest["managed"])
 
     def test_typescript_overlay_installs_its_pnpm_steps_and_pins_pnpm(self):
         # Built only: setup would install packages (see the module docstring).

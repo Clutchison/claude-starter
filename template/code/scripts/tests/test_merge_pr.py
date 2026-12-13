@@ -168,5 +168,55 @@ class LocalGreen(MergePr):
         self.assertEqual(self.calls("pr", "merge"), [])
 
 
+
+# scripts/setup "installs" deps.txt as the ignored .installed, and says where it ran.
+SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
+         "! grep -q broken deps.txt || exit 1\n"
+         "cp deps.txt .installed && echo \"setup ran in $(pwd)\"\n")
+
+
+class SetUpMain(unittest.TestCase):
+    """#28: once main is fast-forwarded, the main checkout is set up again, so a merged
+    PR that adds a dependency leaves scripts/check green there."""
+
+    def setUp(self):
+        s = self.s = GitSandbox()
+        self.addCleanup(s.close)
+        s.install(".claude/hooks/workflow.py", "scripts/merge-pr",
+                  extra={"scripts/check": CHECK, "scripts/setup": SETUP})
+        s.commit("deps", {"deps.txt": "a 1\n",
+                          ".gitignore": "__pycache__/\n.claude/worktrees/\n.installed\n"})
+        s.git("push", "--quiet", "origin", "main")
+        (s.repo / ".installed").write_text("a 1\n")
+        self.wt = s.worktree("XX-5", start="main")
+        self.tip = s.commit("add b", {"deps.txt": "a 1\nb 2\n"}, cwd=self.wt)
+        s.git("push", "--quiet", "origin", "XX-5", cwd=self.wt)
+
+    def merge(self, deps="a 1\nb 2\n"):
+        self.s.land_on_origin("squash", {"deps.txt": deps})
+        self.s.set_gh(prs=[self.s.pr(5, "XX-5", head=self.tip, states=["OPEN", "MERGED"])])
+        return self.s.run([self.s.repo / "scripts" / "merge-pr", "--interval", "0.05", "5"])
+
+    def test_setup_runs_in_the_main_checkout_after_the_fast_forward(self):
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"setup ran in {self.s.repo}", out.stdout)
+        self.assertLess(out.stdout.index("fast-forwarded"), out.stdout.index("setup ran"))
+        self.assertEqual((self.s.repo / ".installed").read_text(), "a 1\nb 2\n")
+
+    def test_no_setup_when_main_did_not_move(self):
+        (self.s.repo / "deps.txt").write_text("dirty\n")  # blocks the fast-forward
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("not fast-forwarded", out.stdout)
+        self.assertNotIn("setup ran", out.stdout)
+
+    def test_a_failing_setup_exits_1_and_says_what_to_run(self):
+        out = self.merge(deps="broken\n")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("scripts/setup failed", out.stderr)
+        self.assertIn(f"{self.s.repo}", out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

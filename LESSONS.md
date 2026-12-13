@@ -286,6 +286,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
+### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed
+- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
 - **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
 - **Origin:** over-notes spec #21 (claude-starter #19).

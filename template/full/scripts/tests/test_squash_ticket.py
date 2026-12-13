@@ -4,6 +4,7 @@ The sandbox repo holds squash-ticket, the hooks' workflow.py and a scripts/check
 fails when a file FAIL exists; the spec's integration branch XX-17 (pushed, in its
 worktree) and ticket branch XX-21 cut from it with two pushed commits, in its
 worktree. The fake gh says #21's parent is #17."""
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -146,6 +147,105 @@ class Refusals(SquashTicket):
     def test_refuses_a_dirty_worktree(self):
         (self.ticket_wt / "stray.txt").write_text("x")
         self.refused(self.squash("21"), "uncommitted changes", "stray.txt")
+
+
+
+# scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails
+# unless what is installed matches deps.txt, as tsc fails on a stale node_modules.
+SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
+         "! grep -q broken deps.txt || exit 1\n"
+         "cp deps.txt .installed && echo \"setup ran in $(pwd)\"\n")
+DEPS_CHECK = "#!/bin/sh\necho checking\ncmp -s deps.txt .installed\n"
+IGNORE = "__pycache__/\n.claude/worktrees/\n.installed\ndist/\nout/\nkeep/\n"
+
+
+class Setup(unittest.TestCase):
+    """#2: the spec worktree is set up before its check, so a ticket that changes
+    dependencies is not checked against the old ones."""
+
+    def setUp(self):
+        s = self.s = GitSandbox()
+        self.addCleanup(s.close)
+        s.install(".claude/hooks/workflow.py", "scripts/squash-ticket",
+                  extra={"scripts/check": DEPS_CHECK, "scripts/setup": SETUP})
+        s.commit("deps", {"deps.txt": "a 1\n", ".gitignore": IGNORE})
+        s.git("push", "--quiet", "origin", "main")
+        s.branch("XX-17", push=True)
+        self.spec_wt = s.worktree("XX-17")
+        (self.spec_wt / ".installed").write_text("a 1\n")  # set up once, before the ticket
+        self.ticket_wt = s.worktree("XX-21", start="XX-17")
+        self.tip = s.commit("Add b", {"deps.txt": "a 1\nb 2\n"}, cwd=self.ticket_wt)
+        s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        s.set_gh(issues={"21": {"parent": 17}},
+                 runs=[{"headBranch": "XX-21", "headSha": self.tip,
+                        "status": "completed", "conclusion": "success"}])
+
+    def squash(self):
+        return self.s.run([self.s.repo / "scripts" / "squash-ticket", "21"])
+
+    def test_a_ticket_that_adds_a_dependency_squashes(self):
+        out = self.squash()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"setup ran in {self.spec_wt}", out.stdout)
+        self.assertLess(out.stdout.index("setup ran"), out.stdout.index("checking"))
+        self.assertEqual((self.spec_wt / ".installed").read_text(), "a 1\nb 2\n")
+        self.assertEqual(self.s.git("show", "origin/XX-17:deps.txt"), "a 1\nb 2")
+
+    def test_a_failing_setup_resets_and_pushes_nothing(self):
+        base = self.s.git("rev-parse", "XX-17", cwd=self.s.origin)
+        self.tip = self.s.commit("Break setup", {"deps.txt": "broken\n"}, cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.s.set_gh(runs=[{"headBranch": "XX-21", "headSha": self.tip,
+                             "status": "completed", "conclusion": "success"}])
+        out = self.squash()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("scripts/setup failed", out.stderr)
+        self.assertIn("reset to", out.stderr)
+        self.assertNotIn("checking", out.stdout)
+        self.assertEqual(self.s.git("rev-parse", "XX-17", cwd=self.s.origin), base)
+        self.assertEqual(self.s.git("rev-parse", "XX-17"), base)
+
+
+class BuildOutput(SquashTicket):
+    """#3: ignored build output in the ticket worktree is regenerable, so it does not
+    refuse the squash; anything else ignored, or untracked, still does."""
+
+    def ignore(self, text):
+        self.s.commit("ignore", {".gitignore": text}, cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+
+    def fill(self, *dirs):
+        for d in dirs:
+            (self.ticket_wt / d).mkdir(parents=True, exist_ok=True)
+            (self.ticket_wt / d / "out.js").write_text("x")
+
+    def test_the_six_build_directories_are_regenerable(self):
+        named = ["dist", ".angular", "test-results", "playwright-report", "build",
+                 "coverage"]
+        self.ignore("".join(f"{d}/\n" for d in named) + "web/dist/\n")
+        self.fill(*named, "web/dist")
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(self.ticket_wt.exists())
+
+    def test_a_directory_the_project_lists_is_regenerable(self):
+        self.s.commit("list out", {".claude/regenerable": "# ours\n\nout\n"},
+                      cwd=self.ticket_wt)
+        self.ignore("out/\n")
+        self.fill("out")
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_other_ignored_or_untracked_output_still_refuses(self):
+        self.s.commit("list out", {".claude/regenerable": "out\n"}, cwd=self.ticket_wt)
+        self.ignore("keep/\n")
+        for d, word in (("keep", "keep/"), ("dist", "dist/"), ("out", "out/")):
+            with self.subTest(d):
+                self.fill(d)
+                self.refused(self.squash("21"), "uncommitted changes", word)
+                shutil.rmtree(self.ticket_wt / d)
 
 
 if __name__ == "__main__":

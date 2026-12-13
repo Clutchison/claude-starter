@@ -13,7 +13,8 @@ or any worktree. In order it:
    reaches main through its own PR and scripts/merge-pr), when `--review` is given a
    ticket, or when the spec branch's PR has already merged;
 2. refuses when a worktree is dirty (for the squashed branch's worktree, which step 9
-   removes, ignored files other than build output count too), when
+   removes, ignored files other than build output count too; build output is what
+   workflow.regenerable() names, including the project's .claude/regenerable), when
    .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
    squash doesn't exist locally;
 3. refuses unless CI's newest `check.yml` run on the branch's exact tip passed. The
@@ -24,7 +25,8 @@ or any worktree. In order it:
 4. brings the spec branch's worktree up to date with origin (creating it if needed)
    and squashes the branch in as one commit, `<ticket title> (#n)` or
    `Review fixes for spec #n`, keeping the branch's Co-Authored-By trailers;
-5. runs that worktree's scripts/check on the result;
+5. sets that worktree up (workflow.set_up(): scripts/setup, so dependencies the
+   ticket added are installed) and runs its scripts/check on the result;
 6. pushes the spec branch;
 7. comments the squash commit's SHA on the ticket and closes it (`--review`: comments
    on the spec, which its PR closes); if either fails it stops, exit 1, keeping the
@@ -34,7 +36,7 @@ or any worktree. In order it:
    then it prints the commands).
 
 Steps 8 and 9 are best-effort: a failure is a warning, exit status stays 0. A conflict,
-a failed commit, a red check or a failed push resets the spec branch to where it was,
+a failed commit, a failed setup, a red check or a failed push resets the spec branch to where it was,
 so the fix goes on the ticket branch and the command is simply run again. Exit status:
 0 done, 1 refused or failed, 2 usage.
 """
@@ -260,6 +262,8 @@ def squash(local_green, review, n):
     sha = git(spec_wt, "rev-parse", "HEAD")
     say(f"committed {subject!r} on {spec_branch} as {sha}")
 
+    if not workflow.set_up(str(spec_wt), say):
+        raise undo("scripts/setup failed on the squash")
     say(f"running scripts/check in {spec_wt}")
     try:
         checked = subprocess.run([str(spec_wt / "scripts" / "check")], cwd=spec_wt).returncode

@@ -51,6 +51,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** issue_hud `internal/prune`, `scripts/prune-merged`; poker-coach `catch-up.py`.
 - **Enforced:** code `catch_up.py` (SessionStart) and `merge-pr`.
 
+### Ignored build output is regenerable; a project lists its own in `.claude/regenerable`
+- **Why:** Only install caches counted, so an ignored `dist/` refused every squash and kept every merged worktree, and every implementer brief said "delete dist/, .angular/, test-results/ before reporting".
+- **Origin:** over-notes specs #1, #14, #21 and bean-gpt spec #1 (#3).
+- **Enforced:** code `workflow.CACHES` (adds `dist`, `.angular`, `test-results`, `playwright-report`, `build`, `coverage`) and the owned `.claude/regenerable` (seeded with comments only), read by `workflow.changes()` for `squash-ticket`'s clean check and the catch-up's pruning. Only an ignored path can be regenerable, so a listed name never hides a file git would commit. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py`.
+
 ## Green
 
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it
@@ -66,6 +71,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.
 - **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
+
+### A script sets up every worktree it checks or leaves checked out
+- **Why:** A ticket or PR that adds a dependency left the spec worktree (or, after a merge, the main checkout) on the old install: the squash's `scripts/check` failed on `tsc` from a stale `node_modules`, and `main` was red until someone ran `scripts/setup` by hand.
+- **Origin:** over-notes spec #1 and bean-gpt spec #1 (#2, #25); bean-gpt#16 (#28).
+- **Enforced:** code `workflow.set_up()`, run by `merge-pr` in the main checkout once `main` moves and by `--local-green` in its throwaway worktree; full `squash-ticket` runs it in the spec worktree before `scripts/check`. Tests: `test_squash_ticket.py` `Setup`, `test_merge_pr.py` `SetUpMain`.
 
 ### Hooks are tested against a sandbox repo with a fake `gh`
 - **Why:** Hook regressions block every session; they were caught only by hand before tests existed.

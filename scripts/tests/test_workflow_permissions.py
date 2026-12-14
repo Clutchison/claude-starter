@@ -191,6 +191,35 @@ class WorkflowPermissions(CheckDCase, unittest.TestCase):
         out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def test_an_input_named_uses_under_with_is_not_a_checkout_step(self):
+        # #102: only a step's own `uses:` is a step
+        self.workflow("release.yml", """\
+            on: [push]
+            permissions: {}
+            jobs:
+              publish:
+                runs-on: ubuntu-latest
+                permissions:
+                  contents: write
+                steps:
+                  - uses: example/run-action@v1
+                    with:
+                      uses: actions/checkout
+            """)
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_checkout_under_an_anchored_steps_key_or_a_bare_dash_still_fails(self):
+        # #102 review: own_uses must still see these as steps
+        for before, after in (("steps:\n", "steps: &steps\n"),
+                              ("- uses: actions/checkout@v4\n",
+                               "-\n            uses: actions/checkout@v4\n")):
+            with self.subTest(after=after):
+                self.workflow("release.yml", GOOD.replace(
+                    "            with:\n              persist-credentials: false\n", ""
+                ).replace(before, after, 1))
+                self.assertFails("release.yml", "persist-credentials: false")
+
     # #89: actions_yaml.read exits 2 naming the file, never a traceback
     def test_a_workflow_that_is_not_utf_8_exits_2_naming_it(self):
         (self.root / ".github/workflows/latin.yml").write_bytes(b"name: caf\xe9\n")

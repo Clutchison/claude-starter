@@ -1,15 +1,15 @@
-# Why: Lessons that would help every project are filed on the starter repo, so they reach every project instead of staying in one. Search its open issues first and comment on a match: a duplicate splits the evidence across two issues.
-# Origin: claude-starter design (LESSONS.md); bean-gpt#16, starter#25 duplicating starter#2 (claude-starter#30).
+# Why: Lessons that would help every project are filed on the starter repo, so they reach every project instead of staying in one. Search its open issues first and comment on a match: a duplicate splits the evidence across two issues. When the match is a ticket of an open spec, file a new lesson that links it instead: a comment widens a ticket while it is being built.
+# Origin: claude-starter design (LESSONS.md); bean-gpt#16, starter#25 duplicating starter#2 (claude-starter#30); the open-spec exception, spec #76's retro: a comment widened #67 seven minutes after its implementer started (claude-starter#93; a separate patch on the same line fails update-skills --check).
 
 diff --git a/.agents/skills/retro/SKILL.md b/.agents/skills/retro/SKILL.md
-index 12149ac..dd53c52 100644
+index 9b22ff7..e05d4c5 100644
 --- a/.agents/skills/retro/SKILL.md
 +++ b/.agents/skills/retro/SKILL.md
 @@ -24,6 +24,8 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
  
  4. Present these candidates to the user, in order of severity.
  
-+5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json`, then search its open issues first (`gh issue list -R <starter_repo> --state open --search '<key words>'`). When one matches, comment on it with the new occurrence (this repo and what went wrong) instead of filing, so the evidence for one bug stays in one issue. Otherwise run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
++5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json`, then search its open issues first (`gh issue list -R <starter_repo> --state open --search '<key words>'`). When one matches, comment on it with the new occurrence (this repo and what went wrong) instead of filing, so the evidence for one bug stays in one issue, unless the match is a ticket of an open spec (`gh issue view <n> -R <starter_repo> --json parent` shows an open parent, and `gh issue view <parent> -R <starter_repo> --json labels` shows that parent labelled `spec`): then file a new `lesson` issue whose body links the match, since a comment changes a ticket while it is being built. Otherwise run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
 +
  ## Reference
  

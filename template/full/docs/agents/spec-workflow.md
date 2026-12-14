@@ -19,6 +19,7 @@ main
 1. **Plan.** Grill the spec, then file it with `/to-spec`. A spec that changes what the user sees is grilled on that behaviour before `/to-spec`, even one from `/improve-codebase-architecture`. Commit what grilling settled to the spec branch as soon as the spec issue exists (**Planning a spec** in `implementing.md`).
 2. **Start.** Check `main`'s CI (**The loop** in `git-workflow.md`). Build on `<PREFIX>-<spec>` if it exists, locally or on `origin`; otherwise cut it from `origin/main`. Its worktree is `.claude/worktrees/<PREFIX>-<spec>`. Open the spec's draft PR once the branch has a commit ahead of `main` (`gh pr create --draft --base main --head <PREFIX>-<spec>`, unless `gh pr list --head <PREFIX>-<spec>` shows one); its body ends `Closes #<spec>`. Create the spec's Spec log (**Spec log** below). Details: **Starting a spec** in `implementing.md`.
 3. **Slice** into tickets with `/to-tickets`, by **Writing tickets** in `implementing.md`, and post the coverage map and any squash order on the spec issue.
+   - **Existing issues as tickets**: link each as a sub-issue and post a `Ticket-ready (spec #<n>)` comment on it naming its files by path, its chain and predecessor, and every brief fact re-checked against the current tip; the latest comment wins. Then the coverage map.
 4. **Build each frontier ticket.** The orchestrator creates the ticket's worktree before starting its implementer, from the main checkout:
 
    ```sh

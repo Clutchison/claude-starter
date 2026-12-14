@@ -22,7 +22,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 ## Steps
 
-1. Read `process` in `.claude/starter.json`. Unless it is `full`, stop before starting anything: step 5 lands tickets with `scripts/squash-ticket` and follows `docs/agents/spec-workflow.md`, and both come only with the full process. Tell the user to run `bin/starter upgrade --process full` from the starter checkout (`source` in the same file), or to build the tickets one at a time with `/implement`. Otherwise, read the spec and tickets to understand the task graph.
+1. Read `process` in `.claude/starter.json`. Unless it is `full`, stop before starting anything: step 5 lands tickets with `scripts/squash-ticket` and follows `docs/agents/spec-workflow.md`, and both come only with the full process. Tell the user to run `bin/starter upgrade --process full` from the starter checkout (`source` in the same file), or to build the tickets one at a time with `/implement`. Otherwise, read the spec and tickets to understand the task graph. Done when every ticket is a sub-issue of the spec and the coverage map is posted; otherwise do **Slice** in `docs/agents/spec-workflow.md` first, which says how an existing issue becomes a ticket.
 
 2. Create a **notes directory** outside the repo, readable and writable by every subagent. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation - and save its markdown notes there. This lets **implementer subagents** focus on implementation rather than exploration.
 

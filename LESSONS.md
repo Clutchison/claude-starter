@@ -409,6 +409,31 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.
 - **Enforced:** full `scripts/spec-log` (finds the comment whose first line is `<!-- spec-log -->`, replaces only it, refuses an issue without the `spec` label, re-lists before retrying a failed create); tests: `test_spec_log.py`. When to write and read it: full `docs/agents/spec-workflow.md` › Spec log, pointed to by the `implement-spec` patch (0005); doc only.
 
+### A predecessor shares a hunk, a helper or a fake, not just a file
+- **Why:** Spec #76's coverage map made every ticket the predecessor of the next only because each appended to `LESSONS.md`: 11 serial rounds of merge, check, CI and squash, about 20 minutes on the critical path, and only 3 of the 12 merges conflicted. `squash-ticket` checks the squashed result, so separate entries in one file need no order; a conflict goes back to the implementer.
+- **Origin:** spec #76's retro, recorded on claude-starter#83 (claude-starter#93).
+- **Enforced:** full `docs/agents/implementing.md` › Starting a spec (two tickets share a hunk when their texts name the same section, function, helper or fake to edit). Doc only.
+
+### With a predecessor still open, an implementer stops at local green unmerged and reports "waiting on #<n>"; it merges the tip once, after the predecessor lands
+- **Why:** Implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
+- **Origin:** retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
+- **Enforced:** full `docs/agents/implementer-brief.md` step 8. Doc only.
+
+### Before a ticket is squashed, each comment it turned down or deferred is filed as its own issue
+- **Why:** A finding left only on a ticket is lost when the ticket closes: #73's kebab-case rule was declined there and lost when #73 closed, until spec #76's retro filed it again as #87.
+- **Origin:** spec #76's retro, #73 → #87 (claude-starter#93).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+
+### A lesson matching a ticket of an open spec is filed as a new issue, not a comment
+- **Why:** A comment from another project's retro widened #67 seven minutes after its implementer started, so the ticket changed under the build. A new `lesson` issue linking the ticket waits for the next spec.
+- **Origin:** spec #76's retro, #67 (claude-starter#93).
+- **Enforced:** core skill patch 0010 (`retro` step 5, the rule's home: the match's parent from `gh issue view <n> --json parent`, then that parent's labels from `gh issue view <parent> --json labels`); code `retro-for-spec` points there; `check.d/20-skill-patches` proves 0010 applies. Doc only.
+
+### Existing issues become tickets as sub-issues with a `Ticket-ready` comment, then the coverage map
+- **Why:** In spec Clutchison/bean-gpt#59 the tickets were existing issues and grilling stopped before Slice; nothing said how an existing issue becomes a ticket, so the orchestrator improvised it.
+- **Origin:** retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63, lesson claude-starter#80 (claude-starter#93).
+- **Enforced:** full `docs/agents/spec-workflow.md` step 3 (**Slice**); core skill patch 0005 (`implement-spec` step 1's done criterion points there); `check.d/26-doc-pointers` checks that pointer, `check.d/20-skill-patches` proves 0005 applies. Doc only.
+
 ### Parallel orchestrators keep their worktrees until their PR merges; implementers get distinct scratch names
 - **Why:** A pruned orchestrator worktree could not be resumed; shared scratch names clobbered each other.
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`; poker-coach `implementer-brief.md`.
@@ -427,7 +452,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Search the starter's open issues before filing a lesson; comment on a match
 - **Why:** A duplicate splits the evidence across two issues, and the fix gets prioritised on half of it.
 - **Origin:** bean-gpt#16: claude-starter#25 duplicated #2, and its `dist/` comment duplicated #3 (claude-starter#30).
-- **Enforced:** core skill patch `retro`; code `retro-for-spec` skill. Doc only.
+- **Enforced:** core skill patch `retro` (step 5); code `retro-for-spec` skill points there. Doc only.
 
 ### The Starter works under its own rules, tools and skills (a Self-hosted Starter)
 - **Why:** Spec #41 ran on a stale, unpatched skill copy from a parent folder, so none of the Starter's own skill patches applied, and its PR skipped `merge-pr`.

@@ -123,6 +123,24 @@ class DocPointers(DocPointersCase, unittest.TestCase):
         self.assertFails("docs/agents/new-area.md:1: `src/gone.ts`",
                          "guides/elsewhere.md:1: `src/gone-too.ts`")
 
+    # Whole-spec review of #88, 2 (#98): the project can't edit a managed doc,
+    # whose spans name what only some projects have; it is checked upstream.
+    def test_a_managed_doc_is_not_read_and_an_owned_one_beside_it_is(self):
+        self.write(".claude/starter.json",
+                   json.dumps({"managed": ["docs/agents/flow.md", "docs/agents/listed.md"]}))
+        self.settings(docs=["CODING_STANDARDS.md", "docs/agents/listed.md"])
+        self.write("CODING_STANDARDS.md",
+                   "[flow](docs/agents/flow.md), [own](docs/agents/own.md).\n")
+        for doc in ("docs/agents/flow.md", "docs/agents/listed.md", "docs/agents/own.md"):
+            self.write(doc, "`src/gone.ts`, `GoneWidgetName` and `77-gone-step`.\n")
+        out = self.assertFails("docs/agents/own.md:1: `src/gone.ts`")
+        self.assertNotIn("flow.md", out.stderr)
+        self.assertNotIn("listed.md", out.stderr)
+
+    def test_a_manifest_that_is_not_one_json_object_exits_2_naming_it(self):
+        self.write(".claude/starter.json", "[]")
+        self.assertBroken(".claude/starter.json")
+
     def test_a_doc_the_standards_do_not_link_is_not_read(self):
         self.write("CODING_STANDARDS.md",
                    "See [the site](https://example.com/far.md) and "

@@ -96,11 +96,22 @@ class ScriptIdioms(CheckDCase, unittest.TestCase):
                                 "    return 1  # open(y).read_text()"))
         self.assertPasses()
 
-    def test_tests_and_vendored_skills_are_not_scanned(self):
-        self.write("template/code/scripts/tests/test_x.py",
-                   script("out = subprocess.run(['git', 'status', '--porcelain'])"))
+    def test_vendored_skills_are_not_scanned(self):
         self.write("template/core/.agents/skills/x/run.py",
                    script("out = subprocess.run(['git', 'status', '--porcelain'])"))
+        self.assertPasses()
+
+    # Whole-spec review of #88, 4: story 12 exempts no folder from the -z rule.
+    def test_a_test_file_without_z_fails_the_z_rule(self):
+        self.assertFailsWith("template/code/scripts/tests/test_x.py",
+                             "out = subprocess.run(['git', 'status', '--porcelain'])",
+                             "--porcelain", "-z")
+
+    # Whole-spec review of #88, 3: a tracked file deleted from disk is skipped,
+    # as 16 and 26 skip it, not read and exited 2 on.
+    def test_a_tracked_file_deleted_from_disk_is_skipped(self):
+        self.write(BIN, script("print('ok')"))
+        self.write(HOOK, script("print('ok')")).unlink()
         self.assertPasses()
 
     def test_an_allowed_line_passes_and_names_only_that_line(self):

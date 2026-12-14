@@ -249,7 +249,7 @@ class ARefNotCheckedOut(Branch):
         self.s.git("checkout", "--quiet", "main")
 
     def assert_checkout_untouched(self):
-        self.assertEqual(self.s.git("status", "--porcelain"), "")
+        self.assertEqual(self.s.git("status", "--porcelain", "-z"), "")
         self.assertEqual(self.s.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
 
     def test_lists_what_the_ref_removed(self):

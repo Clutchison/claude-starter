@@ -42,8 +42,10 @@ def seed_doc_fixture(proj: Path) -> None:
              "pre-commit hook run it too.\n",
         "docs/style.md": "# Style\n\nA script under `scripts/` is Python 3.10 stdlib "
                          "or POSIX sh.\n",
+        # The link to a managed doc: its spans name what only some projects have,
+        # so 26-doc-pointers leaves it to upstream (#98)
         "CODING_STANDARDS.md": "# Coding standards\n\nStyle is in [Style](docs/style.md); green is "
-                               "**The loop** in `docs/agents/git-workflow.md`.\n\n"
+                               "**The loop** in [git-workflow](docs/agents/git-workflow.md).\n\n"
                                "- Run `scripts/check` before every push; `25-glossary-avoid` "
                                "is one of its steps.\n",
     }
@@ -68,8 +70,13 @@ class EndToEnd(unittest.TestCase):
 
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
-        seed_doc_fixture(proj)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # Whole-spec review of #88, 1: /new-project step 3 runs the fresh build's
+        # check before anything is tracked
+        r = subprocess.run(["scripts/check"], cwd=proj, capture_output=True, text=True,
+                           env=env, timeout=540)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        seed_doc_fixture(proj)
         # #75: `new` tracks nothing; staged, the heading rule of 26-doc-pointers
         # reads the project's own Markdown
         subprocess.run(["git", "add", "-A"], cwd=proj, env=env, check=True)

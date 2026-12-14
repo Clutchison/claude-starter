@@ -11,7 +11,18 @@ template/code/scripts/ and in a project's scripts/:
 
 A step's settings are the project's own file .claude/checks/<step>.json at the
 top of the checkout: one JSON object, each key a setting. The step names every
-key and its default; the file overrides any of them."""
+key and its default; the file overrides any of them.
+
+The helpers, each documented where it is defined:
+
+- the checkout and its files: git_top, git_paths, tracked, python_files,
+  managed (the Starter manifest's managed list);
+- reading: read_text, read_json_object;
+- settings: read_settings (returning Settings), fail_settings, json_kind,
+  fits, allowed, squeeze.
+
+A helper a step needs and this module lacks is added here, public, and to this
+list."""
 import json
 import os
 import re
@@ -19,6 +30,7 @@ import subprocess
 import sys
 
 SETTINGS = os.path.join(".claude", "checks")
+MANIFEST = ".claude/starter.json"
 # A first line that runs python: `#!/usr/bin/env python3`, `#!/usr/bin/python`.
 PYTHON_SHEBANG = re.compile(rb"#!.*\bpython")
 
@@ -60,12 +72,14 @@ def python_files(root, folders, exclude=()):
     """The tracked files under `folders` (paths from root) that end in .py or
     whose first line is a `#!` naming python, as paths from root. The first
     line is read as bytes, so a binary file is never decoded; a path with a
-    folder named in `exclude` (".agents/" or ".agents") is left out, and so is
-    a file that can't be opened (a symlink to a folder, one deleted)."""
+    folder named in `exclude` (".agents") is left out, and so is a file that
+    isn't on disk or can't be opened (deleted and not yet staged, a symlink to
+    a folder)."""
     skip = {name.strip("/") for name in exclude}
     found = []
     for path in tracked(root, *folders):
-        if skip.intersection(path.split("/")[:-1]):
+        if skip.intersection(path.split("/")[:-1]) or not os.path.isfile(
+                os.path.join(root, path)):
             continue
         if not path.endswith(".py"):
             try:
@@ -100,18 +114,33 @@ def read_text(path, skip_undecodable=False, name=None):
         sys.exit(2)
 
 
-def read_json_object(path):
-    """The JSON object in path, read with read_text. Exits 2, naming path, when
-    it isn't valid JSON or holds something other than one object."""
+def read_json_object(path, name=None):
+    """The JSON object in path, read with read_text. Exits 2, naming the file
+    (as `name`, path when None, as read_text does), when it can't be read,
+    isn't UTF-8, isn't valid JSON or holds something other than one object."""
+    name = path if name is None else name
     try:
-        value = json.loads(read_text(path))
+        value = json.loads(read_text(path, name=name))
     except ValueError as error:
-        print(f"{path}: not valid JSON ({error})", file=sys.stderr)
+        print(f"{name}: not valid JSON ({error})", file=sys.stderr)
         sys.exit(2)
     if not isinstance(value, dict):
-        print(f"{path}: must be a JSON object, not {json_kind(value)}", file=sys.stderr)
+        print(f"{name}: must be a JSON object, not {json_kind(value)}", file=sys.stderr)
         sys.exit(2)
     return value
+
+
+def managed(root):
+    """The paths the Starter manifest (.claude/starter.json under root) lists
+    as managed: files the project can't edit, since `starter update`
+    overwrites them, so a step leaves them to be checked upstream. None
+    without a manifest or a "managed" list. A manifest that can't be read,
+    isn't UTF-8 or isn't one JSON object exits 2, naming it (read_json_object)."""
+    path = os.path.join(root, MANIFEST)
+    if not os.path.exists(path):
+        return set()
+    listed = read_json_object(path, name=MANIFEST).get("managed")
+    return set(listed) if isinstance(listed, list) else set()
 
 
 class Settings(dict):
@@ -150,11 +179,11 @@ def read_settings(step, defaults, root=None):
     top of the git checkout when None): `defaults` when the file is absent,
     and each key's default when the file leaves it out.
 
-    Exits 2, naming the file, when it isn't UTF-8 JSON holding one object, a
-    key is not in `defaults`, a value's type differs from its default's (a
-    whole-number default takes only a whole number), or a
-    list's item differs in type from the first item of its default (a default
-    empty list leaves its items to the step). When `defaults` has "allow",
+    Exits 2, naming the file by its path from root, when it can't be read
+    as one JSON object (read_json_object), a key is not in `defaults`, a
+    value's type differs from its default's (a whole-number default takes only
+    a whole number), or a list's item differs in type from the first item of
+    its default (a default empty list leaves its items to the step). When `defaults` has "allow",
     each of its entries must be an object with a string "value" and a string
     "reason" (allowed() reads the values)."""
     path = os.path.join(SETTINGS, f"{step}.json").replace(os.sep, "/")
@@ -164,13 +193,7 @@ def read_settings(step, defaults, root=None):
             sys.exit(2)
     if not os.path.lexists(os.path.join(root, path)):
         return Settings(defaults, path)
-    text = read_text(os.path.join(root, path))
-    try:
-        values = json.loads(text)
-    except json.JSONDecodeError as error:
-        fail_settings(path, f"not valid JSON: {error}")
-    if not isinstance(values, dict):
-        fail_settings(path, f"must be a JSON object, not {json_kind(values)}")
+    values = read_json_object(os.path.join(root, path), name=path)
     for key, value in values.items():
         if key not in defaults:
             fail_settings(path, f'unknown key "{key}"; the keys are '

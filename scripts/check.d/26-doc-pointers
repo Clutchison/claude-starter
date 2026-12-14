@@ -11,8 +11,10 @@ to by a relative Markdown link outside its fenced blocks is read too: inline
 (`[text](docs/style.md#part "title")`, `[text](<a b.md>)`) or a reference
 definition (`[ref]: docs/style.md`), percent-encoding decoded and any
 `#anchor` dropped. A link to a URL is not one. A doc that is missing is
-skipped, and each doc is read once. A doc that isn't UTF-8, or no git
-checkout: exit 2.
+skipped, and so is a managed one (check_step.managed: the project can't edit
+it, and its spans name what only some projects have, so it is checked
+upstream); each doc is read once. A doc that isn't UTF-8, a manifest that
+isn't one JSON object, or no git checkout: exit 2.
 
 In each doc, every inline code span outside fenced code blocks (CommonMark: a
 fence opens with 3+ backticks or tildes indented 0-3 spaces, and closes with
@@ -100,8 +102,7 @@ whose keys each override a default (a key left out, or no file, keeps it):
   (`template/` in a repo whose copies there are checked where installed).
   Default [].
 
-A settings file that isn't a JSON object, an unknown key, a value of the wrong
-type, an "allow" entry without the two strings, a "heading_exclude" entry
+Settings that check_step.read_settings refuses, a "heading_exclude" entry
 that isn't a string, or a "docs" entry that is absolute or leaves the
 checkout: exit 2, naming the file.
 
@@ -133,8 +134,8 @@ from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
-                        read_text, squeeze, tracked)
+from check_step import (allowed, fail_settings, git_top, managed,  # noqa: E402
+                        read_settings, read_text, squeeze, tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
@@ -241,14 +242,20 @@ def linked(root, standards):
     return found
 
 
+def outside_checkout(path):
+    """Whether path, normalised and with `/` separators, is absolute (a drive
+    letter too) or leaves the checkout through `..`."""
+    return (posixpath.isabs(path) or bool(re.match(r"[A-Za-z]:", path))
+            or path == ".." or path.startswith("../"))
+
+
 def listed_docs(settings):
     """The settings' "docs" entries, `./` and `x/../` normalised away; exits 2,
     naming the settings file, on one that is absolute or leaves the checkout."""
     entries = []
     for entry in settings["docs"]:
         path = posixpath.normpath(entry.replace("\\", "/"))
-        if (posixpath.isabs(path) or re.match(r"[A-Za-z]:", path)
-                or path == ".." or path.startswith("../")):
+        if outside_checkout(path):
             fail_settings(settings.path, f'"docs" entry {json.dumps(entry)} is outside'
                                          " the checkout; name docs from its top")
         entries.append(path)
@@ -258,7 +265,7 @@ def listed_docs(settings):
 def docs(root, listed):
     """The docs to read, as paths from root, in the order listed (a glob's
     matches sorted), then those CODING_STANDARDS.md links to; each once, a
-    missing one left out."""
+    missing or managed one left out."""
     found = []
     for entry in listed:
         if GLOB.search(entry):
@@ -268,8 +275,9 @@ def docs(root, listed):
             found.append(entry)
     if STANDARDS in found:
         found += linked(root, STANDARDS)
+    skip = managed(root)
     return [doc for i, doc in enumerate(found)
-            if doc not in found[:i] and (root / doc).is_file()]
+            if doc not in found[:i] and doc not in skip and (root / doc).is_file()]
 
 
 def dead_path(root, span, prefixes):
@@ -362,13 +370,13 @@ def heading_exclude(settings):
 def target_doc(root, rel, doc):
     """The doc a pointer in rel names, or None when it isn't one to read: not
     Markdown (a folder too), absolute, outside the checkout, or missing."""
-    if not doc.endswith(".md") or posixpath.isabs(doc) or re.match(r"[A-Za-z]:", doc):
+    if not doc.endswith(".md"):
         return None
     if "/" in doc and not doc.startswith(("./", "../")):
         path = posixpath.normpath(doc)
     else:
         path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), doc))
-    if path == ".." or path.startswith("../") or not (root / path).is_file():
+    if outside_checkout(path) or not (root / path).is_file():
         return None
     return path
 

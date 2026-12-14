@@ -4,9 +4,9 @@ rules, lines up to 100 columns), so those slips stop costing review rounds.
 
 The files: every tracked file under the settings' "paths" (from the top of the
 git checkout) that ends in .py or whose first line is a `#!` naming python
-(check_step.python_files), less any under an `.agents/` folder (the pristine
-vendored skills), and any missing from the working tree (deleted, not yet
-staged). None: exit 0.
+(check_step.python_files, which leaves out a file missing from the working
+tree), less any under an `.agents/` folder (the pristine vendored skills).
+None, nothing tracked yet included: exit 0.
 
 ruff is a tool, not a dependency: it runs pinned (RUFF) through uvx only,
 never from PATH, so every machine runs the same version, with `--isolated` so
@@ -21,12 +21,12 @@ ruff does on a finding, so it is asked apart), uvx or ruff exiting other than
 
 Settings: the project's own .claude/checks/python-style.json, one JSON object:
 
-- "paths": folders (or files) from the top of the checkout, each matching at
-  least one tracked file. Default ["scripts"].
+- "paths": folders (or files) from the top of the checkout, each naming
+  something on disk. Default ["scripts"].
 
-A settings file that isn't a JSON object, an unknown key, a value of the
-wrong type, an empty "paths" or an entry of it that matches no tracked file
-(a typo would lint nothing): exit 2, naming the file."""
+Settings that check_step.read_settings refuses, an empty "paths", or an entry
+of it that names nothing on disk (a typo would lint nothing): exit 2, naming
+the file."""
 import os
 import shutil
 import subprocess
@@ -35,7 +35,7 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (fail_settings, git_top, python_files,  # noqa: E402
-                        read_settings, tracked)
+                        read_settings)
 
 STEP = "python-style"
 DEFAULTS = {"paths": ["scripts"]}
@@ -70,10 +70,9 @@ def main():
     if not settings["paths"]:
         fail_settings(settings.path, '"paths" is empty: name at least one folder or file')
     for entry in settings["paths"]:
-        if not tracked(root, entry):
-            fail_settings(settings.path, f'"paths" entry "{entry}" matches no tracked file')
-    files = [f for f in python_files(root, settings["paths"], exclude=(".agents",))
-             if os.path.isfile(os.path.join(root, f))]
+        if not os.path.lexists(os.path.join(root, entry)):
+            fail_settings(settings.path, f'"paths" entry "{entry}" names nothing on disk')
+    files = python_files(root, settings["paths"], exclude=(".agents",))
     if not files:
         return 0
     uvx = shutil.which("uvx")

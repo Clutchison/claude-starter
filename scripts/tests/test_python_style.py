@@ -148,7 +148,15 @@ class PythonStyle(CheckDCase, unittest.TestCase):
         self.reply(code=1, output="a finding\n", fail_on=names[-1])
         self.assertFails()
 
-    def test_a_path_that_matches_nothing_tracked_exits_2_naming_it(self):
+    # Whole-spec review of #88, 1: /new-project runs scripts/check before
+    # anything is tracked, so an entry fails only when it names nothing on disk.
+    def test_an_entry_on_disk_with_nothing_tracked_yet_passes_and_lints_nothing(self):
+        self.write("scripts/a.py", "x = 1\n", track=False)
+        self.write(SETTINGS, json.dumps({"paths": ["scripts"]}), track=False)
+        self.assertPasses()
+        self.assertEqual(self.calls(), [])
+
+    def test_a_path_that_names_nothing_on_disk_exits_2_naming_it(self):
         self.write("scripts/a.py", "x = 1\n")
         self.write(SETTINGS, json.dumps({"paths": ["scripts", "scirpts"]}))
         self.assertBroken(SETTINGS, '"scirpts"')

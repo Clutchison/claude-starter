@@ -4,7 +4,7 @@ helpers, and git paths are read with -z. Both rules are the Layer contract's,
 in CLAUDE.md.
 
 The files: the tracked Python files (check_step.python_files) under template/
-and bin/, except any under a .agents/ or tests/ folder. Each is read as UTF-8
+and bin/, except any under a .agents/ folder (the pristine vendored skills). Each is read as UTF-8
 and cut into logical lines: one statement each, up to tokenize's NEWLINE, so a
 call split over lines is one unit. Comments are dropped, and so is a statement
 that is only a string (a docstring). A failure names file:line: (the
@@ -43,7 +43,7 @@ from check_step import (allowed, git_top, python_files, read_settings,  # noqa: 
                         read_text, squeeze)
 
 FOLDERS = ["template", "bin"]
-EXCLUDE = (".agents/", "tests/")
+EXCLUDE = (".agents",)
 STEP = re.compile(r"template/(overlays/)?[^/]+/scripts/check\.d/")
 SKIP = {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT,
         tokenize.ENCODING, tokenize.ENDMARKER}

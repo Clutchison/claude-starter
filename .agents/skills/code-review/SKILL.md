@@ -38,7 +38,12 @@ Look for the originating spec, in this order:
 
 Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
 
-When the project has `scripts/removed-tests`, run `scripts/removed-tests <fixed-point> <ref>` (leave `<ref>` out when reviewing `HEAD`) and give its output to the **Standards** sub-agent. Each `<file>: <title>` line is a test the change removed; the sub-agent accounts for every one: the test that now carries its assertions, or the lost test as a finding. A line saying it read no test files means it had nothing to compare, not that nothing was removed.
+When the project has `scripts/removed-tests`, run `scripts/removed-tests <fixed-point> <ref>` (leave `<ref>` out when reviewing `HEAD`) and give its output to the **Standards** sub-agent. Each `<file>: <title>` line is a test the change removed; the sub-agent accounts for every one by its inputs: the mapping names the surviving test that feeds the same input and expects the same value. A successor with a different input, or one matched only by the rule's name, means the case is lost: a finding. A line saying it read no test files means it had nothing to compare, not that nothing was removed.
+
+Give the **Standards** sub-agent these two checks as well, pasted in full beside the smell baseline. Each reads the code at the reviewed tip (through the ref, when you were given one):
+
+- **Doc sentences against the tip.** Check every sentence the diff adds to a doc or a code comment, and to the ticket's hand-back when you have it (pass it along), against the code at the tip. A sentence the tip doesn't bear out is a hard finding: a doc says what the code does at that commit, never more.
+- **A shared module's whole interface.** When the diff adds an option, parameter or field to a module other code uses, read that module's whole interface at the tip, not only the hunk, and flag each option only one caller uses (a judgement call).
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 

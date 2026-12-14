@@ -90,8 +90,18 @@ whose keys each override a default (a key left out, or no file, keeps it):
 
 - "docs": paths or globs from the top of the checkout (`./` allowed).
   Default ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"].
-- "prefixes": the starts of a span that make it a path. Default
-  ["src/", "scripts/"].
+- "prefixes": the starts of a span that make it a path. Default: "src/",
+  "scripts/" and "docs/", then each workspace the project declares, as a
+  folder: package.json's "workspaces" (a list, or an object's "packages"
+  list) and pnpm-workspace.yaml's top-level `packages:` key (quoted or not:
+  a block list at any indent, or a flow list on the key's line), each
+  entry cut at its first glob character to the folder before it
+  (`packages/*` is `packages/`, `contract` is `contract/`), a `!` entry
+  skipped. When neither declares one: each folder of COMMON_WORKSPACES
+  that holds a tracked file, so a URL path such as `api/v1/users` fails
+  only where `api/` is a workspace, and an ignored build folder isn't one.
+  A package.json that isn't UTF-8 or one JSON object, or a
+  pnpm-workspace.yaml that isn't UTF-8: exit 2, naming it. A "prefixes" key replaces all of this.
 - "allow": names that pass though no code has them, each an object with a
   string "value" and a string "reason" (why it isn't this project's code),
   a hyphenated name's or a step-shaped one's too.
@@ -121,7 +131,9 @@ included, and on any tracked file or folder of that name, an unrelated one
 too; a new file's name fails until it is tracked (`git add`). A step's name
 passes on a step in any step folder, a layer this project doesn't install
 included. Prose shaped like a step's name (`12-factor`) fails: it needs the
-"allow" list."""
+"allow" list. pnpm-workspace.yaml is read line by line, not as YAML: a flow
+list spread over lines and an alias (`packages: *list`) declare nothing, and
+a flow list's entry holding a comma is split at it."""
 import functools
 import json
 import os
@@ -135,14 +147,18 @@ from urllib.parse import unquote
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (allowed, fail_settings, git_top, managed,  # noqa: E402
-                        read_settings, read_text, squeeze, tracked)
+                        read_json_object, read_settings, read_text, squeeze,
+                        tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
-            "prefixes": ["src/", "scripts/"],
+            "prefixes": ["src/", "scripts/", "docs/"],
             "allow": [],
             "heading_exclude": []}
 STANDARDS = "CODING_STANDARDS.md"
+# Folders a monorepo commonly keeps its workspaces in, made prefixes by default
+# when they hold a tracked file and no workspace is declared.
+COMMON_WORKSPACES = ["web/", "api/", "packages/", "apps/"]
 # Their words are examples and allow-list entries, not code that keeps a name.
 OWN_FILES = ["scripts/check.d/26-doc-pointers", "scripts/tests/test_doc_pointers.py",
              f".claude/checks/{STEP}.json"]
@@ -164,6 +180,15 @@ FILE_NAME = re.compile(r"[\w.]*\.[a-z0-9]{1,5}", re.ASCII)
 INLINE_LINK = re.compile(r"\]\(\s*(?:<([^>\n]*)>|([^)\s]+))(?:\s+[^)]*)?\)")
 REFERENCE = re.compile(r" {0,3}\[[^\]]+\]:\s*(?:<([^>\n]*)>|(\S+))")
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+# pnpm-workspace.yaml: the `packages:` key at the top level, quoted or not,
+# with what follows it on its line; an item of its block list, at any indent
+# (`- 'apps/*'`); a one-line flow list (`[web, 'apps/*']`). A trailing comment
+# is dropped from each.
+PNPM_PACKAGES = re.compile(r"""(?:packages|"packages"|'packages')\s*:(.*)""")
+COMMENT = re.compile(r"(?:^|\s+)#.*")
+PNPM_ITEM = re.compile(r"""\s*-\s+(?:'([^']*)'|"([^"]*)"|([^#\s]+))\s*(?:#.*)?""")
+PNPM_FLOW = re.compile(r"\[([^\]]*)\]")
+WORKSPACE_GLOB = re.compile(r"[*?\[{]")
 # The heading rule. A bold run: its text holds no `**` (so no earlier bold run
 # is swallowed into it) and neither starts nor ends with a space.
 BOLD = r"\*\*(?!\s)((?:(?!\*\*).)+?)(?<!\s)\*\*"
@@ -276,8 +301,72 @@ def docs(root, listed):
     if STANDARDS in found:
         found += linked(root, STANDARDS)
     skip = managed(root)
-    return [doc for i, doc in enumerate(found)
-            if doc not in found[:i] and doc not in skip and (root / doc).is_file()]
+    return [doc for doc in dict.fromkeys(found)
+            if doc not in skip and (root / doc).is_file()]
+
+
+def npm_workspaces(root):
+    """The workspace entries package.json declares: "workspaces" as a list, or
+    an object's "packages" list; none without a package.json. Exits 2, naming
+    it, when it isn't UTF-8 or one JSON object (read_json_object)."""
+    if not (root / "package.json").is_file():
+        return []
+    declared = read_json_object(root / "package.json", name="package.json").get("workspaces")
+    if isinstance(declared, dict):
+        declared = declared.get("packages")
+    return [e for e in declared if isinstance(e, str)] if isinstance(declared, list) else []
+
+
+def pnpm_workspaces(root):
+    """The entries of pnpm-workspace.yaml's top-level `packages:` key (quoted
+    or not): its block list, at any indent, or a flow list on the key's own
+    line; none without the file. Exits 2, naming it, when it isn't UTF-8
+    (read_text)."""
+    if not (root / "pnpm-workspace.yaml").is_file():
+        return []
+    entries = []
+    inside = False
+    for line in read_text(root / "pnpm-workspace.yaml", name="pnpm-workspace.yaml").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        item = PNPM_ITEM.fullmatch(line) if inside else None
+        if item:
+            entries.append(item.group(1) or item.group(2) or item.group(3) or "")
+        elif not line[0].isspace():
+            key = PNPM_PACKAGES.fullmatch(line)
+            inside = bool(key)
+            flow = PNPM_FLOW.fullmatch(COMMENT.sub("", key.group(1)).strip()) if key else None
+            if flow:
+                entries += [e.strip().strip("'\"") for e in flow.group(1).split(",")]
+    return entries
+
+
+def workspace_prefix(entry):
+    """A workspace entry as a folder prefix: cut at its first glob character
+    to the folder before it (`packages/*` is `packages/`, `contract` is
+    `contract/`), `./` dropped. None for a negated (`!`) entry, or one that
+    leaves no folder or leaves the checkout."""
+    if entry.startswith("!"):
+        return None
+    glob = WORKSPACE_GLOB.search(entry)
+    path = entry[:glob.start()].rpartition("/")[0] if glob else entry
+    path = posixpath.normpath(path) if path else ""
+    if not path or path == "." or outside_checkout(path):
+        return None
+    return path + "/"
+
+
+def default_prefixes(root):
+    """The default "prefixes": src/, scripts/ and docs/, then the folder of
+    each workspace package.json or pnpm-workspace.yaml declares, or, when they
+    declare none, each of COMMON_WORKSPACES that holds a tracked file (an
+    ignored or untracked build folder doesn't count, so a checkout and CI
+    agree)."""
+    declared = [p for p in map(workspace_prefix, npm_workspaces(root) + pnpm_workspaces(root))
+                if p]
+    if not declared:
+        declared = [p for p in COMMON_WORKSPACES if tracked(root, p)]
+    return tuple(dict.fromkeys(DEFAULTS["prefixes"] + declared))
 
 
 def dead_path(root, span, prefixes):
@@ -481,7 +570,8 @@ def main():
     root = Path(top)
     settings = read_settings(STEP, DEFAULTS, root=top)
     known = allowed(settings)
-    prefixes = tuple(settings["prefixes"])
+    prefixes = (tuple(settings["prefixes"]) if "prefixes" in settings.given
+                else default_prefixes(root))
     exclude = heading_exclude(settings)
     dead = []
     for doc_path in docs(root, listed_docs(settings)):

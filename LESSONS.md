@@ -66,6 +66,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #31, Clutchison/bean-gpt#40 story 59 → #74.
 - **Enforced:** code `workflow.changes()` drops an ignored folder holding no files at any depth (`workflow.is_empty_tree()`; a symlink is content), for `squash-ticket`'s clean check and the catch-up's pruning; `git_guardrails.py` blocks a Write or Edit whose `file_path` holds `.claude/worktrees/` twice (`/` or `\`), registered for `Write|Edit` in the code layer's settings fragment. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py` `Prune`, `test_git_guardrails.py` `DoubledWorktreePath`, `tests/test_e2e.py` `test_full_process_project_passes_its_own_check`.
 
+### `squash-ticket` waits on the project's own CI workflow, named once in `starter.json`
+- **Why:** `squash-ticket` and the implementer brief named only `check.yml`, so a project on its own CI (`"ci": "own"`, workflow `ci.yml`) couldn't squash on CI: all 9 squashes of swantisserie spec #999 fell back to `--local-green`, which ran the check twice (about 90 minutes).
+- **Origin:** retro of Clutchison/swantisserie#999 → spec #104, #105.
+- **Enforced:** code `workflow.ci_workflow()` (the `ci_workflow` key of `.claude/starter.json`, else `ci.yml` when `"ci"` is `"own"`, else `check.yml`, and whether the project chose it; a value that isn't a non-empty string refuses); full `squash-ticket` waits on it (refusing a `starter.json` it can't read, and resolving the workflow only when it waits on CI, never under `--local-green`), names the `ci_workflow` key as the fix when a project on its own CI has no run or gh fails on the name, and prints it with `--ci-workflow`, which `implementer-brief.md` step 10 points at instead of naming a workflow. Tests: `test_squash_ticket.py` `CiWorkflow`.
+
+### A refusal over ignored files names `.claude/regenerable` as the fix
+- **Why:** `squash-ticket` refused over ignored build output without saying that listing it in `.claude/regenerable` fixes it once for the project, so the orchestrator cleaned it per worktree.
+- **Origin:** retro of Clutchison/swantisserie#999 → spec #104, #105.
+- **Enforced:** full `squash-ticket`'s clean check names `.claude/regenerable` and its format (one directory name per line, gitignored too) when an ignored path is among the changes, and only then, with where to commit it: on the spec branch or main, merged into the ticket branch, since each worktree reads its own copy. Tests: `test_squash_ticket.py` `BuildOutput` (`test_a_refusal_over_ignored_output_names_regenerable_and_its_format`, `test_a_refusal_over_only_untracked_or_modified_files_does_not`, `test_the_hinted_fix_lets_this_worktree_squash`).
+
 ## Green
 
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it
@@ -113,10 +123,21 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
 - **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
 
+### A project too noisy for the glossary _Avoid_ check runs its warn-only mode for newly declared names instead of skipping it
+- **Why:** On a real repo the full check is so noisy that swantisserie listed it in `skip_checks`, and _Avoid_ names then reached review. Reporting only the names a branch declares (classes, functions, consts, types, test titles) keeps the signal; it stays advisory because on swantisserie's #999 diff even those gave 38 hits, mostly false.
+- **How:** `25-glossary-avoid --declared-since <ref>`, or `"declared_since": "<ref>"` in the owned, seeded `.claude/checks/glossary-avoid.json` (with the step taken out of `skip_checks`, which otherwise never runs it), reads only the lines added since the ref's merge-base with HEAD (`check_step.added_lines`) and always exits 0. CI's shallow checkout can't resolve the ref, so there it warns and exits 0; the mode works locally and in the pre-commit hook.
+- **Origin:** Clutchison/swantisserie#999 retro; claude-starter #106 (spec #104).
+- **Enforced:** code `check.d/25-glossary-avoid`, tested in `scripts/tests/test_glossary_avoid.py` (`DeclaredSince`); `check_step.added_lines`, tested in `scripts/tests/test_check_step.py` (`AddedLines`); `ts_scan.titles_at`, in `scripts/tests/test_ts_scan.py`; the seeded settings, in `tests/test_e2e.py`. Known limits: the step's docstring.
+
 ### A standards doc's backticked paths and names, and every doc's heading pointers, still resolve, or the check fails naming `doc:line:`
 - **Why:** A rename stranded a pointer: a standards doc's backticked path or name went stale, ticket #34 missed one, and spec #31's renames were repointed by hand in review. A dead pointer sends the implementer to code that isn't there. Hyphenated spans were skipped outright, so a renamed or deleted check step kept its old name in the docs; bean-gpt's port failed fine kebab-case names instead, raised in review four times (Clutchison/bean-gpt#67). Skill patches point at a doc's heading the same way (`**Writing tickets** in `docs/agents/implementing.md``), and a renamed heading broke them silently.
 - **Origin:** bean-gpt spec #31 review items 6–7 and #34, through Clutchison/bean-gpt#40 and #50 (claude-starter #73); the heading rule: the whole-spec Standards review of spec #54 (claude-starter #75); hyphenated spans: the retro of bean-gpt spec #59, lost when #73 closed, built in spec #88 (claude-starter #87).
 - **Enforced:** code `check.d/26-doc-pointers` (`CODING_STANDARDS.md`, the `*.md` it links to, `GLOSSARY.md`, `docs/adr/*.md`; settings in the owned `.claude/checks/doc-pointers.json`); a hyphenated span shaped like a step's name must name a tracked file in a folder ending `scripts/check.d`, `scripts/check.d/ci` or `scripts/setup.d`, and any other lowercase hyphenated span must be a tracked file's or folder's name or a quoted literal in code, patches left out (digits and hyphens only skipped); its heading rule reads every tracked `*.md` for `**X** in `doc`` and needs a heading or a list item's or paragraph's bold lead X in that doc (a missing or non-Markdown doc skipped; `"heading_exclude"` names prefixes left out, `template/` here); tested in `scripts/tests/test_doc_pointers.py`. Known limits: a span or pointer split across lines, other pointer forms (`**X** below`, an arrow, an anchor link), a pointer in an indented code block, a name surviving as a common word in another file, and a hyphenated name surviving as an unrelated file's name or a quoted literal in a comment are not caught.
+
+### A monorepo's workspace folders are doc-pointer paths by default
+- **Why:** `26-doc-pointers` treated a span as a path only under `src/` or `scripts/`, so in swantisserie's monorepo (`web/`, `api/`, `contract/`, `engine/`) no pointer into a workspace was checked, and a dead one (`docs/double-picks`) went unseen.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, claude-starter #107).
+- **Enforced:** code `check.d/26-doc-pointers`: with no `"prefixes"` key the default is `src/`, `scripts/`, `docs/`, plus each workspace `package.json` or `pnpm-workspace.yaml` declares (cut at its first glob to a folder, a `!` entry skipped), or, when none is declared, whichever of `web/`, `api/`, `packages/`, `apps/` hold a tracked file; the seeded `.claude/checks/doc-pointers.json` no longer pins `"prefixes"`. Tested in `scripts/tests/test_doc_pointers.py`, `scripts/tests/test_check_step.py` (`Settings.given`, which tells a set key from a default) and `tests/test_e2e.py` (the seed).
 
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
@@ -283,6 +304,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #21, ticket #23; claude-starter #18.
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › UI state (_Judgement._, kept only in projects with a UI). Doc only.
 
+### A coding-standards rule about an interface points at the interface's own doc and lists none of its options
+- **Why:** In swantisserie spec #999 a coding-standards rule that listed an interface's options went stale when the interface changed.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
+- **Enforced:** code `coding-standards` skill, _Writing a rule_ › Interface. Doc only.
+
+### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments
+- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Judgement._; _Audit_ adds it to an existing file). Doc only.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.
@@ -301,7 +332,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ## Tickets and specs (full process)
 
 ### Ticket-writing rules
-Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story and solution bullet to a criterion.
+Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story, and every Solution and Implementation Decision sentence quoted verbatim, to a criterion.
 - **Why:** Each rule traces to a ticket that passed its criteria and still shipped the bug.
 - **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
 - **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
@@ -315,6 +346,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
 - **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### State moved into a shared or longer-lived owner lists both lifecycles as paths: destroyed or rebuilt, a late answer, what clears what
+- **Why:** Tickets that moved a component's state into a shared owner broke "players see no difference" four times: the tickets never listed the component's lifecycle (destroyed, rebuilt, an answer arriving after it's gone), and review caught each case.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the lifecycle-events bullet). Doc only.
 
 ### A ticket that adds a state gets one criterion per surface that reacts to state, naming its owner ticket
 - **Why:** The new state's ticket covered where it was entered; surfaces owned by other tickets misbehaved in it until review found each one.
@@ -335,6 +371,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### "Whichever lands first" is not an owner; each later ticket names every option it adds to a shared module
+- **Why:** One shared module gained an option per ticket, and its owner was "whichever ticket lands first". That ended in a merge conflict and an interface that needs narrowing.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the one-owner-ticket bullet). Doc only.
 
 ### Before drafting agents split the tickets, the orchestrator writes a shared-contract table for every drafter
 - **Why:** Drafting agents split spec #76's tickets with the shared helpers, constants, settings keys and fixtures left unwritten, each naming them its own way, so the fresh-subagent check of every criterion before filing found about 50 problems. The table, posted on the spec issue, gives every drafter each piece's name and signature before writing.
@@ -406,6 +447,21 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
 - **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/implementing.md` › Writing tickets and › Building a ticket; `implementer-brief.md` steps 6 and 11. Whether each removed title is mapped: doc and review only.
 
+### A removed test's mapping names the survivor with the same input and expected value
+- **Why:** In swantisserie spec #999 a removed test was accepted as a "repeat" of one that checked the same rule with different inputs, so its case was lost. Matching by the rule's name hides that; matching by input and expected value shows it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review`: the Standards reviewer matches each removed title by input). Doc only.
+
+### The Standards reviewer checks each sentence a diff adds to a doc, comment or hand-back against the tip
+- **Why:** In swantisserie spec #999, docs, comments and hand-backs said more than the code did, three times, and only review caught it. A sentence the tip doesn't bear out is now a hard finding, so it is caught on the ticket that wrote it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review` step 3). Doc only.
+
+### The Standards reviewer reads a shared module's whole interface when a diff adds an option to it
+- **Why:** In swantisserie spec #999 one shared module gained an option per ticket, each hunk reasonable alone; the interface grew options only one caller used and now needs narrowing. Reading the whole interface at the tip shows the drift on the ticket that adds to it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review` step 3: flag an option only one caller uses, a judgement call). Doc only.
+
 ### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
 - **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
 - **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
@@ -469,6 +525,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** A comment from another project's retro widened #67 seven minutes after its implementer started, so the ticket changed under the build. A new `lesson` issue linking the ticket waits for the next spec.
 - **Origin:** spec #76's retro, #67 (claude-starter#93).
 - **Enforced:** core skill patch 0010 (`retro` step 5, the rule's home: the match's parent from `gh issue view <n> --json parent`, then that parent's labels from `gh issue view <parent> --json labels`); code `retro-for-spec` points there; `check.d/20-skill-patches` proves 0010 applies. Doc only.
+
+### The coverage map quotes every Solution and Implementation Decision sentence verbatim; a ticket allowing less records it under "Decisions made while slicing"
+- **Why:** Three spec sentences were weakened while slicing. The map paraphrased them, so the weakening was invisible until the whole-spec review.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet). Doc only.
+
+### The per-ticket Spec reviewer is given that ticket's coverage-map rows
+- **Why:** Per-ticket Spec reviews judged against the ticket, so a spec sentence the ticket had weakened passed them; only the whole-spec review caught it.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
 
 ### Existing issues become tickets as sub-issues with a `Ticket-ready` comment, then the coverage map
 - **Why:** In spec Clutchison/bean-gpt#59 the tickets were existing issues and grilling stopped before Slice; nothing said how an existing issue becomes a ticket, so the orchestrator improvised it.
@@ -545,6 +611,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** obsidian `CLAUDE.md`.
 - **Enforced:** per project; doc only.
 
+### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
+- **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
+- **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
+- **Enforced:** user `CLAUDE.md` › Data and publishing. Doc only.
+
 ### Check a third-party content source before scaffolding a project around it
 - **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.
 - **Origin:** horse-whisperer session 2026-11-27.
@@ -554,6 +625,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** A Bash call caps at 10 minutes.
 - **Origin:** poker-coach `docs/agents/implementer-brief.md`.
 - **Enforced:** code `merge-pr`, full `squash-ticket` (bounded internally); user `CLAUDE.md`.
+
+### Before any wait longer than 5 minutes, the orchestrator says what it is waiting on and when it expects the wait to end
+- **Why:** The user asked three times whether a spec run had stalled. Each time it was in a long, unannounced wait.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/spec-workflow.md` › Steps. Doc only.
 
 ### Usage gate: no new work at ≥90% of the five-hour limit
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
@@ -568,6 +644,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
 - **Origin:** `swantisserie/CLAUDE.md`. The old CLI-flag form (`--maxWorkers=4`) was superseded by config in a-1 (`ng test` rejects the flag).
 - **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); user `CLAUDE.md`.
+
+### A socket-heavy suite runs under a machine-wide `flock`, taken by the project's check step
+- **Why:** Two api suites at once ran the machine out of ephemeral ports; the only fix was a lock every agent had to remember. Taken by the check step, the lock holds without anyone remembering it.
+- **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
+- **Enforced:** user `CLAUDE.md` › This machine. Doc only.
 
 ## Working with the user
 

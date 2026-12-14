@@ -133,6 +133,7 @@
     "scripts/tests/test_removed_tests.py",
     "scripts/tests/test_spec_log.py",
     "scripts/tests/test_squash_ticket.py",
+    "scripts/tests/test_ts_scan.py",
     "scripts/tests/test_workflow_permissions.py",
     "scripts/update-skills",
     "skills-lock.json"

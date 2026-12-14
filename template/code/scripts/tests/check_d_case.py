@@ -3,10 +3,13 @@ itself: no test_ prefix, so discover doesn't collect it.
 
 A test class mixes in CheckDCase before unittest.TestCase and sets `step`, the
 step's file name in scripts/check.d beside this folder. Each test gets a fresh
-git repo as `self.root`; `write` puts a file in it and `run_step` runs the step
-there, as a subprocess started the way this OS can (gitsandbox.command).
-assertFails, assertPasses and assertBroken run the step and check its exit
-(1, 0 and 2); a class may define its own instead."""
+git repo as `self.root`, on branch main with a committer set; `write` puts a
+file in it and `run_step(*args)` runs the step there with those arguments, as a
+subprocess started the way this OS can (gitsandbox.command).
+assertFails, assertPasses and assertBroken run the step (with `args`, none by
+default) and check its exit (1, 0 and 2); a class may define its own instead.
+Tests of scripts/lib helpers that read git use the same repo, leaving `step`
+unset."""
 import os
 import subprocess
 import sys
@@ -29,7 +32,9 @@ class CheckDCase:
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, self.root)
-        self.git("init", "-q")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.root), *args], check=True)
@@ -47,29 +52,29 @@ class CheckDCase:
             self.git("add", rel)
         return file
 
-    def run_step(self, cwd=None, env=None):
-        return subprocess.run(command([STEPS / self.step]), cwd=cwd or self.root,
+    def run_step(self, *args, cwd=None, env=None):
+        return subprocess.run(command([STEPS / self.step, *args]), cwd=cwd or self.root,
                               capture_output=True, text=True, encoding="utf-8",
                               env=None if env is None else {**os.environ, **env})
 
-    def assertFails(self, *where):
+    def assertFails(self, *where, args=()):
         """The step fails, naming each of `where` (path:line:, say)."""
-        out = self.run_step()
+        out = self.run_step(*args)
         self.assertEqual(out.returncode, 1, out.stderr)
         for w in where:
             self.assertIn(w, out.stderr)
         return out
 
-    def assertPasses(self):
-        out = self.run_step()
+    def assertPasses(self, args=()):
+        out = self.run_step(*args)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out
 
-    def assertBroken(self, *where):
+    def assertBroken(self, *where, args=()):
         """The step can't run (the exit-code rule: **Exit codes** in the
         Starter's CLAUDE.md › Layer contract), with no traceback, naming each
         of `where` (the settings file, say)."""
-        out = self.run_step()
+        out = self.run_step(*args)
         self.assertEqual(out.returncode, 2, out.stderr)
         self.assertNotIn("Traceback", out.stderr)
         for w in where:

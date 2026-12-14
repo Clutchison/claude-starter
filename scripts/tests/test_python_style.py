@@ -57,8 +57,8 @@ class PythonStyle(CheckDCase, unittest.TestCase):
         (self.fake / "reply.json").write_text(json.dumps(
             {"code": code, "output": output, "fail_on": fail_on, "version_code": version_code}))
 
-    def run_step(self, cwd=None, env=None):
-        return super().run_step(cwd=cwd, env={
+    def run_step(self, *args, cwd=None, env=None):
+        return super().run_step(*args, cwd=cwd, env={
             "FAKE_UVX_DIR": str(self.fake),
             "PATH": str(self.fake / "bin") + os.pathsep + os.environ["PATH"],
             **(env or {})})

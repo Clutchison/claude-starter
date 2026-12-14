@@ -1,6 +1,7 @@
 """Scanning TypeScript source for its code, apart from strings and comments, for
 test-file scans: TEST_FILE, the one definition of a TypeScript test file's name,
-and titles(), the test titles in one. Imported (not run) by scripts/removed-tests.
+and titles(), the test titles in one (titles_at(), with the line of each).
+Imported (not run) by scripts/removed-tests and check.d/25-glossary-avoid.
 
 Every function but titles() keeps the text's length and its newlines, so an index
 or line number in what it returns is one in the text it was given.
@@ -118,7 +119,13 @@ TABLE = re.compile(r"\.\s*(?:each|for)$")
 
 
 def titles(text):
-    """Each `it`, `test` and `describe` title in text, in source order (with any
+    """Each title titles_at() finds in text, without its line."""
+    return [title for _, title in titles_at(text)]
+
+
+def titles_at(text):
+    """(line, title) for each `it`, `test` and `describe` title in text, in
+    source order, line counted from 1 where the title's string opens (with any
     `.each(...)`, `.skip`, `.only` and so on). Comments are ignored: a title inside
     one isn't a test, and one before a title or inside an `.each` table doesn't hide
     it. Nor is a call inside a string or template (`fmt("it('x')")`): calls are
@@ -141,5 +148,5 @@ def titles(text):
         while i < len(code) and code[i].isspace():
             i += 1
         if i < len(code) and code[i] in QUOTES:
-            found.append(text[i + 1:skip_string(text, i) - 1])
+            found.append((text.count("\n", 0, i) + 1, text[i + 1:skip_string(text, i) - 1]))
     return found

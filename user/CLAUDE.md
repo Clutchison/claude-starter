@@ -7,6 +7,7 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 - Production data is untouchable. Anything that empties, truncates, migrates, seeds or drops data reads its target from its own env var (never the app's `DATABASE_URL`), writes only to a database it created, and refuses a non-local host. When a decision of the user's would put prod data at risk, keep the guard, say so, and propose the safe alternative.
 - Writes through a connector to the user's own accounts (calendar, drive, mail) go to a named sandbox where one exists, and each write is confirmed with the user first.
 - A new project that ingests third-party content starts with a feasibility check on one real sample: can the content be fetched, and do the site's terms allow it? Scaffold only after that answer.
+- A fresh worktree gets its env from the project's setup: a local-only one (local database and services), never a copy of the main checkout's env file, which can point at production.
 
 ## Sessions
 
@@ -30,6 +31,7 @@ A WSL2 VM shared by up to four agents, with `earlyoom` killing the largest proce
 - Cap test workers in config, around 4 (vitest `maxWorkers`, pytest-xdist `-n 4`); uncapped runners start a worker per core (24 here).
 - A command that dies with exit 137/143 or `Killed` and no error of its own was likely earlyoom: confirm with `journalctl -u earlyoom --since "15 min ago" --no-pager | grep -iE "sending|killed"`. Then check `git status` for half-written files, check `free -h`, and rerun smaller (one spec, fewer workers). Killed again with memory free: stop and tell the user.
 - earlyoom's config and `.wslconfig` belong to the user; ask rather than change them, and leave other agents' processes alone.
+- A test suite that opens thousands of sockets (an api suite) runs under a machine-wide lock, taken by the project's own check step with `flock` on a fixed path under `/tmp`, so two agents' suites queue rather than run out of ephemeral ports, and no agent has to remember the lock. The port settings (`ip_local_port_range`, `tcp_tw_reuse`) belong to the user.
 
 ## New projects
 

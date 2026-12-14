@@ -11,12 +11,14 @@ template/code/scripts/ and in a project's scripts/:
 
 A step's settings are the project's own file .claude/checks/<step>.json at the
 top of the checkout: one JSON object, each key a setting. The step names every
-key and its default; the file overrides any of them.
+key and its default; the file overrides any of them, and Settings.given
+names the keys it set.
 
 The helpers, each documented where it is defined:
 
 - the checkout and its files: git_top, git_paths, tracked, python_files,
-  managed (the Starter manifest's managed list);
+  python_file, managed (the Starter manifest's managed list),
+  added_lines (the lines added since a ref);
 - reading: read_text, read_json_object;
 - settings: read_settings (returning Settings), fail_settings, json_kind,
   fits, allowed, squeeze.
@@ -68,6 +70,91 @@ def tracked(root, *pathspec, untracked=False):
     return git_paths(root, "ls-files", "--cached", *others, "--", *pathspec)
 
 
+def added_lines(root, ref, *pathspec):
+    """The lines added since `ref`: {path: [(line, text), ...]} for each
+    tracked file under root (limited to `pathspec` when given) whose
+    working-tree copy differs from the merge-base of `ref` and HEAD, `line`
+    counted from 1 in the working-tree copy and `text` without its line ending
+    (a symlink's one line is its target). A renamed file gives only the lines
+    its rename changed (a file renamed from a path `pathspec` leaves out counts
+    as all new); a deleted file or a submodule, none. Paths are from root, as
+    tracked() gives them, read with -z (git_paths), never from the patch's
+    headers. None, printing nothing, when `ref` or its merge-base with HEAD
+    doesn't resolve (a shallow clone, no commit yet), so the caller says what
+    that means for it; exits 2, saying why, when a later git command fails."""
+    base = subprocess.run(["git", "-C", str(root), "merge-base", ref, "HEAD"],
+                          capture_output=True)
+    if base.returncode != 0:
+        return None
+    # Both commands list the same files in the same order; a deletion has no
+    # added line, so it is left out of both, and so is a submodule, which
+    # diff.submodule=log would print with no `diff ` header.
+    options = ["--relative", "-M", "--diff-filter=d", "--ignore-submodules=all",
+               base.stdout.decode("ascii").strip(), "--", *pathspec]
+    fields = git_paths(root, "diff", "--name-status", *options)
+    files = []  # (path, patches): a type change (file to symlink) prints two
+    while fields:
+        status, count = fields[0], 2 if fields[0].startswith("R") else 1
+        files.append((fields[count], 2 if status == "T" else 1))
+        fields = fields[count + 1:]
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--no-color", "--no-ext-diff",
+                           "--no-textconv", "-U0", *options], capture_output=True)
+    if diff.returncode != 0:
+        print("git diff failed: " + diff.stderr.decode("utf-8", "replace").strip(),
+              file=sys.stderr)
+        sys.exit(2)
+    patches = _patches(diff.stdout)
+    if len(patches) != sum(n for _, n in files):
+        print(f"git diff printed {len(patches)} patches for {len(files)} files",
+              file=sys.stderr)
+        sys.exit(2)
+    found = {}
+    for path, count in files:
+        lines = [added for patch in patches[:count] for added in _added_in(patch)]
+        patches = patches[count:]
+        if lines:
+            found[path] = lines
+    return found
+
+
+def _patches(diff):
+    """The patches in `git diff` output (bytes), each a list of its lines,
+    split where a line starts with `diff `."""
+    patches = [[]]
+    for line in diff.split(b"\n"):
+        if line.startswith(b"diff "):
+            patches.append([])
+        patches[-1].append(line)
+    return patches[1:]
+
+
+def _added_in(patch):
+    """(line, text) of each line one -U0 patch adds, `line` counted from its
+    hunk's @@ header; the file headers before the first hunk are not lines."""
+    n = None
+    for line in patch:
+        if line.startswith(b"@@ "):
+            n = int(re.match(rb"@@ -\S+ \+(\d+)", line).group(1))
+        elif n is not None and line.startswith(b"+"):
+            yield n, line[1:].rstrip(b"\r").decode("utf-8", "replace")
+            n += 1
+
+
+def python_file(path):
+    """Whether the file at path is Python: it ends in .py, or its first line
+    (read as bytes, so a binary file is never decoded) is a `#!` naming python.
+    False for a file that isn't on disk or can't be opened."""
+    if not os.path.isfile(path):
+        return False
+    if path.endswith(".py"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            return bool(PYTHON_SHEBANG.match(f.readline(256)))
+    except OSError:
+        return False
+
+
 def python_files(root, folders, exclude=()):
     """The tracked files under `folders` (paths from root) that end in .py or
     whose first line is a `#!` naming python, as paths from root. The first
@@ -76,21 +163,9 @@ def python_files(root, folders, exclude=()):
     isn't on disk or can't be opened (deleted and not yet staged, a symlink to
     a folder)."""
     skip = {name.strip("/") for name in exclude}
-    found = []
-    for path in tracked(root, *folders):
-        if skip.intersection(path.split("/")[:-1]) or not os.path.isfile(
-                os.path.join(root, path)):
-            continue
-        if not path.endswith(".py"):
-            try:
-                with open(os.path.join(root, path), "rb") as f:
-                    first = f.readline(256)
-            except OSError:
-                continue
-            if not PYTHON_SHEBANG.match(first):
-                continue
-        found.append(path)
-    return found
+    return [path for path in tracked(root, *folders)
+            if not skip.intersection(path.split("/")[:-1])
+            and python_file(os.path.join(root, path))]
 
 
 def read_text(path, skip_undecodable=False, name=None):
@@ -145,11 +220,15 @@ def managed(root):
 
 class Settings(dict):
     """A step's settings, each key to its value; `path` is the file they came
-    from, as it is named in a failure (.claude/checks/<step>.json)."""
+    from, as it is named in a failure (.claude/checks/<step>.json), and
+    `given` the frozenset of keys that file set (empty without one), so a step
+    can tell a key the file set from its default, even one set to the
+    default's own value."""
 
-    def __init__(self, values, path):
+    def __init__(self, values, path, given=frozenset()):
         super().__init__(values)
         self.path = path
+        self.given = frozenset(given)
 
 
 def fail_settings(path, problem):
@@ -177,7 +256,8 @@ def fits(value, want):
 def read_settings(step, defaults, root=None):
     """The settings of `step` from .claude/checks/<step>.json under root (the
     top of the git checkout when None): `defaults` when the file is absent,
-    and each key's default when the file leaves it out.
+    and each key's default when the file leaves it out; `given` on the result
+    names the keys the file set.
 
     Exits 2, naming the file by its path from root, when it can't be read
     as one JSON object (read_json_object), a key is not in `defaults`, a
@@ -214,7 +294,7 @@ def read_settings(step, defaults, root=None):
             fail_settings(path, '"allow" entries must be objects with a string'
                                 ' "value" and a string "reason"; one is'
                                 f" {json.dumps(entry)}")
-    return Settings({**defaults, **values}, path)
+    return Settings({**defaults, **values}, path, given=values)
 
 
 def squeeze(text):

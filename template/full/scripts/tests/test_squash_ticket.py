@@ -4,6 +4,7 @@ The sandbox repo holds squash-ticket, the hooks' workflow.py and a scripts/check
 fails when a file FAIL exists; the spec's integration branch XX-17 (pushed, in its
 worktree) and ticket branch XX-21 cut from it with two pushed commits, in its
 worktree. The fake gh says #21's parent is #17."""
+import json
 import os
 import shutil
 import sys
@@ -199,6 +200,137 @@ class Refusals(SquashTicket):
         self.refused(self.squash("21"), "conflicts in a b.md;")
 
 
+class CiWorkflow(SquashTicket):
+    """#105: the CI workflow squash-ticket waits on is the starter.json `ci_workflow`
+    key, else ci.yml when "ci" is "own", else check.yml, so a project on its own CI
+    can squash on CI alone."""
+
+    CASES = (({}, "check.yml"), ({"ci": "own"}, "ci.yml"),
+             ({"ci_workflow": "build.yml"}, "build.yml"),
+             ({"ci": "own", "ci_workflow": "build.yml"}, "build.yml"))
+
+    def setUp(self):
+        super().setUp()
+        self.manifest = self.s.repo / ".claude/starter.json"
+        self.settings = json.loads(self.manifest.read_text())
+
+    def configure(self, keys):
+        self.manifest.write_text(json.dumps({**self.settings, **keys}) + "\n")
+
+    def asked_for(self):
+        return [c[c.index("--workflow") + 1] for c in self.s.gh_calls()
+                if c[:2] == ["run", "list"]]
+
+    def squashes_on(self, case):
+        keys, name = self.CASES[case]
+        self.configure(keys)
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.asked_for(), [name])
+
+    def test_with_neither_key_it_waits_on_check_yml(self):
+        self.squashes_on(0)
+
+    def test_on_its_own_ci_it_waits_on_ci_yml_and_squashes_on_it(self):
+        self.squashes_on(1)
+
+    def test_a_ci_workflow_key_is_used_without_own_ci(self):
+        self.squashes_on(2)
+
+    def test_a_ci_workflow_key_is_used_with_own_ci(self):
+        self.squashes_on(3)
+
+    def test_refusal_without_a_run_names_the_resolved_workflow(self):
+        for keys, name in self.CASES:
+            with self.subTest(keys=keys):
+                self.configure(keys)
+                self.ci("success", "0" * 40)
+                self.s.clear_gh_calls()
+                self.refused(self.squash("21"), f"gh workflow run {name} --ref XX-21")
+                self.assertEqual(self.asked_for(), [name])
+
+    def test_on_its_own_ci_a_refusal_names_the_ci_workflow_key_as_the_fix(self):
+        """A project whose own workflow isn't ci.yml finds no run, or gh fails on the
+        unknown name; either way the fix is the key."""
+        fix = "set `ci_workflow` in .claude/starter.json"
+        for keys, gh, words in (
+                ({"ci": "own"}, {"runs": []}, ("no CI run", "isn't ci.yml", fix)),
+                ({"ci": "own"}, {"fail": ["run list"]}, ("gh run list", fix)),
+                ({"ci_workflow": "b.yml"}, {"runs": []}, ("isn't b.yml", fix))):
+            with self.subTest(keys=keys, gh=gh):
+                self.configure(keys)
+                self.s.set_gh(**gh)
+                self.refused(self.squash("21"), *words)
+        self.configure({})
+        self.s.set_gh(fail=[], runs=[])
+        out = self.squash("21")
+        self.refused(out, "no CI run")
+        self.assertNotIn("ci_workflow", out.stderr)
+
+    def test_ci_workflow_prints_the_name_and_touches_nothing(self):
+        for keys, name in self.CASES:
+            with self.subTest(keys=keys):
+                self.configure(keys)
+                self.s.clear_gh_calls()
+                before = self.state()
+                for cwd in (self.s.repo, self.ticket_wt):
+                    out = self.squash("--ci-workflow", cwd=cwd)
+                    self.assertEqual((out.returncode, out.stdout, out.stderr),
+                                     (0, f"{name}\n", ""))
+                self.assertEqual(self.s.gh_calls(), [])
+                self.assertEqual(self.state(), before)
+
+    def test_ci_workflow_takes_no_other_argument(self):
+        self.assertEqual(self.squash("--ci-workflow", "21").returncode, 2)
+
+    def test_ci_workflow_refuses_without_a_readable_starter_json(self):
+        outside = self.s.root / "outside"
+        outside.mkdir()
+        for text, cwd, words in (
+                (None, outside, ("no git repo",)),
+                ("{not json", self.s.repo, ("can't read", "starter.json")),
+                ("[]", self.s.repo, ("starter.json", "no JSON object")),
+                (False, self.s.repo, ("can't read", "starter.json"))):
+            with self.subTest(text=text, cwd=cwd.name):
+                if text is False:
+                    self.manifest.unlink()
+                elif text is not None:
+                    self.manifest.write_text(text)
+                out = self.squash("--ci-workflow", cwd=cwd)
+                self.assertEqual((out.returncode, out.stdout), (1, ""), out.stderr)
+                for word in words:
+                    self.assertIn(word, out.stderr)
+                self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(self.s.gh_calls(), [])
+
+    def test_a_ci_workflow_that_is_not_a_non_empty_string_refuses(self):
+        for value in ("", "  ", 7, None, ["ci.yml"]):
+            with self.subTest(value=value):
+                self.configure({"ci": "own", "ci_workflow": value})
+                before = self.state()
+                for args in (("21",), ("--ci-workflow",)):
+                    out = self.squash(*args)
+                    self.refused(out, ".claude/starter.json", "ci_workflow")
+                    self.assertNotIn("Traceback", out.stderr)
+                    self.assertEqual(out.stdout, "")
+                self.assertEqual(self.state(), before)
+                self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
+
+    # Whole-spec review of #104, 3: --local-green never uses the workflow.
+    def test_local_green_squashes_over_a_ci_workflow_it_never_uses(self):
+        self.configure({"ci_workflow": 7})
+        self.s.set_gh(runs=[])
+        out = self.squash("--local-green", "21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    # Whole-spec review of #104, 4: the refusal names the real cause.
+    def test_a_starter_json_that_cannot_be_read_is_named_not_a_missing_prefix(self):
+        self.manifest.write_text("{not json")
+        out = self.squash("21")
+        self.refused(out, "can't read", "starter.json")
+        self.assertNotIn("names no ticket prefix", out.stderr)
+
+
 class Labels(SquashTicket):
     """#9: a bug filed with --label needs-triage needs that label on the tracker."""
 
@@ -320,6 +452,38 @@ class BuildOutput(SquashTicket):
                 self.fill(d)
                 self.refused(self.squash("21"), "uncommitted changes", word)
                 shutil.rmtree(self.ticket_wt / d)
+
+    def test_a_refusal_over_ignored_output_names_regenerable_and_its_format(self):
+        """#105: the orchestrator lists build output once, in the project, not per
+        worktree."""
+        self.ignore("keep/\n")
+        self.fill("keep")
+        (self.ticket_wt / "stray.txt").write_text("x")
+        out = self.squash("21")
+        self.refused(out, "uncommitted changes", "keep/", ".claude/regenerable",
+                     "one name per line", "gitignored", "commit that on the spec branch "
+                     "or main and merge it into this branch")
+
+    def test_the_hinted_fix_lets_this_worktree_squash(self):
+        """The hint's claim: listed on the spec branch and merged in, it passes."""
+        self.ignore("keep/\n")
+        self.fill("keep")
+        self.refused(self.squash("21"), ".claude/regenerable")
+        self.s.commit("list keep", {".claude/regenerable": "keep\n"}, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.s.git("merge", "--quiet", "--no-edit", "XX-17", cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_refusal_over_only_untracked_or_modified_files_does_not(self):
+        (self.ticket_wt / "feature.txt").write_text("changed\n")
+        (self.ticket_wt / "stray.txt").write_text("x")
+        out = self.squash("21")
+        self.refused(out, "uncommitted changes", "feature.txt", "stray.txt")
+        self.assertNotIn("regenerable", out.stderr)
 
     def squashes_with_folders(self, *folders, wt=None, args=("21",)):
         wt = wt or self.ticket_wt

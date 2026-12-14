@@ -1,15 +1,20 @@
-# Why: A deleted or moved test is invisible in a large diff; one ticket dropped an invariant test with no successor and no mention. The Standards reviewer gets the list of removed test titles (scripts/removed-tests, code layer) and accounts for each. Conditional, since core-only projects have this skill but not the script. Kept separate from 0001 and 0018 and placed outside their hunks.
-# Origin: Clutchison/bean-gpt#31 review item 4 and tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50 (claude-starter #67).
+# Why: The Standards reviewer gets three checks a large diff hides. Removed tests: a deleted or moved test is invisible in a large diff; one ticket dropped an invariant test with no successor, and another's "repeat" had different inputs, so its case was lost. The reviewer gets scripts/removed-tests' list (code layer; conditional, since core-only projects have this skill but not the script) and matches each title to a survivor by input and expected value. Doc sentences: docs, comments and hand-backs said more than the code did, three times; each added sentence is checked against the tip. Shared interfaces: one shared module gained an option per ticket; the reviewer reads its whole interface at the tip and flags single-caller options. All three sit in step 3, outside 0001's step-4 hunk and 0018's; a separate patch right after this paragraph breaks this one's reverse-apply check.
+# Origin: Clutchison/bean-gpt#31 review item 4 and tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50 (claude-starter #67); Clutchison/swantisserie#999 retro (claude-starter #104, #108).
 
 diff --git a/.agents/skills/code-review/SKILL.md b/.agents/skills/code-review/SKILL.md
-index 6574f78..baaadb7 100644
+index 6a5906e..5074c8f 100644
 --- a/.agents/skills/code-review/SKILL.md
 +++ b/.agents/skills/code-review/SKILL.md
-@@ -38,6 +38,8 @@ Look for the originating spec, in this order:
+@@ -35,6 +35,13 @@ Look for the originating spec, in this order:
  
  Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
  
-+When the project has `scripts/removed-tests`, run `scripts/removed-tests <fixed-point> <ref>` (leave `<ref>` out when reviewing `HEAD`) and give its output to the **Standards** sub-agent. Each `<file>: <title>` line is a test the change removed; the sub-agent accounts for every one: the test that now carries its assertions, or the lost test as a finding. A line saying it read no test files means it had nothing to compare, not that nothing was removed.
++When the project has `scripts/removed-tests`, run `scripts/removed-tests <fixed-point> <ref>` (leave `<ref>` out when reviewing `HEAD`) and give its output to the **Standards** sub-agent. Each `<file>: <title>` line is a test the change removed; the sub-agent accounts for every one by its inputs: the mapping names the surviving test that feeds the same input and expects the same value. A successor with a different input, or one matched only by the rule's name, means the case is lost: a finding. A line saying it read no test files means it had nothing to compare, not that nothing was removed.
++
++Give the **Standards** sub-agent these two checks as well, pasted in full beside the smell baseline. Each reads the code at the reviewed tip (through the ref, when you were given one):
++
++- **Doc sentences against the tip.** Check every sentence the diff adds to a doc or a code comment, and to the ticket's hand-back when you have it (pass it along), against the code at the tip. A sentence the tip doesn't bear out is a hard finding: a doc says what the code does at that commit, never more.
++- **A shared module's whole interface.** When the diff adds an option, parameter or field to a module other code uses, read that module's whole interface at the tip, not only the hunk, and flag each option only one caller uses (a judgement call).
 +
  On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
  

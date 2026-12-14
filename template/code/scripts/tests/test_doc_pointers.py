@@ -14,6 +14,10 @@ SETTINGS = ".claude/checks/doc-pointers.json"
 class DocPointersCase(CheckDCase):
     step = "26-doc-pointers"
 
+    def commit(self):
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com",
+                 "commit", "-q", "--no-verify", "-m", "x")
+
     def settings(self, **values):
         self.write(SETTINGS, json.dumps(values))
 
@@ -266,7 +270,7 @@ class DocPointers(DocPointersCase, unittest.TestCase):
         self.write("GLOSSARY.md",
                    "`TZ`, `ask`, `x.ab()`, `InThing…`, `gone…()`, "
                    "`git grep -i`, `ThingResult<Made>`, `new Thing()`, "
-                   "`gone-pressed`, `gone.test.ts`, `*.md`, "
+                   "`gone.test.ts`, `*.md`, "
                    "`log(`Thing refused: ${message}`)`, ``   ``.\n")
         self.assertPasses()
 
@@ -274,6 +278,116 @@ class DocPointers(DocPointersCase, unittest.TestCase):
     def test_a_bare_file_name_with_any_extension_is_skipped(self):
         self.write("GLOSSARY.md",
                    "`pyproject.toml`, `Cargo.toml`, `index.html`, `tsconfig.jsonc`\n")
+        self.assertPasses()
+
+    # Hyphenated spans (#87)
+
+    def test_a_span_naming_an_existing_step_passes(self):
+        self.write("scripts/check.d/41-here-step", "echo\n")
+        self.write("GLOSSARY.md", "Run `41-here-step`.\n")
+        self.assertPasses()
+
+    def test_a_span_naming_a_missing_step_fails_even_when_code_quotes_it(self):
+        self.write("scripts/check.d/41-here-step", "echo\n")
+        self.write("src/steps.py", 'STEPS = ["42-gone-step"]\n')
+        self.write("GLOSSARY.md", "Glossary.\n\nRun `42-gone-step`.\n")
+        self.assertFails("GLOSSARY.md:3: `42-gone-step`")
+
+    def test_a_span_naming_a_ci_only_step_passes(self):
+        self.write("scripts/check.d/ci/43-ci-step", "echo\n")
+        self.write("GLOSSARY.md", "Run `43-ci-step`.\n")
+        self.assertPasses()
+
+    # Review of #87, 1: a setup step or a layer's step is a step too.
+    def test_a_span_naming_a_setup_step_or_a_nested_step_folders_step_passes(self):
+        self.write("scripts/setup.d/44-here-setup", "echo\n")
+        self.write("template/layer/scripts/check.d/45-here-layer", "echo\n")
+        self.write("template/layer/scripts/check.d/ci/46-here-layer-ci", "echo\n")
+        self.write("GLOSSARY.md", "`44-here-setup`, `45-here-layer`, `46-here-layer-ci`.\n")
+        self.assertPasses()
+
+    def test_an_untracked_step_fails(self):
+        self.write("scripts/check.d/47-new-step", "echo\n", track=False)
+        self.write("GLOSSARY.md", "Run `47-new-step`.\n")
+        self.assertFails("GLOSSARY.md:1: `47-new-step`")
+
+    def test_a_step_in_a_folder_not_named_for_steps_fails(self):
+        self.write("scripts/other.d/48-gone-step", "echo\n")
+        self.write("GLOSSARY.md", "Run `48-gone-step`.\n")
+        self.assertFails("GLOSSARY.md:1: `48-gone-step`")
+
+    # Review of #87, 3: an end hyphen is skipped, as the docstring says.
+    def test_a_step_shaped_span_with_an_end_hyphen_is_skipped(self):
+        self.write("GLOSSARY.md", "`49-gone-step-` and `gone-tail-`.\n")
+        self.assertPasses()
+
+    def test_a_span_naming_a_tracked_file_or_folder_passes(self):
+        self.write(".github/workflows/check-windows.yml", "on: push\n")
+        self.write("src/web-kit/main.ts", "export const main = 1;\n")
+        self.write(".here-rc", "x\n")
+        self.write("GLOSSARY.md", "`check-windows`, `web-kit` and `here-rc`.\n")
+        self.assertPasses()
+
+    def test_a_file_name_fails_again_once_the_file_leaves_git(self):
+        self.write(".github/workflows/check-windows.yml", "on: push\n")
+        self.write("GLOSSARY.md", "Glossary.\n\nSee `check-windows`.\n")
+        self.assertPasses()
+        self.git("rm", "-q", "-f", ".github/workflows/check-windows.yml")
+        self.assertFails("GLOSSARY.md:3: `check-windows`")
+
+    # Review of #87, 4: removed, deleted or renamed away, the name fails again.
+    def test_a_folder_name_fails_again_once_its_files_leave_git(self):
+        self.write("src/web-kit/main.ts", "export const main = 1;\n")
+        self.write("GLOSSARY.md", "See `web-kit`.\n")
+        self.commit()
+        self.assertPasses()
+        self.git("rm", "-q", "src/web-kit/main.ts")
+        self.assertFails("GLOSSARY.md:1: `web-kit`")
+
+    def test_a_tracked_file_deleted_from_disk_fails(self):
+        (self.write("tools/old-tool.sh", "echo\n")).unlink()
+        self.write("GLOSSARY.md", "See `old-tool`.\n")
+        self.assertFails("GLOSSARY.md:1: `old-tool`")
+
+    def test_a_file_renamed_away_fails(self):
+        self.write("tools/old-tool.sh", "echo\n")
+        self.commit()
+        self.git("mv", "tools/old-tool.sh", "tools/new-tool.sh")
+        self.write("GLOSSARY.md", "See `old-tool`, not `new-tool`.\n")
+        out = self.assertFails("GLOSSARY.md:1: `old-tool`")
+        self.assertNotIn("`new-tool`", out.stderr)
+
+    def test_an_untracked_file_name_fails(self):
+        self.write("src/new-tool.ts", "export const tool = 1;\n", track=False)
+        self.write("GLOSSARY.md", "See `new-tool`.\n")
+        self.assertFails("GLOSSARY.md:1: `new-tool`")
+
+    def test_a_name_quoted_in_code_passes(self):
+        self.write("src/keys.py", "A = 'here-single'\nB = \"here-double\"\n")
+        self.write("src/keys.ts", "const c = `here-backtick`;\n")
+        self.write("GLOSSARY.md", "`here-single`, `here-double` and `here-backtick`.\n")
+        self.assertPasses()
+
+    def test_a_name_quoted_only_in_markdown_or_unquoted_in_code_fails(self):
+        self.write("docs/notes.md", 'The key "gone-pressed".\n')
+        self.write("src/keys.py", "# gone-unquoted is not a string\n")
+        self.write("GLOSSARY.md", "Glossary.\n\n`gone-pressed` and `gone-unquoted`.\n")
+        self.assertFails("GLOSSARY.md:3: `gone-pressed`", "GLOSSARY.md:3: `gone-unquoted`")
+
+    # Review of #87, 2: a patch is a diff of Markdown, not code.
+    def test_a_name_quoted_only_in_a_patch_fails(self):
+        self.write(".claude/skill-patches/0001-x.patch", '+Use "gone-patched".\n')
+        self.write("GLOSSARY.md", "See `gone-patched`.\n")
+        self.assertFails("GLOSSARY.md:1: `gone-patched`")
+
+    def test_digits_and_hyphens_only_are_skipped(self):
+        self.write("GLOSSARY.md", "Steps `80-99`, dated `2026-12-13`.\n")
+        self.assertPasses()
+
+    def test_a_hyphenated_name_on_the_allow_list_passes(self):
+        self.settings(allow=[{"value": "other-tool", "reason": "a library's"},
+                             {"value": "12-factor", "reason": "a methodology"}])
+        self.write("GLOSSARY.md", "`other-tool` and `12-factor`.\n")
         self.assertPasses()
 
     # The allow list

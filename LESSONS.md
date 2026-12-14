@@ -139,6 +139,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** Clutchison/swantisserie#999 retro (spec #104, claude-starter #107).
 - **Enforced:** code `check.d/26-doc-pointers`: with no `"prefixes"` key the default is `src/`, `scripts/`, `docs/`, plus each workspace `package.json` or `pnpm-workspace.yaml` declares (cut at its first glob to a folder, a `!` entry skipped), or, when none is declared, whichever of `web/`, `api/`, `packages/`, `apps/` hold a tracked file; the seeded `.claude/checks/doc-pointers.json` no longer pins `"prefixes"`. Tested in `scripts/tests/test_doc_pointers.py`, `scripts/tests/test_check_step.py` (`Settings.given`, which tells a set key from a default) and `tests/test_e2e.py` (the seed).
 
+### A seeded `.claude/checks/<step>.json` sets only keys that differ from the step's default
+- **Why:** The four seeds repeated their steps' defaults, and a project owns its seed, so `starter update` never rewrites it: a default changed upstream never reached a project, whose file still held the old value. `26-doc-pointers`' `"prefixes"` was left out of its seed for this reason (#107); the rest were not. A seed may be `{}`, so a project still finds where its settings go; each step's docstring lists its keys. A project built before this owns frozen defaults until it deletes every key equal to the step's default (ADR 0006).
+- **Origin:** retro of spec #104 (claude-starter #116, #118).
+- **Enforced:** `tests/test_e2e.py` `test_no_seeded_settings_key_freezes_its_steps_default` (every seeded settings file in a code build and a TypeScript-overlay build, each key against its step's `DEFAULTS`).
+
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.

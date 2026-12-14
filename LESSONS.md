@@ -88,6 +88,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #59 (bean-gpt#63, filed by bean-gpt#68); claude-starter#84 (spec #88).
 - **Enforced:** code `check.d/16-python-style`, tested in `scripts/tests/test_python_style.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `check.yml` installs `astral-sh/setup-uv` with no `if:`, asserted in `tests/test_e2e.py`.
 
+### A managed folder holding Python goes in the python overlay's seeded ruff exclude
+- **Why:** A fresh python-overlay build failed `50-ruff`: `ruff format --check` wanted to reformat the managed `scripts/lib` files, which joined the code layer after the seeded `pyproject.toml`'s `extend-exclude` was written (#99). Upstream lints managed Python with `16-python-style` only, never `ruff format`, so a project's own ruff must never see a file it may not edit. The list stays exact, so the project's own Python is still linted; `.agents` stays on it unjustified, as vendored skills may gain Python on any bump.
+- **Origin:** spec #88's whole-spec correctness review; claude-starter#99.
+- **Enforced:** `tests/test_starter.py` `test_python_seed_excludes_every_managed_python_folder_and_nothing_more`.
+
 ### An avoided glossary term fails in any case and separator form: "Player card" also catches `PlayerCard`, `playerCard`, `player-card`, `player_card`
 - **Why:** The check matched whole words only, so identifiers, CSS classes and selectors built from an avoided term passed; only a reviewer caught `PlayerCard.tsx`, and every later brief carried a manual warning.
 - **Origin:** over-notes spec #1 (#2's `PlayerCard`, `.player-card`); claude-starter #5.

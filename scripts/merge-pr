@@ -36,7 +36,6 @@ import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -143,10 +142,10 @@ class Merger:
         interval, limit = self.opts.interval, self.opts.timeout
         say(f"PR #{self.n}: waiting for it to merge, checking every {interval:g}s for up "
             f"to {limit:g}s")
-        deadline = time.monotonic() + limit
+        deadline = workflow.Deadline(limit)
         failed = None
         while True:
-            left = deadline - time.monotonic()
+            left = deadline.left()
             if left <= 0:
                 why = (f"PR #{self.n} has not merged within {limit:g}s (--timeout): main "
                        "not fast-forwarded, nothing pruned; run merge-pr again to keep "
@@ -172,7 +171,7 @@ class Merger:
                 if status == "BEHIND":
                     pr = self.update(pr)
                     self.local_green(pr.get("headRefOid") or "")
-            time.sleep(max(0, min(interval, deadline - time.monotonic())))
+            deadline.sleep(interval)
 
     def finish(self):
         if self.opts.no_wait:

@@ -502,10 +502,15 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
-### The implementer brief names `gh workflow run check.yml --ref <PREFIX>-<ticket>` and waits on the run at the exact tip
-- **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run.
-- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6).
-- **Enforced:** full `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip.
+### `scripts/ci-run` starts the project's CI workflow on a ticket branch and waits on the run at the exact tip
+- **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run. Naming the `gh workflow run` command in the brief still left each implementer to write the dispatch and wait itself.
+- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6); moved into a script by claude-starter spec #116 (#121).
+- **Enforced:** full `scripts/ci-run` (keys on HEAD's SHA through `workflow.runs_on_tip()`), tested in `scripts/tests/test_ci_run.py`; `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip, through the same `runs_on_tip()`.
+
+### An implementer starts and waits on CI through `scripts/ci-run`, and never polls the harness's task output files
+- **Why:** In claude-starter #107 a `;` chain, which runs each command whatever the one before it did, started CI on a stale commit. Implementers who waited by polling the harness's task output files left orphan loops running. One script that pushes first, refuses to dispatch after a failed push, and bounds its own wait removes both.
+- **Origin:** claude-starter spec #104 retro (spec #116, #121).
+- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); `docs/agents/implementer-brief.md` step 10 (the no-polling sentence: doc only).
 
 ### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.

@@ -41,7 +41,7 @@ user/                      user layer; installed by symlink into ~/.claude (see 
 template/                  what projects are built from, one dir per layer
   core/                      every project
   code/                      code projects (light process)
-  full/                      full process, on top of code (scripts/squash-ticket, scripts/spec-log)
+  full/                      full process, on top of code (scripts/squash-ticket, scripts/spec-log, scripts/ci-run)
   overlays/python/           stack overlays, on top of code
   overlays/typescript/
 bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
@@ -97,7 +97,7 @@ A `"source"` of `"."` means the root being updated, working tree and uncommitted
 Four optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
 - `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status. It must also make `uvx` available (`astral-sh/setup-uv`), because `16-python-style` runs ruff only through `uvx`. Which workflow `squash-ticket` waits on, and what it needs: `"ci_workflow"`.
-- `"ci_workflow": "build.yml"`: the file name of the CI workflow `scripts/squash-ticket` waits on, and the implementer dispatches, for a green run on a ticket's tip. Default `ci.yml` when `"ci"` is `"own"`, else `check.yml`; `scripts/squash-ticket --ci-workflow` prints the resolved name (the rule lives in `workflow.ci_workflow()`). What the workflow needs (a trigger `gh workflow run` can start): step 3 of `scripts/squash-ticket`'s docstring.
+- `"ci_workflow": "build.yml"`: the file name of the CI workflow `scripts/squash-ticket` waits on, and `scripts/ci-run` dispatches, for a green run on a ticket's tip. Default `ci.yml` when `"ci"` is `"own"`, else `check.yml`; `scripts/squash-ticket --ci-workflow` prints the resolved name (the rule lives in `workflow.ci_workflow()`). What the workflow needs (a trigger `gh workflow run` can start): step 3 of `scripts/squash-ticket`'s docstring.
 - `"ci_os": ["ubuntu-latest", "windows-latest"]`: the runners `check.yml` runs setup and check on, one matrix entry each (default `["ubuntu-latest"]`); the required `check` job passes only when every one passed. Add an OS the product ships to.
 - `"skip_checks": ["25-glossary-avoid"]`: `scripts/check` skips these managed `check.d` steps by exact name and prints that it did. A project-owned step is deleted instead of skipped.
 

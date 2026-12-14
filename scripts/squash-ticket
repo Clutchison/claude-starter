@@ -21,9 +21,11 @@ or any worktree. In order it:
    .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
    squash doesn't exist locally;
 3. refuses unless the newest run of the project's CI workflow (workflow.ci_workflow(),
-   which `--ci-workflow` prints) on the branch's exact tip passed. A push alone may
-   not start it on a ticket branch, so start one with
-   `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger).
+   which `--ci-workflow` prints) on the branch's exact tip (workflow.runs_on_tip(),
+   which needs gh 2.40.0 or later for `gh run list --commit`) passed. A push alone
+   may not start it on a ticket branch, so `scripts/ci-run` pushes, starts one with
+   `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger)
+   and waits for it.
    With --local-green (GitHub Actions unavailable), it instead runs scripts/setup and
    scripts/check on the tip in a throwaway worktree and posts commit status `check` =
    success on it; the check's output is also copied to the check log
@@ -205,17 +207,14 @@ def require_green(main, branch, tip, workflow_ci):
     rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
               f".claude/starter.json to its file name" if workflow_ci.configured else "")
     try:
-        runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", ci,
-                                "--json", "databaseId,headSha,status,conclusion,url",
-                                "--limit", "20")
+        on_tip = workflow.runs_on_tip(main, branch, tip, ci)
     except RuntimeError as why:
         raise Refused(f"{why}{rename}") from why
-    on_tip = [r for r in runs if r.get("headSha") == tip]
     if not on_tip:
-        raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: push {branch}, start one "
-                      f"with `gh workflow run {ci} --ref {branch}`, wait for it to "
-                      f"pass, then re-run (or use --local-green if Actions is "
-                      f"unavailable){rename}")
+        raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: run `scripts/ci-run` in "
+                      f"{branch}'s worktree (it pushes, runs `gh workflow run {ci} --ref "
+                      f"{branch}` and waits for it), then re-run once it passes (or use "
+                      f"--local-green if Actions is unavailable){rename}")
     newest = on_tip[0]
     where = newest.get("url") or f"run {newest.get('databaseId')}"
     if newest.get("status") != "completed":

@@ -36,6 +36,8 @@ A workflow that writes (tags, releases, comments, uploads) keeps its token away 
 
 ## Waiting on CI
 
+On a ticket branch, where the project has `scripts/ci-run` (full process), run it: it pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, use the recipe below.
+
 A Bash call is capped at 10 minutes, so every wait is bounded and in the foreground:
 
 ```sh

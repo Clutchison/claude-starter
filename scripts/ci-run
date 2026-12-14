@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Push the current branch, start the project's CI workflow on it, and wait on the run
+for HEAD.
+
+    scripts/ci-run [--timeout SECONDS]
+
+Run it in a ticket's worktree. It needs gh 2.40.0 or later (`gh run list --commit`;
+an older gh is refused naming the version). In order it:
+
+1. refuses on a detached HEAD, or when .claude/starter.json can't be read or its
+   `ci_workflow` isn't a non-empty string, pushing nothing;
+2. pushes HEAD with `git push -u origin <branch>`; a refused push stops it before any
+   CI starts, so CI never runs on a commit that isn't pushed;
+3. lists the runs of the project's CI workflow (workflow.ci_workflow(), the name
+   `scripts/squash-ticket --ci-workflow` prints) on HEAD's exact SHA
+   (workflow.runs_on_tip()), never the newest run on the branch, which right after a
+   dispatch can be an older commit's;
+4. starts one with `gh workflow run <workflow> --ref <branch>` only when none is
+   listed, and only with DISPATCH_FLOOR seconds or more left:
+   - with no dispatch recorded for HEAD, after the listing grace (5 s, or
+     CI_RUN_LISTING_GRACE), so a run the push itself started is waited on instead;
+   - with one recorded (in `$(git rev-parse --git-path ci-run-dispatched)`, per
+     worktree), once more when the dispatch grace (300 s, or CI_RUN_DISPATCH_GRACE)
+     has passed since it with no run listed; after that second dispatch's grace it
+     stops with exit 1, saying what to check (a later push to the branch makes the
+     dispatch run that commit instead) and that removing the record lets it dispatch
+     afresh.
+   A dispatch is recorded once sent, or when gh gives no answer before the timeout
+   (it may have landed); one gh refused is not, so a rerun sends it again. A record
+   that can't be written is reported as a warning and the wait goes on. The
+   workflow needs a `workflow_dispatch` trigger (step 3 of scripts/squash-ticket's
+   docstring): a push alone may not start it on a ticket branch;
+5. polls that run until it completes: every CI_RUN_FIRST_POLL seconds (default 1)
+   until a run is listed or dispatched, then doubling up to 15 s.
+
+Each CI_RUN_* setting is read once, from the environment, and must be a number of
+seconds within its range (LISTING_GRACE, DISPATCH_GRACE and FIRST_POLL below); the
+defaults are for real use, the short values for tests.
+
+The push and every gh call run inside --timeout (default 540 s; at most 580, under the
+10-minute cap on one Bash call; at least the listing grace, a poll and DISPATCH_FLOOR,
+plus 1 s, which is 10 s by default, so a run with nothing listed still has time to
+dispatch). Exit status: 0 the run on HEAD passed; 1 it ended any
+other way (its conclusion, its URL and the `gh run rerun <id>` that retries a flake are
+printed; a ci-run started after that rerun waits on the new attempt), or a refusal
+above, including no run listed after a second dispatch; 124 the timeout ran out
+during the push or a gh call or while waiting, or slow gh calls left too little to
+dispatch: it prints the command to rerun and what that rerun waits on (the listed run,
+the recorded dispatch, or nothing yet); 2 usage, a --timeout out of range (the message
+names the minimum), or a CI_RUN_* setting out of its range (the message names it).
+"""
+
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
+import workflow  # noqa: E402
+
+USAGE = "usage: scripts/ci-run [--timeout SECONDS]"
+DEFAULT_TIMEOUT, MAX_TIMEOUT = 540, 580
+TIMED_OUT = 124
+LONGEST_POLL = 15.0
+
+
+class Spec(NamedTuple):
+    """A setting the environment can override: its variable, default and range."""
+    name: str
+    default: float
+    floor: float
+    ceiling: Optional[float] = None
+
+
+# seconds for a run the push started to be listed, before a dispatch
+LISTING_GRACE = Spec("CI_RUN_LISTING_GRACE", 5.0, 0.5)
+# seconds for a dispatched run to be listed, before the one dispatch again
+DISPATCH_GRACE = Spec("CI_RUN_DISPATCH_GRACE", 300.0, 1.0)
+# seconds between the first polls, doubling to LONGEST_POLL once a run is listed or
+# dispatched
+FIRST_POLL = Spec("CI_RUN_FIRST_POLL", 1.0, 0.1, 1.0)
+DISPATCH_FLOOR = 3.0  # seconds a dispatch needs; with fewer left it isn't sent
+MAX_DISPATCHES = 2  # per SHA: the first, and one more if its run is never listed
+RECORD = "ci-run-dispatched"  # per worktree: "<workflow> <sha> <epoch> <count>"
+# why a completed run that isn't a success didn't pass, by conclusion
+NOT_PASSED = {
+    "failure": "a job failed",
+    "cancelled": "it was cancelled",
+    "timed_out": "it ran past GitHub's time limit",
+    "action_required": "it waits for someone to approve it on GitHub",
+    "neutral": "it ended neutral, which is not a pass",
+    "skipped": "its jobs were skipped, so nothing passed",
+    "startup_failure": "it failed to start",
+    "stale": "GitHub marked it stale",
+}
+
+
+class Refused(Exception):
+    """Why it stopped; printed to stderr, exit 1."""
+
+
+class TimedOut(Exception):
+    """The deadline ran out; exit 124."""
+
+
+class Usage(Exception):
+    """A bad argument or setting; printed to stderr, exit 2."""
+
+
+def say(line):
+    print(line, flush=True)
+
+
+class Settings(NamedTuple):
+    listing_grace: float
+    dispatch_grace: float
+    first_poll: float
+
+
+def setting(spec):
+    """The seconds spec is set to: its environment variable when set, else its default.
+    Raise Usage, naming the variable, unless it is a number within the spec's range."""
+    raw = os.environ.get(spec.name)
+    if raw is None:
+        return spec.default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    ceiling = spec.ceiling if spec.ceiling is not None else float("inf")
+    if not spec.floor <= value <= ceiling or value == float("inf"):
+        upper = f" to {spec.ceiling:g}" if spec.ceiling is not None else ""
+        raise Usage(f"{spec.name} must be a number of seconds from {spec.floor:g}{upper}, "
+                    f"not {raw!r}")
+    return value
+
+
+def read_settings():
+    return Settings(setting(LISTING_GRACE), setting(DISPATCH_GRACE), setting(FIRST_POLL))
+
+
+def minimum_timeout(settings):
+    """The shortest --timeout that can still dispatch: the listing grace, one poll and
+    DISPATCH_FLOOR, plus a second for the calls between them."""
+    return math.ceil(settings.listing_grace + settings.first_poll + DISPATCH_FLOOR + 1)
+
+
+def parse(argv, settings):
+    """The timeout in seconds; raise Usage on bad arguments or one out of range."""
+    if not argv:
+        return DEFAULT_TIMEOUT
+    if len(argv) != 2 or argv[0] != "--timeout" or not (argv[1].isascii()
+                                                        and argv[1].isdigit()):
+        raise Usage(USAGE)
+    value, least = int(argv[1]), minimum_timeout(settings)
+    if not least <= value <= MAX_TIMEOUT:
+        raise Usage(f"--timeout must be at least {least} (the listing grace, a poll and "
+                    f"the {DISPATCH_FLOOR:g} s a dispatch needs, plus 1 s) and at most "
+                    f"{MAX_TIMEOUT} (under the 10-minute cap on one Bash call), not "
+                    f"{value}\n{USAGE}")
+    return value
+
+
+class Sent(NamedTuple):
+    at: float  # wall-clock time of the latest dispatch
+    count: int  # dispatches sent on this SHA
+
+
+class Dispatches:
+    """The dispatches this worktree sent on one SHA, kept in RECORD."""
+
+    def __init__(self, here, ci, sha):
+        self.ci, self.sha = ci, sha
+        self.path = Path(workflow.git_out(here, "rev-parse", "--path-format=absolute",
+                                          "--git-path", RECORD))
+
+    def sent(self):
+        """The Sent for this workflow on this SHA, or None."""
+        try:
+            fields = self.path.read_text(encoding="utf-8").split()
+        except OSError:
+            return None
+        if len(fields) != 4 or fields[:2] != [self.ci, self.sha]:
+            return None
+        try:
+            return Sent(float(fields[2]), int(fields[3]))
+        except ValueError:
+            return None
+
+    def record(self, count):
+        self.path.write_text(f"{self.ci} {self.sha} {time.time()} {count}\n",
+                             encoding="utf-8")
+
+
+class CiRun:
+    def __init__(self, here, branch, sha, ci, timeout, settings):
+        self.here, self.branch, self.sha, self.ci = here, branch, sha, ci
+        self.timeout = timeout
+        self.settings = settings
+        self.dispatch_grace = settings.dispatch_grace
+        self.sent_now = None  # the Sent of a dispatch this run sent, should the record fail
+        self.deadline = workflow.Deadline(timeout)
+        self.dispatches = Dispatches(here, ci, sha)
+        self.waiting_on = None  # the run id the "waiting on" line last named
+        self.waiting_url = None
+
+    def left(self):
+        """Seconds left; raise TimedOut when none are."""
+        left = self.deadline.left()
+        if left <= 0:
+            raise TimedOut()
+        return left
+
+    def push(self):
+        code, out, err = workflow.git(self.here, "push", "--quiet", "-u", "origin",
+                                      self.branch, timeout=self.left())
+        if code is None:
+            raise TimedOut()
+        if code != 0:
+            raise Refused(f"pushing {self.branch} failed, so no CI was started: "
+                          f"{workflow.one_line(err or out)}")
+        say(f"pushed {self.branch}")
+
+    def listed(self):
+        return workflow.runs_on_tip(self.here, self.branch, self.sha, self.ci,
+                                    timeout=self.left())
+
+    def due(self, started):
+        """Whether to dispatch now, with nothing listed on HEAD. Refused once
+        MAX_DISPATCHES were sent and the last one's run is still not listed."""
+        sent = self.sent()
+        if sent is None:
+            # --timeout's minimum leaves DISPATCH_FLOOR after this grace and a poll, so
+            # only gh calls slower than that leave too little to dispatch (dispatch())
+            return time.monotonic() - started >= self.settings.listing_grace
+        if time.time() - sent.at < self.dispatch_grace:
+            return False
+        if sent.count >= MAX_DISPATCHES:
+            raise Refused(
+                f"the run of {self.ci} dispatched on {self.sha[:12]} was never listed, "
+                f"{self.dispatch_grace:g}s after each of {sent.count} dispatches. "
+                f"`gh workflow run --ref {self.branch}` runs whatever origin's "
+                f"{self.branch} points at, so check that nobody pushed it past "
+                f"{self.sha[:12]}; check too that {self.ci} has a workflow_dispatch "
+                f"trigger and that Actions is enabled. To dispatch afresh, remove "
+                f"{self.dispatches.path} and rerun scripts/ci-run")
+        say(f"no run listed {self.dispatch_grace:g}s after the dispatch on "
+            f"{self.sha[:12]}; dispatching once more")
+        return True
+
+    def dispatch(self):
+        """Send the dispatch and record it, unless too little time is left. A timeout
+        during the call records it too: with no answer, it may have landed."""
+        left = self.left()
+        if left < DISPATCH_FLOOR:
+            raise TimedOut()
+        sent = self.sent()
+        count = (sent.count if sent else 0) + 1
+        try:
+            workflow.gh_out(self.here, "workflow", "run", self.ci, "--ref", self.branch,
+                            timeout=left)
+        except workflow.GhTimeout:
+            self.record(count)
+            raise TimedOut() from None
+        self.record(count)
+        say(f"started {self.ci} on {self.branch} at {self.sha[:12]}")
+
+    def sent(self):
+        """The recorded dispatch on this SHA, or the one this run sent if recording it
+        failed; None when neither."""
+        return self.dispatches.sent() or self.sent_now
+
+    def record(self, count):
+        """Record a dispatch that was sent (or may have been). A record that can't be
+        written is reported, not raised: the dispatch happened, and the wait goes on."""
+        self.sent_now = Sent(time.time(), count)
+        try:
+            self.dispatches.record(count)
+        except OSError as e:
+            print(f"ci-run: warning: the dispatch of {self.ci} on {self.sha[:12]} was "
+                  f"sent, but recording it in {self.dispatches.path} failed "
+                  f"({workflow.one_line(e)}); a later scripts/ci-run, before its run is "
+                  f"listed, may dispatch it again", file=sys.stderr)
+
+    def outcome(self, run):
+        """The exit code for a completed run."""
+        where = run.get("url") or f"run {run.get('databaseId')}"
+        conclusion = run.get("conclusion")
+        if conclusion == "success":
+            say(f"CI passed on {self.branch} at {self.sha[:12]}: {where}")
+            return 0
+        why = NOT_PASSED.get(conclusion, "it did not pass")
+        print(f"ci-run: CI ended {conclusion!r} on {self.branch} at {self.sha[:12]} "
+              f"({why}): {where}. To retry a flake, run `gh run rerun "
+              f"{run.get('databaseId')}`, then scripts/ci-run again to wait on the new "
+              f"attempt; otherwise fix it and push", file=sys.stderr)
+        return 1
+
+    def wait(self):
+        """The exit code for the run of ci on sha, dispatching one when it is due."""
+        first = self.settings.first_poll
+        started, pause = time.monotonic(), first
+        while True:
+            on_tip = self.listed()
+            if on_tip:
+                run = on_tip[0]
+                if run.get("status") == "completed":
+                    return self.outcome(run)
+                if run.get("databaseId") != self.waiting_on:
+                    self.waiting_on = run.get("databaseId")
+                    self.waiting_url = run.get("url") or f"run {self.waiting_on}"
+                    say(f"waiting on {self.waiting_url} ({run.get('status')})")
+            elif self.due(started):
+                self.dispatch()
+                pause = first
+            self.deadline.sleep(pause)
+            # before any dispatch, poll every first_poll through the listing grace
+            fresh = not on_tip and self.sent() is None
+            pause = first if fresh else min(pause * 2, LONGEST_POLL)
+
+    def timed_out(self):
+        """What the 124 says: the command to rerun, and what that rerun waits on."""
+        rerun = f"rerun `scripts/ci-run --timeout {self.timeout}`"
+        if self.waiting_url:
+            then = f"{rerun} to keep waiting on {self.waiting_url}"
+        elif self.sent():
+            then = f"{rerun} to wait for the run it dispatched to be listed"
+        else:
+            then = f"no CI was started yet; {rerun} to push and start it"
+        return (f"ci-run: the {self.timeout}s timeout ran out before CI on {self.branch} "
+                f"at {self.sha[:12]} finished; {then}")
+
+    def run(self):
+        try:
+            self.push()
+            return self.wait()
+        except (TimedOut, workflow.GhTimeout):
+            print(self.timed_out(), file=sys.stderr)
+            return TIMED_OUT
+
+
+def ci_run(timeout, settings):
+    here = str(Path.cwd())
+    branch = workflow.branch_of(here)
+    if not branch:
+        raise Refused("HEAD is detached: check out the ticket's branch first; nothing was "
+                      "pushed and no CI was started")
+    ci = workflow.ci_workflow(workflow.read_config(here)).name
+    sha = workflow.git_out(here, "rev-parse", "HEAD")
+    return CiRun(here, branch, sha, ci, timeout, settings).run()
+
+
+def main(argv):
+    workflow.clean_git_env()
+    try:
+        settings = read_settings()
+        timeout = parse(argv, settings)
+    except Usage as why:
+        print(f"ci-run: {why}", file=sys.stderr)
+        return 2
+    try:
+        return ci_run(timeout, settings)
+    except (Refused, RuntimeError, ValueError) as why:
+        print(f"ci-run: {why}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -131,7 +131,7 @@ class Refusals(SquashTicket):
         for conclusion, sha, status, words in (
                 ("failure", None, "completed", ("ended 'failure'",)),
                 ("", None, "in_progress", ("still running",)),
-                ("success", "0" * 40, "completed", ("no CI run", "gh workflow run"))):
+                ("success", "0" * 40, "completed", ("no CI run", "scripts/ci-run"))):
             with self.subTest(conclusion=conclusion, status=status):
                 self.ci(conclusion, sha, status)
                 before = self.state()

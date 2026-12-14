@@ -24,11 +24,14 @@ that cuts the script's own output (`| tail`) still finds all of it in the log.
 mute() points a stream whose reader went away (`| head`) at the null device, so a
 script finishes its steps instead of stopping at its next line of output.
 
-gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
-gh_json() parses that output as JSON.
+gh_out() runs a gh command and returns its output, raising RuntimeError when it fails
+(GhTimeout, a RuntimeError, when it runs past its timeout); gh_json() parses that
+output as JSON. Deadline is a wait's bound (scripts/merge-pr, scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
 from the .claude/starter.json read_config() reads (refusing one it can't read).
+runs_on_tip() lists that workflow's runs on a branch's exact tip, newest first:
+scripts/squash-ticket requires one green, and scripts/ci-run starts and waits on one.
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
@@ -128,19 +131,41 @@ def git(cwd, *args, timeout=None):
     return run(["git", *args], cwd, timeout)
 
 
-def gh_out(cwd, *args):
+class GhTimeout(RuntimeError):
+    """A gh call stopped at its timeout: it gave no answer, so what it asked for may
+    still have happened."""
+
+
+class Deadline:
+    """A wait's bound, seconds from now."""
+
+    def __init__(self, seconds):
+        self.end = time.monotonic() + seconds
+
+    def left(self):
+        """Seconds until the bound; zero or less once it has passed."""
+        return self.end - time.monotonic()
+
+    def sleep(self, seconds):
+        """Sleep seconds, but never past the bound."""
+        time.sleep(max(0, min(seconds, self.left())))
+
+
+def gh_out(cwd, *args, timeout=None):
     """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
-    on failure."""
-    code, out, err = run(["gh", *args], cwd, encoding="utf-8")
+    on failure, GhTimeout when it runs past timeout seconds (None: no limit)."""
+    code, out, err = run(["gh", *args], cwd, timeout=timeout, encoding="utf-8")
+    if code is None:
+        raise GhTimeout(f"`gh {' '.join(args)}` stopped at the {timeout:.0f}s deadline")
     if code != 0:
         raise RuntimeError(f"`gh {' '.join(args)}` failed: {err.strip()}")
     return out
 
 
-def gh_json(cwd, *args):
-    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure, and
-    ValueError when the output is not JSON."""
-    return json.loads(gh_out(cwd, *args))
+def gh_json(cwd, *args, timeout=None):
+    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure or at
+    the timeout (gh_out(): GhTimeout), and ValueError when the output is not JSON."""
+    return json.loads(gh_out(cwd, *args, timeout=timeout))
 
 
 def git_out(cwd, *args):
@@ -251,6 +276,30 @@ def ci_workflow(found):
     return CiWorkflow(CI_WORKFLOW, False)
 
 
+GH_RUN_LIST_COMMIT = "2.40.0"  # the first gh with `run list --commit` (cli/cli#8350)
+
+
+def runs_on_tip(cwd, branch, sha, ci, timeout=None):
+    """The runs of workflow ci (a file name, ci_workflow()'s) on branch whose headSha
+    is sha, newest first, as gh lists them: {databaseId, headSha, status, conclusion,
+    url}. Right after a dispatch the newest run on the branch can be an older commit's,
+    so a caller keys on the exact tip; gh is asked for that commit's runs (--commit), so
+    newer runs on the branch never push them past --limit (gh GH_RUN_LIST_COMMIT or
+    later; an older gh is refused naming it). Raise RuntimeError when gh
+    fails (GhTimeout past timeout seconds), ValueError when it prints no JSON."""
+    try:
+        runs = gh_json(cwd, "run", "list", "--branch", branch, "--commit", sha,
+                       "--workflow", ci, "--json",
+                       "databaseId,headSha,status,conclusion,url", "--limit", "20",
+                       timeout=timeout)
+    except RuntimeError as e:
+        if "unknown flag: --commit" in str(e):
+            raise RuntimeError(f"this gh has no `run list --commit`, which needs gh "
+                               f"{GH_RUN_LIST_COMMIT} or later: upgrade gh") from e
+        raise
+    return [r for r in runs if r.get("headSha") == sha]
+
+
 TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")
 _LABEL_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*$")
 
@@ -283,7 +332,7 @@ class Failed(NamedTuple):
 def look_up(directory, wanted, seconds):
     """{name: gh's JSON answer, or Failed} for each {name: gh argv} in wanted, all run
     at once in directory and sharing one deadline of seconds."""
-    deadline = time.monotonic() + seconds
+    deadline = Deadline(seconds)
     procs = {}
     for name, argv in wanted.items():
         try:
@@ -299,7 +348,7 @@ def look_up(directory, wanted, seconds):
             answers[name] = proc
             continue
         try:
-            out, err = proc.communicate(timeout=max(0, deadline - time.monotonic()))
+            out, err = proc.communicate(timeout=max(0, deadline.left()))
         except subprocess.TimeoutExpired:
             # kill the whole group: a child of gh holding the pipes would keep us waiting
             kill_tree(proc)
@@ -598,10 +647,10 @@ def catch_up(here, seconds):
     then prune finished <prefix>-* worktrees under .claude/worktrees. The fetch and the
     GitHub lookups share seconds. Returns one line per step: main, then each worktree.
     Never changes a ref other than main and the pruned branches."""
-    started = time.monotonic()
+    deadline = Deadline(seconds)
 
     def left():
-        return max(0.0, seconds - (time.monotonic() - started))
+        return max(0.0, deadline.left())
 
     main = main_checkout(here)
     settings = config(here)

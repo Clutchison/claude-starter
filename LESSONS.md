@@ -599,6 +599,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie triage memory `never-wipe-prod-data.md` (#307, 2026-11-04); `local-dev-database.md`.
 - **Enforced:** user `CLAUDE.md`. Doc only.
 
+### A development run uses a fake and its own data folder by default; only the packaged or production build reaches the user's real account
+- **Why:** In bean-gpt spec #84 a development run could reach the user's real Google calendar: the fake was an opt-in switch, and only the whole-spec review caught it.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
+- **Enforced:** user `CLAUDE.md` › Data and publishing, beside the production-data rule it extends. Doc only.
+
 ### Connector writes go to a sandbox and are confirmed first
 - **Origin:** claude-research memory `google-calendar-ground-rules.md`.
 - **Enforced:** user `CLAUDE.md`. Doc only.
@@ -635,9 +640,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
 - **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. Doc only.
 
-### A spec run of four tickets costs about 10% of the window; from 80%, tell the user the projected cost first
-- **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend.
-- **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95).
+### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%; from 80%, tell the user the projected cost first
+- **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.
+- **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95). Ranges: retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); claude-starter spec #104 (PR #113) → spec #116.
+- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+
+### Start an implementer only while the used percentage plus 10 stays under 90
+- **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
 - **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
@@ -651,6 +661,21 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** user `CLAUDE.md` › This machine. Doc only.
 
 ## Working with the user
+
+### Every line for the user about another repo, a file or their setup is checked with a read-only command first; a reviewer's claim is a lead, not a fact
+- **Why:** In claude-starter spec #104 a reviewer's claim ("swantisserie keeps its old `prefixes`, so it keeps the old defaults") reached the Spec log, the PR body and the final summary unchecked. That repo's settings file sets only `allow`; a `cat` would have shown it.
+- **Origin:** claude-starter spec #104 (PR #113) → spec #116 (claude-starter#116).
+- **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
+
+### A step for the user never writes over a file they have: it writes a new path, and the old file goes once the new one is proven
+- **Why:** In bean-gpt spec #84 a step handed to the user overwrote their only copy of a file that held a secret. A safe path came only after the user asked.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
+- **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
+
+### A step that needs a secret first says where that secret's copies live
+- **Why:** The same bean-gpt spec #84 step: the user learned where the secret's copies were only after the step had destroyed one.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
+- **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
 
 ### Every grilling question carries a recommendation worded so "yes" accepts it
 - **Why:** The user accepts most recommendations and engages on exceptions.

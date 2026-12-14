@@ -22,8 +22,8 @@ WORKFLOWS = Path(".github") / "workflows"
 USES_KEY = r"""(\s*)(-\s+)?uses\s*:\s*(['"]?)"""
 # A `uses: <action>@<ref>` line, quoted or not: groups "action" and "ref" (and
 # USES_KEY's). Any such line matches, an input named `uses` under `with:`
-# included; pinned_uses() reads only a step's or a job's own. A `uses:` with no
-# `@ref` (a local `./` action) isn't read.
+# included; pinned_uses() and steps_using() read only a step's or a job's own
+# (own_uses). A `uses:` with no `@ref` (a local `./` action) isn't read.
 USES_PINNED = re.compile(USES_KEY + r"""(?P<action>[^'"\s]+)@(?P<ref>[^'"\s]+)\3$""")
 # A line that opens a block scalar (`run: |`, `script: >-`, `"run": &a !!str |`,
 # a keyless `- |`). Its text is every line deeper than the key, or than the `-`
@@ -178,9 +178,10 @@ def step_lines(lines, i, m):
 
 
 def steps_using(lines, action):
-    """(i, step's lines) for each step whose `uses:` (line i, from 0) names action,
-    outside a block scalar's text (lines_outside_scalars)."""
+    """(i, step's lines) for each step whose own `uses:` (line i, from 0; own_uses,
+    so not an input named `uses` under `with:`) names action, outside a block
+    scalar's text (lines_outside_scalars)."""
     rx = uses(action)
     return [(number - 1, step_lines(lines, number - 1, m))
             for number, line in lines_outside_scalars(lines)
-            if (m := rx.match(line))]
+            if (m := rx.match(line)) and own_uses(lines, number - 1)]

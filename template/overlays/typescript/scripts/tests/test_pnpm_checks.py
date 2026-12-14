@@ -143,6 +143,17 @@ class PackageManager(Repo):
         self.package()
         self.assertPasses()
 
+    def test_an_input_named_uses_under_another_steps_with_is_not_a_step(self):
+        # #102: only a step's own `uses:` is a step
+        self.workflow("check.yml", CHECK_YML.replace(
+            "          - if: hashFiles('package.json') != ''\n"
+            "            uses: pnpm/action-setup@v4\n",
+            "          - uses: example/run-action@v1\n"
+            "            with:\n"
+            "              uses: pnpm/action-setup\n"))
+        self.package()
+        self.assertPasses()
+
     def test_no_workflow_uses_pnpm_action_setup_passes(self):
         self.workflow("check.yml", CHECK_YML.replace("pnpm/action-setup@v4",
                                                      "actions/cache@v4"))

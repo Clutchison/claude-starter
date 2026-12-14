@@ -157,6 +157,17 @@ class StepsUsing(unittest.TestCase):
         self.assertEqual(yml.steps_using(lines, "a/b"),
                          [(3, ["  - uses: a/b@v2", "    with:", "      x: 1"])])
 
+    def test_an_input_named_uses_under_with_is_not_a_step(self):
+        # #102: only a `steps:` item's own `uses:` is a step (own_uses)
+        lines = textwrap.dedent("""\
+            steps:
+              - uses: a/b@v1
+                with:
+                  uses: a/b
+            """).splitlines()
+        self.assertEqual(yml.steps_using(lines, "a/b"),
+                         [(1, ["  - uses: a/b@v1", "    with:", "      uses: a/b"])])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -449,6 +449,90 @@ class DocPointers(DocPointersCase, unittest.TestCase):
         out = self.assertFails("`src/gone.ts`", "`scripts/gone`")
         self.assertNotIn("bin/gone", out.stderr)
 
+    # Spec #104 (#107): a monorepo's workspace folders are paths by default.
+    def test_a_declared_workspace_is_checked_without_settings(self):
+        self.write("package.json", json.dumps({"workspaces": ["web", "packages/*"]}))
+        self.write("web/live.ts", "export const live = 1;\n")
+        self.write("GLOSSARY.md", "`web/gone.ts`, `packages/gone/x.ts`, `web/live.ts`\n")
+        out = self.assertFails("GLOSSARY.md:1: `web/gone.ts`",
+                               "GLOSSARY.md:1: `packages/gone/x.ts`")
+        self.assertNotIn("web/live.ts", out.stderr)
+
+    def test_the_object_form_of_workspaces_is_read(self):
+        self.write("package.json", json.dumps({"workspaces": {"packages": ["api"]}}))
+        self.write("GLOSSARY.md", "`api/gone.ts`\n")
+        self.assertFails("GLOSSARY.md:1: `api/gone.ts`")
+
+    def test_pnpm_workspace_packages_are_read(self):
+        self.write("pnpm-workspace.yaml",
+                   "packages:\n  - 'apps/*'  # the apps\n  - \"!apps/skip\"\n"
+                   "catalog:\n  - 'engine'\n")
+        self.write("GLOSSARY.md", "`apps/gone/x.ts`, `engine/gone.ts`\n")
+        out = self.assertFails("GLOSSARY.md:1: `apps/gone/x.ts`")
+        self.assertNotIn("engine/gone.ts", out.stderr)
+
+    # Review of #107, 1: every block-list indent, a quoted key and a flow list.
+    def test_each_form_of_pnpm_packages_is_read(self):
+        for text in ["packages:\n- web\n- 'apps/*'\nother: 1\n",
+                     '"packages":\n  - web\n  - "apps/*"\n',
+                     "'packages': # the workspaces\n  - web\n  - apps/*\n",
+                     "packages: [web, 'apps/*']  # the workspaces\n"]:
+            with self.subTest(text=text):
+                self.write("pnpm-workspace.yaml", text)
+                self.write("GLOSSARY.md", "`web/gone.ts`, `apps/gone/x.ts`\n")
+                self.assertFails("`web/gone.ts`", "`apps/gone/x.ts`")
+
+    def test_a_multi_line_flow_list_or_an_alias_declares_nothing(self):
+        for text in ["packages: [web,\n  'apps/*']\n", "packages: *list\n"]:
+            with self.subTest(text=text):
+                self.write("pnpm-workspace.yaml", text)
+                self.write("GLOSSARY.md", "`web/gone.ts`, `apps/gone/x.ts`\n")
+                self.assertPasses()
+
+    def test_a_negated_workspace_adds_nothing(self):
+        for name, text in [("package.json", json.dumps({"workspaces": ["!web"]})),
+                           ("pnpm-workspace.yaml", "packages:\n  - '!web'\n")]:
+            with self.subTest(name=name):
+                self.write(name, text)
+                self.write("GLOSSARY.md", "`web/gone.ts`\n")
+                self.assertPasses()
+                (self.root / name).unlink()
+                self.git("rm", "-q", "--cached", name)
+
+    def test_with_no_workspace_declared_docs_and_existing_common_folders_are_checked(self):
+        self.write("GLOSSARY.md", "`docs/gone.md`, `api/gone.ts`, `web/v1/users`\n")
+        out = self.assertFails("GLOSSARY.md:1: `docs/gone.md`")
+        self.assertNotIn("api/gone.ts", out.stderr)
+        self.write("api/here.ts", "export const here = 1;\n")
+        out = self.assertFails("GLOSSARY.md:1: `docs/gone.md`", "`api/gone.ts`")
+        self.assertNotIn("web/v1/users", out.stderr)
+
+    # Review of #107, 2: an ignored or untracked folder (build output) is not
+    # a workspace, so a checkout and CI agree.
+    def test_a_common_folder_without_tracked_files_adds_nothing(self):
+        self.write(".gitignore", "api/\n")
+        self.write("api/built.js", "x\n", track=False)
+        self.write("web/draft.ts", "x\n", track=False)
+        self.write("GLOSSARY.md", "`api/gone.ts`, `web/gone.ts`\n")
+        self.assertPasses()
+
+    def test_a_package_json_without_workspaces_is_fine(self):
+        self.write("package.json", json.dumps({"name": "x"}))
+        self.write("GLOSSARY.md", "`web/gone.ts`\n")
+        self.assertPasses()
+
+    def test_a_broken_package_json_exits_2_naming_it(self):
+        for text in [b"\xff\xfe{}", "[]", "{"]:
+            with self.subTest(text=text):
+                self.write("package.json", text)
+                self.assertBroken("package.json")
+
+    def test_set_prefixes_take_no_declared_workspace(self):
+        self.settings(prefixes=["src/"])
+        self.write("package.json", json.dumps({"workspaces": ["web"]}))
+        self.write("GLOSSARY.md", "`web/gone.ts`, `docs/gone.md`\n")
+        self.assertPasses()
+
     def test_a_prefix_the_settings_name_is_checked(self):
         self.settings(prefixes=["bin/"])
         self.write("GLOSSARY.md", "`bin/gone`, `src/gone.ts`\n")

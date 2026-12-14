@@ -98,11 +98,11 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((proj / ".claude/regenerable").is_file())
         manifest = json.loads((proj / ".claude/starter.json").read_text())
         self.assertNotIn(".claude/regenerable", manifest["managed"])
-        # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed)
+        # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed);
+        # #107: less "prefixes", so the default reads the project's workspaces
         settings = json.loads((proj / ".claude/checks/doc-pointers.json").read_text())
         self.assertEqual(settings, {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
-                                    "prefixes": ["src/", "scripts/"], "allow": [],
-                                    "heading_exclude": []})
+                                    "allow": [], "heading_exclude": []})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
         self.assertIn("==> 24-action-refs", r.stdout)  # #78

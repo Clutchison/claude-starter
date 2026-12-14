@@ -75,6 +75,15 @@ class ReadSettings(unittest.TestCase):
         self.assertEqual(settings, DEFAULTS)
         self.assertEqual(settings.path, ".claude/checks/made-up.json")
 
+    # Review of #107, 3: a step can tell a key the file set from a default,
+    # even one set to the default's own value.
+    def test_given_holds_only_the_keys_the_file_set(self):
+        self.assertEqual(self.read().given, frozenset())
+        self.settings({"allow": DEFAULTS["allow"]})
+        settings = self.read()
+        self.assertEqual(settings.given, frozenset({"allow"}))
+        self.assertEqual(settings, DEFAULTS)
+
     # Whole-spec review of #88, 9: one file is named one way, by its repo path,
     # whatever is wrong with it.
     def test_a_file_that_cannot_be_read_as_json_is_named_by_its_repo_path(self):

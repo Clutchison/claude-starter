@@ -11,7 +11,8 @@ template/code/scripts/ and in a project's scripts/:
 
 A step's settings are the project's own file .claude/checks/<step>.json at the
 top of the checkout: one JSON object, each key a setting. The step names every
-key and its default; the file overrides any of them.
+key and its default; the file overrides any of them, and Settings.given
+names the keys it set.
 
 The helpers, each documented where it is defined:
 
@@ -145,11 +146,15 @@ def managed(root):
 
 class Settings(dict):
     """A step's settings, each key to its value; `path` is the file they came
-    from, as it is named in a failure (.claude/checks/<step>.json)."""
+    from, as it is named in a failure (.claude/checks/<step>.json), and
+    `given` the frozenset of keys that file set (empty without one), so a step
+    can tell a key the file set from its default, even one set to the
+    default's own value."""
 
-    def __init__(self, values, path):
+    def __init__(self, values, path, given=frozenset()):
         super().__init__(values)
         self.path = path
+        self.given = frozenset(given)
 
 
 def fail_settings(path, problem):
@@ -177,7 +182,8 @@ def fits(value, want):
 def read_settings(step, defaults, root=None):
     """The settings of `step` from .claude/checks/<step>.json under root (the
     top of the git checkout when None): `defaults` when the file is absent,
-    and each key's default when the file leaves it out.
+    and each key's default when the file leaves it out; `given` on the result
+    names the keys the file set.
 
     Exits 2, naming the file by its path from root, when it can't be read
     as one JSON object (read_json_object), a key is not in `defaults`, a
@@ -214,7 +220,7 @@ def read_settings(step, defaults, root=None):
             fail_settings(path, '"allow" entries must be objects with a string'
                                 ' "value" and a string "reason"; one is'
                                 f" {json.dumps(entry)}")
-    return Settings({**defaults, **values}, path)
+    return Settings({**defaults, **values}, path, given=values)
 
 
 def squeeze(text):

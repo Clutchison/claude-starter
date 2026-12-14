@@ -1,4 +1,5 @@
-"""bin/starter against a miniature template, so these tests pin the layer contract."""
+"""bin/starter against a miniature template, so these tests pin the layer contract; and the
+real template's python seed against the managed Python it must exclude from ruff."""
 import importlib.machinery
 import importlib.util
 import json
@@ -442,10 +443,9 @@ class StarterTest(unittest.TestCase):
         self.assertTrue(starter.source_version(self.src).endswith("-dirty"))
 
 
-# ---------- the python overlay's ruff exclude covers every managed Python folder ----------
+# ---------- the real template: the python seed's ruff exclude covers managed Python ----------
 
-TEMPLATE = HERE.parent / "template"
-PYPROJECT_SEED = TEMPLATE / "overlays/python/_seed/pyproject.toml"
+PYPROJECT_SEED = starter.TEMPLATE / "overlays/python/_seed/pyproject.toml"
 # Vendored upstream skills: no Python today, but any skill bump may bring some, and a project
 # cannot edit them, so the entry stays without managed Python to justify it.
 VENDORED_EXCLUDES = {".agents"}
@@ -466,32 +466,25 @@ def ruff_extend_exclude(toml: str) -> list[str]:
         if line.strip().startswith("["):
             break
         body.append(line)
-    m = re.search(r"^\s*extend-exclude\s*=\s*\[(.*?)\]", "\n".join(body), re.S | re.M)
-    if not m:
+    found = re.search(r"^\s*extend-exclude\s*=\s*\[(.*?)\]", "\n".join(body), re.S | re.M)
+    if not found:
         raise ValueError("no extend-exclude in [tool.ruff]")
-    return [a or b for a, b in re.findall(r'"([^"]*)"|\'([^\']*)\'', m.group(1))]
-
-
-def layer_dirs(template: Path) -> list[Path]:
-    return ([template / name for name in ("core", "code", "full")]
-            + sorted(p for p in (template / "overlays").iterdir() if p.is_dir()))
+    return [double or single
+            for double, single in re.findall(r'"([^"]*)"|\'([^\']*)\'', found.group(1))]
 
 
 def managed_python_folders(template: Path) -> set[str]:
-    """Each folder, project-relative, holding a managed .py/.pyi; a layer-root file stands
-    for itself. `_seed/`, `_fragments/` and `__pycache__` are skipped, `_tracker/<kind>/`
-    stripped."""
+    """Each project folder holding a managed .py/.pyi from any layer, as `starter` installs
+    it (every tracker); a file at the project root stands for itself."""
+    layers = {"layers": ["core", "code"], "process": "full",
+              "overlays": sorted(p.name for p in (template / "overlays").iterdir() if p.is_dir())}
+    trackers = sorted(p.name for p in (template / "core/_tracker").iterdir() if p.is_dir())
     out = set()
-    for layer in layer_dirs(template):
-        for p in layer.rglob("*"):
-            if p.suffix not in (".py", ".pyi") or not p.is_file():
-                continue
-            parts = p.relative_to(layer).parts
-            if {"_seed", "_fragments", "__pycache__"} & set(parts):
-                continue
-            if parts[0] == "_tracker":
-                parts = parts[2:]
-            out.add("/".join(parts[:-1]) or "/".join(parts))
+    for layer in starter.layer_dirs(layers, template):
+        for tracker in trackers:
+            for _, rel in starter.plain_files(layer, template, tracker):
+                if rel.suffix in (".py", ".pyi"):
+                    out.add(rel.parent.as_posix() if rel.parent.parts else rel.as_posix())
     return out
 
 
@@ -515,7 +508,8 @@ class RuffExcludeTest(unittest.TestCase):
     def test_managed_python_folders_skip_owned_composed_and_bytecode_and_strip_tracker(self):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d)
-            for rel in ("core/_tracker/github/tools/t.py", "code/scripts/lib/a.py",
+            for rel in ("core/_tracker/github/tools/t.py", "core/_tracker/local/docs/x.md",
+                        "core/.agents/skills/s/run.py", "code/scripts/lib/a.py",
                         "code/top.py", "code/_seed/tests/s.py", "code/_fragments/f.py",
                         "full/x/__pycache__/c.py", "full/docs/readme.md",
                         "overlays/python/stubs/a.pyi"):
@@ -525,7 +519,7 @@ class RuffExcludeTest(unittest.TestCase):
 
     def test_python_seed_excludes_every_managed_python_folder_and_nothing_more(self):
         excludes = ruff_extend_exclude(PYPROJECT_SEED.read_text())
-        folders = managed_python_folders(TEMPLATE)
+        folders = managed_python_folders(starter.TEMPLATE)
         uncovered = sorted(f for f in folders if not any(beneath(f, e) for e in excludes))
         self.assertEqual(uncovered, [], f"managed Python folders missing from {PYPROJECT_SEED}'s"
                                         " [tool.ruff] extend-exclude")

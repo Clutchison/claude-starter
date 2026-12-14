@@ -43,6 +43,7 @@
     ".claude/skill-patches/0017-claude-handoff-durable-destination.patch",
     ".claude/skill-patches/0018-code-review-by-ref.patch",
     ".claude/skill-patches/0019-code-review-removed-tests.patch",
+    ".claude/skill-patches/0022-to-spec-out-of-scope-is-behaviour.patch",
     ".claude/skills/ask-matt",
     ".claude/skills/chief-of-staff",
     ".claude/skills/claude-handoff",

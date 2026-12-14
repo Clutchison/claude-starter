@@ -209,8 +209,8 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** core `update-skills --pristine` (fetch and record only; refused with `--from` or `--check` and on a tree with a patch applied; replaces nothing when a locked skill is missing upstream), tested in `tests/test_update_skills.py` (`Pristine`); `check.d/83-self-hosted-in-sync`; `check.d/20-skill-patches`. The bump steps: this repo's `CLAUDE.md` → Working here.
 
 ### A vendored skill that contradicts our process gets a pointer patch, not a restatement
-- **Why:** `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
-- **Origin:** spec #54 (claude-starter#58).
+- **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
+- **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
 - **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply; `check.d/83-self-hosted-in-sync`.
 
 ### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
@@ -459,6 +459,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.
 - **Enforced:** doc only (code `docs/agents/git-workflow.md`, Waiting on CI).
 
+### Out of Scope "don't change X" means X's behaviour; a comment in X the spec makes false is in scope
+- **Why:** Spec Clutchison/bean-gpt#59 said `one-at-a-time.ts` "is not changed"; Clutchison/bean-gpt#55 removed a caller its doc comment named, and the comment went stale. Three per-ticket reviews missed it; the spec-wide review caught it, at the cost of a fixer, a CI round and a squash.
+- **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#79; spec #88 (claude-starter#95).
+- **Enforced:** core skill patch 0022 (`to-spec`, Out of Scope), applied by code `check.d/20-skill-patches` and kept in sync by `check.d/83-self-hosted-in-sync`; the rule itself is doc only.
+
+### A spec that ports a project's code files an issue on that project before its PR
+- **Why:** Spec #76 ported code from bean-gpt into the starter, and bean-gpt's copies, with the bugs our review fixed, stayed to run beside the managed steps until its retro filed Clutchison/bean-gpt#75 late.
+- **Origin:** retro of spec #76 (Clutchison/bean-gpt#75); spec #88 (claude-starter#95).
+- **Enforced:** this repo's `CLAUDE.md` › Working here. Doc only.
+
 ### Lessons that would help every project go back to the starter
 - **Why:** Lessons learned in one repo never reached the others; this file had to be assembled by hand.
 - **Origin:** claude-starter design session.
@@ -522,6 +532,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Usage gate: no new work at ≥90% of the five-hour limit
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
 - **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. Doc only.
+
+### A spec run of four tickets costs about 10% of the window; from 80%, tell the user the projected cost first
+- **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend.
+- **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95).
+- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.

@@ -68,6 +68,8 @@ A list of testing decisions that were made. Include:
 
 A description of the things that are out of scope for this spec.
 
+"Don't change X" means X's behaviour; a comment in X that the spec makes false is in scope.
+
 ## Further Notes
 
 Any further notes about the feature.

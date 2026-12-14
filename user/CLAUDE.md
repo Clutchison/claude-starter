@@ -21,7 +21,7 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 ## Waiting
 
 - A Bash call caps at 10 minutes, so every wait is bounded and repeated: `timeout 580 gh run watch <id> --exit-status`, rerun on exit 124.
-- Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish.
+- Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish. A spec run of four tickets costs about 10% of the window; from 80%, tell the user the projected cost before starting it.
 
 ## This machine
 

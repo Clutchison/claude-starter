@@ -1,0 +1,16 @@
+# Why: A spec said a file "is not changed", and a doc comment in it that the spec made false went stale past three ticket reviews; Out of Scope protects behaviour, not stale comments.
+# Origin: retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, #68) -> claude-starter#79; spec #88 (claude-starter#95). Applies after 0002.
+
+diff --git a/.agents/skills/to-spec/SKILL.md b/.agents/skills/to-spec/SKILL.md
+index 8a60c0f..f4c8972 100644
+--- a/.agents/skills/to-spec/SKILL.md
++++ b/.agents/skills/to-spec/SKILL.md
+@@ -68,6 +68,8 @@ A list of testing decisions that were made. Include:
+ 
+ A description of the things that are out of scope for this spec.
+ 
++"Don't change X" means X's behaviour; a comment in X that the spec makes false is in scope.
++
+ ## Further Notes
+ 
+ Any further notes about the feature.

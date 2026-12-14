@@ -11,13 +11,28 @@ template/code/scripts/ and in a project's scripts/:
 
 A step's settings are the project's own file .claude/checks/<step>.json at the
 top of the checkout: one JSON object, each key a setting. The step names every
-key and its default; the file overrides any of them."""
+key and its default; the file overrides any of them.
+
+The helpers, each documented where it is defined:
+
+- the checkout and its files: git_top, git_paths, tracked, python_files,
+  managed (the Starter manifest's managed list);
+- reading: read_text, read_json_object;
+- settings: read_settings (returning Settings), fail_settings, json_kind,
+  fits, allowed, squeeze.
+
+A helper a step needs and this module lacks is added here, public, and to this
+list."""
 import json
 import os
+import re
 import subprocess
 import sys
 
 SETTINGS = os.path.join(".claude", "checks")
+MANIFEST = ".claude/starter.json"
+# A first line that runs python: `#!/usr/bin/env python3`, `#!/usr/bin/python`.
+PYTHON_SHEBANG = re.compile(rb"#!.*\bpython")
 
 
 def git_top():
@@ -31,18 +46,101 @@ def git_top():
     return top.stdout.strip()
 
 
-def tracked(root, *pathspec, untracked=False):
-    """The files git tracks under root (limited to `pathspec` when given), as
-    paths from root; with `untracked`, the untracked files that aren't ignored
-    too. Exits 2, saying why, when git ls-files fails."""
-    others = ["--others", "--exclude-standard"] if untracked else []
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached",
-                             *others, "--", *pathspec], capture_output=True)
+def git_paths(root, command, *args):
+    """The NUL-separated fields of `git -C root <command> -z <args>`: each path
+    byte-for-byte as git stores it, decoded with surrogateescape (never quoted,
+    never split on a space), so os functions given one reach the same file.
+    Exits 2, saying why, when git fails."""
+    listed = subprocess.run(["git", "-C", str(root), command, "-z", *args],
+                            capture_output=True)
     if listed.returncode != 0:
-        print("git ls-files failed: "
+        print(f"git {command} failed: "
               + listed.stderr.decode("utf-8", "replace").strip(), file=sys.stderr)
         sys.exit(2)
-    return [p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p]
+    return [p for p in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def tracked(root, *pathspec, untracked=False):
+    """The files git tracks under root (limited to `pathspec` when given), as
+    paths from root (git_paths); with `untracked`, the untracked files that
+    aren't ignored too. Exits 2, saying why, when git ls-files fails."""
+    others = ["--others", "--exclude-standard"] if untracked else []
+    return git_paths(root, "ls-files", "--cached", *others, "--", *pathspec)
+
+
+def python_files(root, folders, exclude=()):
+    """The tracked files under `folders` (paths from root) that end in .py or
+    whose first line is a `#!` naming python, as paths from root. The first
+    line is read as bytes, so a binary file is never decoded; a path with a
+    folder named in `exclude` (".agents") is left out, and so is a file that
+    isn't on disk or can't be opened (deleted and not yet staged, a symlink to
+    a folder)."""
+    skip = {name.strip("/") for name in exclude}
+    found = []
+    for path in tracked(root, *folders):
+        if skip.intersection(path.split("/")[:-1]) or not os.path.isfile(
+                os.path.join(root, path)):
+            continue
+        if not path.endswith(".py"):
+            try:
+                with open(os.path.join(root, path), "rb") as f:
+                    first = f.readline(256)
+            except OSError:
+                continue
+            if not PYTHON_SHEBANG.match(first):
+                continue
+        found.append(path)
+    return found
+
+
+def read_text(path, skip_undecodable=False, name=None):
+    """path's text, decoded as UTF-8 with any byte-order mark dropped. Exits 2,
+    naming the file (as `name`, path when None: a step reading root / rel
+    names it rel), when it can't be read or isn't UTF-8; with
+    `skip_undecodable`, a file that isn't UTF-8 gives None instead."""
+    name = path if name is None else name
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as error:
+        print(f"{name}: can't be read: {error.strerror or error}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        if skip_undecodable:
+            return None
+        print(f"{name}: not UTF-8 ({error.reason} at byte {error.start})", file=sys.stderr)
+        sys.exit(2)
+
+
+def read_json_object(path, name=None):
+    """The JSON object in path, read with read_text. Exits 2, naming the file
+    (as `name`, path when None, as read_text does), when it can't be read,
+    isn't UTF-8, isn't valid JSON or holds something other than one object."""
+    name = path if name is None else name
+    try:
+        value = json.loads(read_text(path, name=name))
+    except ValueError as error:
+        print(f"{name}: not valid JSON ({error})", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(value, dict):
+        print(f"{name}: must be a JSON object, not {json_kind(value)}", file=sys.stderr)
+        sys.exit(2)
+    return value
+
+
+def managed(root):
+    """The paths the Starter manifest (.claude/starter.json under root) lists
+    as managed: files the project can't edit, since `starter update`
+    overwrites them, so a step leaves them to be checked upstream. None
+    without a manifest or a "managed" list. A manifest that can't be read,
+    isn't UTF-8 or isn't one JSON object exits 2, naming it (read_json_object)."""
+    path = os.path.join(root, MANIFEST)
+    if not os.path.exists(path):
+        return set()
+    listed = read_json_object(path, name=MANIFEST).get("managed")
+    return set(listed) if isinstance(listed, list) else set()
 
 
 class Settings(dict):
@@ -81,11 +179,11 @@ def read_settings(step, defaults, root=None):
     top of the git checkout when None): `defaults` when the file is absent,
     and each key's default when the file leaves it out.
 
-    Exits 2, naming the file, when it isn't UTF-8 JSON holding one object, a
-    key is not in `defaults`, a value's type differs from its default's (a
-    whole-number default takes only a whole number), or a
-    list's item differs in type from the first item of its default (a default
-    empty list leaves its items to the step). When `defaults` has "allow",
+    Exits 2, naming the file by its path from root, when it can't be read
+    as one JSON object (read_json_object), a key is not in `defaults`, a
+    value's type differs from its default's (a whole-number default takes only
+    a whole number), or a list's item differs in type from the first item of
+    its default (a default empty list leaves its items to the step). When `defaults` has "allow",
     each of its entries must be an object with a string "value" and a string
     "reason" (allowed() reads the values)."""
     path = os.path.join(SETTINGS, f"{step}.json").replace(os.sep, "/")
@@ -93,19 +191,9 @@ def read_settings(step, defaults, root=None):
         root = git_top()
         if root is None:
             sys.exit(2)
-    try:
-        with open(os.path.join(root, path), encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
+    if not os.path.lexists(os.path.join(root, path)):
         return Settings(defaults, path)
-    except (OSError, UnicodeDecodeError) as error:
-        fail_settings(path, f"can't be read: {error}")
-    try:
-        values = json.loads(text)
-    except json.JSONDecodeError as error:
-        fail_settings(path, f"not valid JSON: {error}")
-    if not isinstance(values, dict):
-        fail_settings(path, f"must be a JSON object, not {json_kind(values)}")
+    values = read_json_object(os.path.join(root, path), name=path)
     for key, value in values.items():
         if key not in defaults:
             fail_settings(path, f'unknown key "{key}"; the keys are '

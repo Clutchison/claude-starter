@@ -31,7 +31,8 @@ unrelated new test with the same title appears in another file, since moves are 
 per title; titles are netted by count per file, so the same title removed under one
 `describe` or class and added under another in the same file nets away; a removal left
 after netting is reported against the first file in the base's order that lost
-that title, though another file that lost it may be the one not accounted for; a regular-expression literal holding a
+that title, though another file that lost it may be the one not accounted for;
+a regular-expression literal holding a
 quote or `//`, or an apostrophe outside a string (JSX text such as `Don't`), can
 confuse the TypeScript scan; a `def test...` line inside a Python triple-quoted string
 reads as a test.

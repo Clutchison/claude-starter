@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Python's blank lines, line length and whitespace (ruff's E3, E501 and W
+rules, lines up to 100 columns), so those slips stop costing review rounds.
+
+The files: every tracked file under the settings' "paths" (from the top of the
+git checkout) that ends in .py or whose first line is a `#!` naming python
+(check_step.python_files, which leaves out a file missing from the working
+tree), less any under an `.agents/` folder (the pristine vendored skills).
+None, nothing tracked yet included: exit 0.
+
+ruff is a tool, not a dependency: it runs pinned (RUFF) through uvx only,
+never from PATH, so every machine runs the same version, with `--isolated` so
+no pyproject.toml or ruff.toml changes the rules, and `--preview`, without
+which ruff skips E3. The files go to ruff in batches of a command line at most
+COMMAND_CHARS long (Windows caps one at 32,767 characters). Its findings print
+as `path:line:column: rule-name: message` and fail the step (exit 1) when any
+batch has one. A step that can't run exits 2: no uvx (with an install hint),
+a `ruff --version` that fails first (uv exits 1 when it can't fetch ruff, as
+ruff does on a finding, so it is asked apart), uvx or ruff exiting other than
+0 or 1, or a command that can't start.
+
+Settings: the project's own .claude/checks/python-style.json, one JSON object:
+
+- "paths": folders (or files) from the top of the checkout, each naming
+  something on disk. Default ["scripts"].
+
+Settings that check_step.read_settings refuses, an empty "paths", or an entry
+of it that names nothing on disk (a typo would lint nothing): exit 2, naming
+the file."""
+import os
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from check_step import (fail_settings, git_top, python_files,  # noqa: E402
+                        read_settings)
+
+STEP = "python-style"
+DEFAULTS = {"paths": ["scripts"]}
+RUFF = "ruff==0.17.7"
+RULES = ["--isolated", "--no-cache", "--output-format", "concise",
+         "--preview", "--select", "E3,E501,W", "--line-length", "100"]
+# One ruff command line's most characters, well under Windows' 32,767.
+COMMAND_CHARS = 8000
+
+
+def batches(command, files):
+    """files split into runs of command + ["--", *run], each at most
+    COMMAND_CHARS long with a space and two quotes per argument; a file too
+    long for any batch goes in one of its own."""
+    base = sum(len(arg) + 3 for arg in command) + 3
+    run, size = [], base
+    for path in files:
+        if run and size + len(path) + 3 > COMMAND_CHARS:
+            yield run
+            run, size = [], base
+        run.append(path)
+        size += len(path) + 3
+    if run:
+        yield run
+
+
+def main():
+    root = git_top()
+    if root is None:
+        return 2
+    settings = read_settings(STEP, DEFAULTS, root)
+    if not settings["paths"]:
+        fail_settings(settings.path, '"paths" is empty: name at least one folder or file')
+    for entry in settings["paths"]:
+        if not os.path.lexists(os.path.join(root, entry)):
+            fail_settings(settings.path, f'"paths" entry "{entry}" names nothing on disk')
+    files = python_files(root, settings["paths"], exclude=(".agents",))
+    if not files:
+        return 0
+    uvx = shutil.which("uvx")
+    if uvx is None:
+        print("uvx is not installed: install uv (https://docs.astral.sh/uv/),"
+              f" which runs the pinned {RUFF}", file=sys.stderr)
+        return 2
+    try:
+        fetched = subprocess.run([uvx, "--from", RUFF, "ruff", "--version"], cwd=root,
+                                 stdout=subprocess.DEVNULL)
+    except OSError as error:
+        print(f"{uvx} can't run: {error}", file=sys.stderr)
+        return 2
+    if fetched.returncode != 0:
+        print(f"uvx can't fetch {RUFF} (exit {fetched.returncode}; see above)",
+              file=sys.stderr)
+        return 2
+    command = [uvx, "--from", RUFF, "ruff", "check", *RULES]
+    found = False
+    for run in batches(command, files):
+        try:
+            ruff = subprocess.run([*command, "--", *run], cwd=root)
+        except OSError as error:
+            print(f"{uvx} can't run: {error}", file=sys.stderr)
+            return 2
+        if ruff.returncode not in (0, 1):
+            print(f"uvx --from {RUFF} ruff exited {ruff.returncode}: it couldn't check"
+                  " the files (see above)", file=sys.stderr)
+            return 2
+        found = found or ruff.returncode == 1
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

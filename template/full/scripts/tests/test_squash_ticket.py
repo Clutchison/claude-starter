@@ -112,7 +112,6 @@ class Happy(SquashTicket):
         self.assertIn("context=check", posts[0])
         self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
 
-
     def test_local_green_runs_the_check_with_ci_set_and_says_so(self):
         """#8: --local-green stands in for CI, so the CI-only steps run too."""
         self.s.set_gh(runs=[])
@@ -177,6 +176,28 @@ class Refusals(SquashTicket):
         (self.ticket_wt / "stray.txt").write_text("x")
         self.refused(self.squash("21"), "uncommitted changes", "stray.txt")
 
+    # #89: git's paths are read with -z, so each is named as it is, whole.
+    def test_a_dirty_file_with_a_space_and_non_ascii_is_named_unquoted(self):
+        for wt in (self.spec_wt, self.ticket_wt):
+            with self.subTest(wt.name):
+                (wt / "\u00e4 b.md").write_text("x")
+                out = self.squash("21")
+                (wt / "\u00e4 b.md").unlink()
+                self.refused(out, f"{wt} has uncommitted changes (\u00e4 b.md)")
+                self.assertNotIn('"', out.stderr)
+
+    def test_a_modified_tracked_file_listed_first_is_named_in_full(self):
+        (self.spec_wt / "scripts/check").write_text(CHECK + "# changed\n")
+        self.refused(self.squash("21"), "uncommitted changes (scripts/check)")
+
+    def test_a_conflict_in_a_file_with_a_space_is_named_whole(self):
+        self.s.commit("spec side", {"a b.md": "spec\n"}, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.tip = self.s.commit("ticket side", {"a b.md": "ticket\n"}, cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+        self.refused(self.squash("21"), "conflicts in a b.md;")
+
 
 class Labels(SquashTicket):
     """#9: a bug filed with --label needs-triage needs that label on the tracker."""
@@ -202,12 +223,12 @@ class Labels(SquashTicket):
         self.assertEqual(out.returncode, 0, out.stderr)
 
 
-
 # scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails
 # unless what is installed matches deps.txt, as tsc fails on a stale node_modules.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
          "! grep -q broken deps.txt || exit 1\n"
-         "cp deps.txt .installed && echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
+         "cp deps.txt .installed && "
+         "echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
 DEPS_CHECK = "#!/bin/sh\necho checking\ncmp -s deps.txt .installed\n"
 IGNORE = "__pycache__/\n.claude/worktrees/\n.installed\ndist/\nout/\nkeep/\n"
 

@@ -1,0 +1,20 @@
+{
+  "allow": [
+    {
+      "value": "for line in git_out(main, \"worktree\", \"list\", \"--porcelain\").splitlines():",
+      "reason": "worktree list --porcelain prints each path verbatim, unquoted (only a newline in a path breaks a line), and its -z needs git 2.36; the paths are .claude/worktrees/<PREFIX>-<n>"
+    },
+    {
+      "value": "for line in git(main, \"worktree\", \"list\", \"--porcelain\").splitlines():",
+      "reason": "squash-ticket's worktrees: the same worktree list --porcelain read as workflow.worktrees, allowed for the same reason"
+    },
+    {
+      "value": "self.assertIn(\"git ls-files failed\", err.getvalue())",
+      "reason": "test_check_step asserts the message git_paths prints when git fails; the line quotes it and calls no git"
+    },
+    {
+      "value": "return (self.s.git(\"for-each-ref\", \"--format=%(refname) %(objectname)\"), self.s.git(\"for-each-ref\", \"--format=%(refname) %(objectname)\", cwd=self.s.origin), self.s.git(\"worktree\", \"list\", \"--porcelain\"))",
+      "reason": "test_squash_ticket compares this snapshot before and after a refusal, never splitting a path out of it; worktree list --porcelain's -z needs git 2.36, as the two entries above say"
+    }
+  ]
+}

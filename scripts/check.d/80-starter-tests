@@ -1,3 +1,4 @@
 #!/bin/sh
-# The Starter's own tests (tests/): bin/starter, and the end-to-end build of a project.
+# The Starter's own tests (tests/): bin/starter, the end-to-end build of a project, and
+# this repo's own check steps (80-99, such as 85-script-idioms).
 exec env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q -s tests -t tests

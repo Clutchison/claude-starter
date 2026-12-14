@@ -3,22 +3,23 @@
 Markdown included. Exempt, because they must quote the words: every GLOSSARY.md,
 docs/research/ and the vendored skills (.agents/, .claude/skills/, the skill-patch
 folders, at any depth). Exempt too, because the project cannot edit them: every Starter-managed
-file (.claude/starter.json's `managed` list) and CLAUDE.md's managed block (between
-`<!-- starter:begin -->` and `<!-- starter:end -->`); the rest of CLAUDE.md is checked. A term matches in any case with its words joined by space, `-`, `_` or
+file (check_step.managed) and CLAUDE.md's managed block (between
+`<!-- starter:begin -->` and `<!-- starter:end -->`); the rest of CLAUDE.md is
+checked. A term matches in any case with its words joined by space, `-`, `_` or
 nothing, at word or identifier boundaries: "Foo bar" matches `FooBar`, `fooBar`,
 `foo-bar`, `FOO_BAR`, but not `food bars`. An entry may name external literals
 (an API field, a library identifier) it does not cover, in backquotes after
 "except": `_Avoid_: foo key (except `x-foo-key`, `FOO_KEY`)`. Text equal to a
 literal (case-sensitive) is skipped. Syntax: docs/agents/domain.md.
-No GLOSSARY.md: pass."""
-import json
+No GLOSSARY.md: pass. A GLOSSARY.md or manifest that isn't UTF-8, or a manifest
+that isn't one JSON object: exit 2."""
 import os
 import re
 import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import tracked  # noqa: E402
+from check_step import managed, read_text, tracked  # noqa: E402
 
 # The vendored trees at any depth: in the Starter they sit under template/<layer>/.
 EXEMPT = [":(exclude,glob)**/GLOSSARY.md", ":(exclude)docs/research/",
@@ -26,7 +27,6 @@ EXEMPT = [":(exclude,glob)**/GLOSSARY.md", ":(exclude)docs/research/",
           ":(exclude,glob)**/.claude/skill-patches/**",
           ":(exclude,glob)**/.claude/skill-patches.local/**"]
 
-MANIFEST = os.path.join(".claude", "starter.json")
 CLAUDE_BEGIN, CLAUDE_END = "<!-- starter:begin -->", "<!-- starter:end -->"
 
 # Where an identifier may start or end: next to a non-alphanumeric, at a
@@ -71,16 +71,6 @@ def pattern(term):
     return re.compile(START + "(?i:" + r"(?:[ \t]+|[-_])?".join(words) + ")" + END)
 
 
-def managed():
-    """The paths .claude/starter.json lists as managed; none without a manifest."""
-    try:
-        with open(MANIFEST, encoding="utf-8") as f:
-            listed = json.load(f).get("managed")
-    except (OSError, ValueError, AttributeError):
-        return set()
-    return set(listed) if isinstance(listed, list) else set()
-
-
 def owned_lines(path, lines):
     """(n, line) of lines the project owns: in CLAUDE.md, those outside the managed
     block (the marker lines included in the block)."""
@@ -97,11 +87,10 @@ def owned_lines(path, lines):
 def main():
     if not os.path.exists("GLOSSARY.md"):
         return 0
-    with open("GLOSSARY.md", encoding="utf-8") as f:
-        terms = [(t, pattern(t), lits) for t, lits in avoided(f.read())]
+    terms = [(t, pattern(t), lits) for t, lits in avoided(read_text("GLOSSARY.md"))]
     if not terms:
         return 0
-    hits, skip = [], managed()
+    hits, skip = [], managed(".")
     for path in tracked(".", ".", *EXEMPT):
         if path in skip:
             continue

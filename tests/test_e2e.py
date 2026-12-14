@@ -8,11 +8,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 STARTER = Path(__file__).resolve().parent.parent / "bin" / "starter"
+sys.path.insert(0, str(STARTER.parent.parent / "template/code/.claude/hooks"))
+import actions_yaml  # noqa: E402  (the hooks' reader of workflow YAML)
 BEGIN = "<!-- starter:begin -->"  # the CLAUDE.md managed block's opening marker
 
 
@@ -20,6 +23,35 @@ def split_claude(proj: Path) -> tuple[str, str]:
     """A project's CLAUDE.md as (project section, managed block and what follows)."""
     project, managed = (proj / "CLAUDE.md").read_text().split(BEGIN, 1)
     return project, managed
+
+
+# The doc-reading steps' shared fixture (#91): the avoided word, and the ADR that
+# holds a backticked path, for the planted failures below.
+AVOIDED = "doohickey"
+ADR = "docs/adr/0001-one-green-check.md"
+
+
+def seed_doc_fixture(proj: Path) -> None:
+    """Seed the docs the code layer's doc-reading steps (25-glossary-avoid,
+    26-doc-pointers) read, so every one runs on one fixture in a real build and
+    two steps that disagree on one file fail the build's check (#91)."""
+    docs = {
+        "GLOSSARY.md": "# Demo\n\n**Green check**:\nThe one command that says a change is done.\n"
+                       f"_Avoid_: `{AVOIDED}`\n",
+        ADR: "# One command defines green\n\n`scripts/check` runs every step; CI and the "
+             "pre-commit hook run it too.\n",
+        "docs/style.md": "# Style\n\nA script under `scripts/` is Python 3.10 stdlib "
+                         "or POSIX sh.\n",
+        # The link to a managed doc: its spans name what only some projects have,
+        # so 26-doc-pointers leaves it to upstream (#98)
+        "CODING_STANDARDS.md": "# Coding standards\n\nStyle is in [Style](docs/style.md); green is "
+                               "**The loop** in [git-workflow](docs/agents/git-workflow.md).\n\n"
+                               "- Run `scripts/check` before every push; `25-glossary-avoid` "
+                               "is one of its steps.\n",
+    }
+    for name, text in docs.items():
+        (proj / name).parent.mkdir(parents=True, exist_ok=True)
+        (proj / name).write_text(text)
 
 
 class EndToEnd(unittest.TestCase):
@@ -39,6 +71,12 @@ class EndToEnd(unittest.TestCase):
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # Whole-spec review of #88, 1: /new-project step 3 runs the fresh build's
+        # check before anything is tracked
+        r = subprocess.run(["scripts/check"], cwd=proj, capture_output=True, text=True,
+                           env=env, timeout=540)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        seed_doc_fixture(proj)
         # #75: `new` tracks nothing; staged, the heading rule of 26-doc-pointers
         # reads the project's own Markdown
         subprocess.run(["git", "add", "-A"], cwd=proj, env=env, check=True)
@@ -67,6 +105,42 @@ class EndToEnd(unittest.TestCase):
                                     "heading_exclude": []})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
+        self.assertIn("==> 24-action-refs", r.stdout)  # #78
+        # #84: 16-python-style runs, with its owned settings seeded with the default
+        self.assertIn("==> 16-python-style", r.stdout)
+        settings = json.loads((proj / ".claude/checks/python-style.json").read_text())
+        self.assertEqual(settings, {"paths": ["scripts"]})
+        self.assertNotIn(".claude/checks/python-style.json", manifest["managed"])
+        # #91: the seeded docs reach both doc-reading steps; each planted failure,
+        # in a copy of this one build, names the planted file
+        self.assertIn("==> 25-glossary-avoid", r.stdout)
+        with self.subTest("a dead path in the ADR fails 26-doc-pointers"):
+            copy = self.copy_of(proj)
+            with open(copy / ADR, "a") as f:
+                f.write("\nThe old runner was `scripts/gone`.\n")
+            self.assert_step_fails_naming(copy, env, "26-doc-pointers", ADR)
+        with self.subTest("the avoided word in tracked code fails 25-glossary-avoid"):
+            copy = self.copy_of(proj)
+            (copy / "scripts/planted.py").write_text(f"{AVOIDED} = 1\n")
+            subprocess.run(["git", "add", "scripts/planted.py"], cwd=copy, env=env, check=True)
+            self.assert_step_fails_naming(copy, env, "25-glossary-avoid", "scripts/planted.py")
+        with self.subTest("a dead step name in the standards fails 26-doc-pointers"):
+            copy = self.copy_of(proj)
+            with open(copy / "CODING_STANDARDS.md", "a") as f:
+                f.write("\nThe browser tests are `99-gone`.\n")
+            self.assert_step_fails_naming(copy, env, "26-doc-pointers", "CODING_STANDARDS.md")
+
+    def copy_of(self, proj: Path) -> Path:
+        """A copy of a built project, its git repo included, to plant a failure in."""
+        copy = Path(tempfile.mkdtemp(dir=self.tmp)) / proj.name
+        shutil.copytree(proj, copy, symlinks=True)
+        return copy
+
+    def assert_step_fails_naming(self, proj: Path, env: dict, step: str, planted: str):
+        r = subprocess.run([f"scripts/check.d/{step}"], cwd=proj, capture_output=True,
+                           text=True, env=env, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(planted, r.stdout + r.stderr)
 
     def test_typescript_overlay_installs_its_pnpm_steps_and_pins_pnpm(self):
         # Built only: setup would install packages (see the module docstring).
@@ -233,6 +307,12 @@ class EveryOs(unittest.TestCase):
         checkouts = self.workflow.count("uses: actions/checkout@")
         self.assertGreater(checkouts, 0)
         self.assertEqual(self.workflow.count("persist-credentials: false"), checkouts)
+
+    def test_every_project_gets_uv_so_the_pinned_tools_run(self):
+        # #84: 16-python-style runs ruff through uvx only (15-shellcheck falls back to it)
+        [(_, step)] = actions_yaml.steps_using(job(self.workflow, "checks").splitlines(),
+                                               "astral-sh/setup-uv")
+        self.assertFalse(any(re.match(r"\s*(-\s+)?if\s*:", line) for line in step), step)
 
     def test_a_checkout_keeps_lf_line_endings(self):
         attributes = (self.proj / ".gitattributes").read_text().splitlines()

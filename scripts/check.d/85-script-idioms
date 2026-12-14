@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Python scripts keep two idioms: a managed step reads through scripts/lib's
+helpers, and git paths are read with -z. Both rules are the Layer contract's,
+in CLAUDE.md.
+
+The files: the tracked Python files (check_step.python_files) under template/
+and bin/, except any under a .agents/ folder (the pristine vendored skills). Each is read as UTF-8
+and cut into logical lines: one statement each, up to tokenize's NEWLINE, so a
+call split over lines is one unit. Comments are dropped, and so is a statement
+that is only a string (a docstring). A failure names file:line: (the
+statement's first line), the rule, and the statement with its whitespace
+squeezed; it exits 1.
+
+- The helper rule, in a step under template/*/scripts/check.d/ or
+  template/overlays/*/scripts/check.d/: a statement that reads text itself.
+  That is a bare open( (not os.open( or tarfile.open() with no binary mode
+  among its own arguments (a "rb" or "wb" string), a .read_text(, a
+  json.load( or json.loads(, a git ls-files outside a git_paths( or tracked(
+  call, or a whitespace squeeze (a " ".join( over a .split()). check_step has
+  read_text, read_json_object, read_settings, tracked and squeeze for these.
+- The -z rule, in every file: a statement that passes --porcelain,
+  --name-only, --name-status or ls-files, or -s or --short beside "status",
+  without -z, so a path git would quote (a space, a non-ASCII byte) reaches
+  the script quoted. A statement calling git_paths( or tracked( passes, since
+  they add the -z.
+
+Settings: .claude/checks/script-idioms.json, read through
+check_step.read_settings. Its "allow" is a list of {"value", "reason"}; a
+statement passes when, whitespace squeezed, it equals an allowed value.
+Default [].
+
+Exits 2, naming the file, when the settings are malformed, a file isn't UTF-8
+or can't be read, a file doesn't tokenize as Python, or git fails."""
+import io
+import os
+import re
+import sys
+import tokenize
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from check_step import (allowed, git_top, python_files, read_settings,  # noqa: E402
+                        read_text, squeeze)
+
+FOLDERS = ["template", "bin"]
+EXCLUDE = (".agents",)
+STEP = re.compile(r"template/(overlays/)?[^/]+/scripts/check\.d/")
+SKIP = {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT,
+        tokenize.ENCODING, tokenize.ENDMARKER}
+OPENERS, CLOSERS = "([{", ")]}"
+
+# The helper rule: (pattern, what the statement does, the helper to use).
+OPEN = re.compile(r"(?<![\w.])open\(")  # a bare open(, not os.open( or tarfile.open(
+BINARY = re.compile(r"""['"][rwxa+]*b[rwxa+]*['"]""")
+# A statement that already lists through check_step: its ls-files is the helper's.
+LISTS = re.compile(r"\b(git_paths|tracked)\(")
+TEXT_READS = [
+    (re.compile(r"\.read_text\("), ".read_text(", "check_step.read_text"),
+    (re.compile(r"\bjson\.loads?\("), "json.load( or json.loads(",
+     "check_step.read_json_object or read_settings"),
+    (re.compile(r"""(['"]) \1\.join\(.*\.split\(\)"""), '" ".join( over .split()',
+     "check_step.squeeze"),
+]
+# The -z rule: options that make git print paths, quoted unless -z is given.
+Z_FLAGS = ["--porcelain", "--name-only", "--name-status", "ls-files"]
+STATUS_SHORT = re.compile(r"(?<![\w-])(-s|--short)(?![\w-])")  # with git status only
+STATUS = re.compile(r"""['"\s]status['"\s]""")
+Z = re.compile(r"(?<![\w-])-z(?![\w-])")
+
+
+def statements(path, text):
+    """(line, text) of each logical line of text, its tokens joined with one
+    space where the source had any gap (none after an opening bracket or
+    before a closing one across lines); comments and string-only statements
+    dropped. Exits 2, naming path, when text doesn't tokenize."""
+    found, tokens = [], []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.NEWLINE:
+                if tokens and any(t.type != tokenize.STRING for t in tokens):
+                    found.append((tokens[0].start[0], joined(tokens)))
+                tokens = []
+            elif token.type not in SKIP:
+                tokens.append(token)
+    except (tokenize.TokenError, SyntaxError) as error:
+        print(f"{path}: doesn't tokenize as Python ({error})", file=sys.stderr)
+        sys.exit(2)
+    return found
+
+
+def joined(tokens):
+    out, last = "", None
+    for token in tokens:
+        if last is not None and token.start != last.end:
+            across = token.start[0] != last.end[0]
+            if not (across and (last.string in OPENERS or token.string in CLOSERS)):
+                out += " "
+        out += token.string
+        last = token
+    return squeeze(out)
+
+
+def arguments(line, start):
+    """The text of the call whose "(" is at line[start - 1], up to its
+    matching ")" (or the line's end), quoted strings skipped over."""
+    depth, quote, i = 1, None, start
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch in OPENERS:
+            depth += 1
+        elif ch in CLOSERS:
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    return line[start:i]
+
+
+def helper_findings(line):
+    """What line does that a managed step leaves to check_step."""
+    if any(not BINARY.search(arguments(line, m.end())) for m in OPEN.finditer(line)):
+        yield "open( with no binary mode: use check_step.read_text"
+    for pattern, does, helper in TEXT_READS:
+        if pattern.search(line):
+            yield f"{does}: use {helper}"
+    if "ls-files" in line and not LISTS.search(line):
+        yield "git ls-files: use check_step.tracked or git_paths"
+
+
+def z_findings(line):
+    if Z.search(line) or LISTS.search(line):
+        return
+    flags = [flag for flag in Z_FLAGS if flag in line]
+    if STATUS.search(line):
+        flags += [m.group(1) for m in STATUS_SHORT.finditer(line)]
+    for flag in flags:
+        yield f"{flag} without -z: read the paths with -z (check_step.git_paths)"
+
+
+def main():
+    root = git_top()
+    if root is None:
+        return 2
+    settings = read_settings("script-idioms", {"allow": []}, root)
+    allow = allowed(settings)
+    hits = []
+    for path in python_files(root, FOLDERS, exclude=EXCLUDE):
+        text = read_text(os.path.join(root, path), name=path)
+        in_step = bool(STEP.match(path))
+        for number, line in statements(path, text):
+            if line in allow:
+                continue
+            problems = list(z_findings(line))
+            if in_step:
+                problems = list(helper_findings(line)) + problems
+            for problem in problems:
+                hits.append(f"{path}:{number}: {problem}\n    {line}")
+    if hits:
+        print("Scripts must keep the Layer contract's idioms (CLAUDE.md › Layer contract);"
+              f" fix the line, or allow it with a reason in {settings.path}:",
+              file=sys.stderr)
+        print("\n".join(hits), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

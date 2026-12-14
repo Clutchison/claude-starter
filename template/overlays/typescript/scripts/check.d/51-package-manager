@@ -3,14 +3,17 @@
 .github/workflows runs pnpm/action-setup without a `version` of its own: the action
 reads pnpm's version from that field, and without it every CI run fails at setup
 while scripts/check passes locally. Workflows are read by line and indentation
-(.claude/hooks/actions_yaml.py)."""
-import json
+(.claude/hooks/actions_yaml.py). A package.json that isn't one UTF-8 JSON object: exit 2."""
+import os
 import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import actions_yaml as yml  # noqa: E402
+from check_step import read_json_object  # noqa: E402
 
 VERSION = re.compile(r"(?<![\w-])version\s*:")
 
@@ -27,12 +30,9 @@ def main():
         uses += unversioned(path)
     if not uses:
         return 0
-    try:
-        with open("package.json") as f:
-            if json.load(f).get("packageManager"):
-                return 0
-    except FileNotFoundError:
-        pass
+    if os.path.exists("package.json") and \
+            read_json_object("package.json").get("packageManager"):
+        return 0
     print("package.json has no `packageManager` (\"pnpm@<version>\"), but "
           "pnpm/action-setup reads pnpm's version from it here:", file=sys.stderr)
     print("\n".join(uses), file=sys.stderr)

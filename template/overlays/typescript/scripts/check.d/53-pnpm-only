@@ -3,14 +3,19 @@
 dependencies go through pnpm (`pnpm add`, `pnpm install`), tools run with
 `pnpm exec` (or `pnpm dlx` for one not in the lockfile). npm and npx ignore
 pnpm-lock.yaml, resolve other versions, and npx runs packages that are not
-dependencies. Matches the bare words only (`npm-run-all`, `.npmrc` pass)."""
-import json
+dependencies. Matches the bare words only (`npm-run-all`, `.npmrc` pass).
+A package.json that isn't one UTF-8 JSON object, or whose "scripts" isn't an
+object of strings: exit 2."""
+import os
 import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import actions_yaml as yml  # noqa: E402
+from check_step import read_json_object  # noqa: E402
 
 WORD = re.compile(r"(?<![\w./@-])(npm|npx)(?![\w.-])")
 
@@ -21,11 +26,12 @@ def main():
         for n, line in enumerate(yml.read(path), 1):
             if WORD.search(line):
                 hits.append(f"{path}:{n}: {line.strip()}")
-    try:
-        with open("package.json") as f:
-            scripts = json.load(f).get("scripts") or {}
-    except FileNotFoundError:
-        scripts = {}
+    scripts = {}
+    if os.path.exists("package.json"):
+        scripts = read_json_object("package.json").get("scripts", {})
+    if not (isinstance(scripts, dict) and all(isinstance(c, str) for c in scripts.values())):
+        print('package.json: "scripts" must be an object of strings', file=sys.stderr)
+        return 2
     hits += [f"package.json scripts.{name}: {cmd}" for name, cmd in scripts.items()
              if WORD.search(cmd)]
     if hits:

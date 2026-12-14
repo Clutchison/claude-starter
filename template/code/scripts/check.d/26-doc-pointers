@@ -11,8 +11,10 @@ to by a relative Markdown link outside its fenced blocks is read too: inline
 (`[text](docs/style.md#part "title")`, `[text](<a b.md>)`) or a reference
 definition (`[ref]: docs/style.md`), percent-encoding decoded and any
 `#anchor` dropped. A link to a URL is not one. A doc that is missing is
-skipped, and each doc is read once. A doc that isn't UTF-8, or no git
-checkout: exit 2.
+skipped, and so is a managed one (check_step.managed: the project can't edit
+it, and its spans name what only some projects have, so it is checked
+upstream); each doc is read once. A doc that isn't UTF-8, a manifest that
+isn't one JSON object, or no git checkout: exit 2.
 
 In each doc, every inline code span outside fenced code blocks (CommonMark: a
 fence opens with 3+ backticks or tildes indented 0-3 spaces, and closes with
@@ -28,16 +30,35 @@ checked. Fails, naming doc:line: and the span:
 - a name that no code has: a span that is an identifier or dotted identifiers,
   with an optional `()` (`loadThing`, `PodKeeper.sent()`), with a part of four
   or more characters that `git grep -w` (case-sensitive, tracked and untracked
-  files, not ignored ones) finds in no file outside `*.md`. This step's own
-  files (OWN_FILES: the step, its test, its settings) are left out too, at any
-  depth. Parts under four characters are skipped.
+  files, not ignored ones) finds in no file outside `*.md` and `*.patch` (a
+  skill patch is a diff of Markdown). This step's own files (OWN_FILES: the
+  step, its test, its settings) are left out too, at any depth. Parts under
+  four characters are skipped.
+- a hyphenated name that names nothing here: a span shaped like a check
+  step's name (two digits, a hyphen, a lowercase name: `81-gone`), or
+  lowercase letters and digits joined by hyphens (`gone-pressed`), read in
+  this order:
+  1. A step's name passes when a tracked file of that name, still on disk,
+     sits directly in a folder that is, or ends in, scripts/check.d,
+     scripts/check.d/ci or scripts/setup.d (a layer's
+     template/overlays/python/scripts/check.d too), and fails when none
+     does, even if some file quotes it.
+  2. A span of only digits and hyphens (`80-99`, `2026-12-13`) is skipped.
+  3. A span equal to the name, up to its first dot, of a tracked file still
+     on disk (`check-windows` for .github/workflows/check-windows.yml; a
+     dotfile's leading dot aside), or of a folder holding one, passes. Once
+     the file is renamed away or leaves git, the span fails again.
+  4. Any other span passes only when a file outside Markdown, patches and
+     OWN_FILES (the same files and flags as above) holds it as a whole
+     quoted literal: 'gone-pressed', "gone-pressed" or `gone-pressed`.
 
 A span on an `_Avoid_:` line is skipped: 25-glossary-avoid keeps its terms out
 of code, and its `except` literals are another project's names.
 
 Any other span is skipped by its shape: a placeholder (`InThing…`,
 `<name>.test.ts`), a command (`git grep -i`), a piece of code (`new Thing()`,
-`ThingResult<Made>`), a hyphenated word (`gone-pressed`) or a bare file name
+`ThingResult<Made>`), a hyphenated span with uppercase, other punctuation or
+an end hyphen (`Gone-Pressed`, `gone-tool.ts`, `-gone`) or a bare file name
 (`pyproject.toml`, `gone.test.ts`: no `()`, and its last dotted part is 1-5
 lowercase letters or digits, read as a file extension).
 
@@ -72,7 +93,8 @@ whose keys each override a default (a key left out, or no file, keeps it):
 - "prefixes": the starts of a span that make it a path. Default
   ["src/", "scripts/"].
 - "allow": names that pass though no code has them, each an object with a
-  string "value" and a string "reason" (why it isn't this project's code).
+  string "value" and a string "reason" (why it isn't this project's code),
+  a hyphenated name's or a step-shaped one's too.
   A value matches a whole span (`ThirdParty.method()`, whitespace squeezed)
   or one dotted part of it (`ThirdParty`). Default []. Keep it short: an
   entry is a name no rename here can kill.
@@ -80,8 +102,7 @@ whose keys each override a default (a key left out, or no file, keeps it):
   (`template/` in a repo whose copies there are checked where installed).
   Default [].
 
-A settings file that isn't a JSON object, an unknown key, a value of the wrong
-type, an "allow" entry without the two strings, a "heading_exclude" entry
+Settings that check_step.read_settings refuses, a "heading_exclude" entry
 that isn't a string, or a "docs" entry that is absolute or leaves the
 checkout: exit 2, naming the file.
 
@@ -92,22 +113,29 @@ or in a fence inside a list item indented 4+ spaces, is read as text. A
 pointing file that isn't UTF-8 is skipped. A bare doc name is read in the
 pointing file's folder only, so one that exists only at the top, named from a
 subfolder, is skipped as missing. A name passes when any other file outside
-Markdown has the word, even in a comment or in an unrelated sense. A dotted
-name without `()` whose last part is short and lowercase (`PodKeeper.sent`)
-reads as a file name and is skipped."""
+Markdown and patches has the word, even in a comment or in an unrelated
+sense. A dotted name without `()` whose last part is short and lowercase
+(`PodKeeper.sent`) reads as a file name and is skipped. A hyphenated name
+passes on any quoted literal outside Markdown and patches, a code comment's
+included, and on any tracked file or folder of that name, an unrelated one
+too; a new file's name fails until it is tracked (`git add`). A step's name
+passes on a step in any step folder, a layer this project doesn't install
+included. Prose shaped like a step's name (`12-factor`) fails: it needs the
+"allow" list."""
+import functools
 import json
 import os
 import posixpath
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
-                        squeeze, tracked)
+from check_step import (allowed, fail_settings, git_top, managed,  # noqa: E402
+                        read_settings, read_text, squeeze, tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
@@ -151,17 +179,15 @@ TICKS = re.compile(r"`+")
 # A GLOSSARY.md `_Avoid_:` line: its terms and `except` literals are words to keep
 # out of code (25-glossary-avoid), so it holds no pointer.
 AVOID = re.compile(r"\s*_Avoid_\s*:")
-
-
-class NotUtf8(Exception):
-    pass
-
-
-def read(doc):
-    try:
-        return doc.read_text(encoding="utf-8-sig")  # a BOM is not text
-    except UnicodeDecodeError as error:
-        raise NotUtf8(doc) from error
+# Hyphenated spans. A step's name (`26-doc-pointers`), found in a folder of
+# STEP_FOLDERS at any depth; any other lowercase hyphenated name
+# (`gone-pressed`); one of only digits and hyphens (`80-99`, `2026-12-13`)
+# names nothing. Neither ends in a hyphen.
+STEP_NAME = re.compile(r"\d\d-[a-z][a-z0-9]*(?:-+[a-z0-9]+)*")
+STEP_FOLDERS = ("scripts/check.d", "scripts/check.d/ci", "scripts/setup.d")
+HYPHENATED = re.compile(r"[a-z0-9]+(?:-+[a-z0-9]+)+")
+DIGITS_AND_HYPHENS = re.compile(r"[0-9-]+")
+QUOTES = ("'", '"', "`")
 
 
 def prose(text):
@@ -198,7 +224,7 @@ def linked(root, standards):
     """The *.md in root that standards links to by a relative Markdown link
     outside its fenced blocks, as paths from root."""
     targets = []
-    for _, line in prose(read(root / standards)):
+    for _, line in prose(read_text(root / standards, name=standards)):
         targets += [a or b for a, b in INLINE_LINK.findall(line)]
         reference = REFERENCE.match(line)
         if reference:
@@ -216,14 +242,20 @@ def linked(root, standards):
     return found
 
 
+def outside_checkout(path):
+    """Whether path, normalised and with `/` separators, is absolute (a drive
+    letter too) or leaves the checkout through `..`."""
+    return (posixpath.isabs(path) or bool(re.match(r"[A-Za-z]:", path))
+            or path == ".." or path.startswith("../"))
+
+
 def listed_docs(settings):
     """The settings' "docs" entries, `./` and `x/../` normalised away; exits 2,
     naming the settings file, on one that is absolute or leaves the checkout."""
     entries = []
     for entry in settings["docs"]:
         path = posixpath.normpath(entry.replace("\\", "/"))
-        if (posixpath.isabs(path) or re.match(r"[A-Za-z]:", path)
-                or path == ".." or path.startswith("../")):
+        if outside_checkout(path):
             fail_settings(settings.path, f'"docs" entry {json.dumps(entry)} is outside'
                                          " the checkout; name docs from its top")
         entries.append(path)
@@ -233,7 +265,7 @@ def listed_docs(settings):
 def docs(root, listed):
     """The docs to read, as paths from root, in the order listed (a glob's
     matches sorted), then those CODING_STANDARDS.md links to; each once, a
-    missing one left out."""
+    missing or managed one left out."""
     found = []
     for entry in listed:
         if GLOB.search(entry):
@@ -243,8 +275,9 @@ def docs(root, listed):
             found.append(entry)
     if STANDARDS in found:
         found += linked(root, STANDARDS)
+    skip = managed(root)
     return [doc for i, doc in enumerate(found)
-            if doc not in found[:i] and (root / doc).is_file()]
+            if doc not in found[:i] and doc not in skip and (root / doc).is_file()]
 
 
 def dead_path(root, span, prefixes):
@@ -337,36 +370,35 @@ def heading_exclude(settings):
 def target_doc(root, rel, doc):
     """The doc a pointer in rel names, or None when it isn't one to read: not
     Markdown (a folder too), absolute, outside the checkout, or missing."""
-    if not doc.endswith(".md") or posixpath.isabs(doc) or re.match(r"[A-Za-z]:", doc):
+    if not doc.endswith(".md"):
         return None
     if "/" in doc and not doc.startswith(("./", "../")):
         path = posixpath.normpath(doc)
     else:
         path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), doc))
-    if path == ".." or path.startswith("../") or not (root / path).is_file():
+    if outside_checkout(path) or not (root / path).is_file():
         return None
     return path
 
 
 def dead_headings(root, exclude):
     """Each `file:line:` failure of a pointer whose doc lacks its heading. A
-    pointing file that isn't UTF-8 is skipped; a doc that isn't raises
-    NotUtf8."""
+    pointing file that isn't UTF-8 is skipped; a doc that isn't exits 2
+    (read_text)."""
     dead = []
     cache = {}
     for rel in tracked(root):
         if not rel.endswith(".md") or rel.startswith(exclude) or not (root / rel).is_file():
             continue
-        try:
-            text = read(root / rel)
-        except NotUtf8:
+        text = read_text(root / rel, skip_undecodable=True)
+        if text is None:
             continue
         for number, x, doc in pointers(text):
             path = target_doc(root, rel, doc)
             if path is None:
                 continue
             if path not in cache:
-                cache[path] = targets(read(root / path))
+                cache[path] = targets(read_text(root / path, name=path))
             headings, leads = cache[path]
             if squeeze(x) not in headings and unled(squeeze(x)) not in leads:
                 dead.append(f"{rel}:{number}: **{x}** in `{doc}`: no heading"
@@ -381,18 +413,65 @@ def names(span):
     return [part for part in span.removesuffix("()").split(".") if len(part) >= 4]
 
 
-def in_code(root, name):
-    """Whether git grep -w finds name in a file outside Markdown and OWN_FILES
-    (at any depth)."""
+@functools.lru_cache(maxsize=None)
+def in_code(root, *patterns, word=False):
+    """Whether git grep finds any of patterns (fixed strings; with word, as a
+    whole word) in a file outside Markdown, patches (diffs of Markdown) and
+    OWN_FILES (at any depth)."""
     found = subprocess.run(
-        ["git", "-C", str(root), "grep", "-q", "-I", "--untracked", "-w", "-F",
-         "-e", name, "--", ":(exclude)*.md",
+        ["git", "-C", str(root), "grep", "-q", "-I", "--untracked", "-F",
+         *(["-w"] if word else []), *(arg for p in patterns for arg in ("-e", p)),
+         "--", ":(exclude)*.md", ":(exclude)*.patch",
          *(f":(exclude,glob)**/{own}" for own in OWN_FILES)],
         capture_output=True, text=True, encoding="utf-8")
     if found.returncode > 1:
         print(f"git grep failed: {found.stderr.strip()}", file=sys.stderr)
         sys.exit(2)
     return found.returncode == 0
+
+
+@functools.lru_cache(maxsize=None)
+def file_names(root):
+    """The name of each tracked file still on disk, up to its first dot (a
+    dotfile's leading dot aside: `.here-rc` is `here-rc`), and of each folder
+    holding one, in the checkout at root."""
+    found = set()
+    for path in tracked(root):
+        if (root / path).exists():
+            *folders, file = PurePosixPath(path).parts
+            found.update(folders)
+            found.add(file[1:].split(".")[0] if file.startswith(".")
+                      else file.split(".")[0])
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def step_names(root):
+    """The name of each tracked file still on disk directly in a folder that
+    is, or ends in, one of STEP_FOLDERS (template/overlays/python/scripts/
+    check.d counts), in the checkout at root."""
+    found = set()
+    for path in tracked(root):
+        folder, _, name = path.rpartition("/")
+        if (any(folder == steps or folder.endswith("/" + steps) for steps in STEP_FOLDERS)
+                and (root / path).exists()):
+            found.add(name)
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def dead_hyphenated(root, span):
+    """Why span, a hyphenated name, names nothing here, or None when it does."""
+    if STEP_NAME.fullmatch(span):
+        if span in step_names(root):
+            return None
+        return f"no tracked step of that name in {', '.join(STEP_FOLDERS)}"
+    if DIGITS_AND_HYPHENS.fullmatch(span) or span in file_names(root):
+        return None
+    if in_code(root, *(f"{quote}{span}{quote}" for quote in QUOTES)):
+        return None
+    return ("no tracked file or folder has that name, and no file outside"
+            " Markdown and patches has it as a quoted string")
 
 
 def main():
@@ -404,28 +483,25 @@ def main():
     known = allowed(settings)
     prefixes = tuple(settings["prefixes"])
     exclude = heading_exclude(settings)
-    seen = {}
     dead = []
-    try:
-        for doc_path in docs(root, listed_docs(settings)):
-            for number, span in spans(read(root / doc_path)):
-                if prefixes and dead_path(root, span, prefixes):
-                    dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
-                if squeeze(span) in known:
+    for doc_path in docs(root, listed_docs(settings)):
+        for number, span in spans(read_text(root / doc_path, name=doc_path)):
+            if prefixes and dead_path(root, span, prefixes):
+                dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
+            if squeeze(span) in known:
+                continue
+            if STEP_NAME.fullmatch(span) or HYPHENATED.fullmatch(span):
+                why = dead_hyphenated(root, span)
+                if why:
+                    dead.append(f"{doc_path}:{number}: `{span}`: {why}")
+                continue
+            for part in names(span):
+                if part in known:
                     continue
-                for part in names(span):
-                    if part in known:
-                        continue
-                    if part not in seen:
-                        seen[part] = in_code(root, part)
-                    if not seen[part]:
-                        dead.append(f"{doc_path}:{number}: `{span}`: no file outside"
-                                    f" Markdown has `{part}`")
-        headings = dead_headings(root, exclude)
-    except NotUtf8 as error:
-        print(f"{Path(error.args[0]).relative_to(root).as_posix()}: not UTF-8",
-              file=sys.stderr)
-        return 2
+                if not in_code(root, part, word=True):
+                    dead.append(f"{doc_path}:{number}: `{span}`: no file outside"
+                                f" Markdown has `{part}`")
+    headings = dead_headings(root, exclude)
     reports = [
         ("A standards doc points at something that's gone: repoint it, or, for a"
          " name that isn't this project's code, add it to the \"allow\" list of"

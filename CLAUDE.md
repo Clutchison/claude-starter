@@ -47,14 +47,16 @@ template/                  what projects are built from, one dir per layer
 bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
 scripts/removed-tests      the test titles a branch removed, for hand-backs and review (managed; scanners in scripts/lib/)
 scripts/check              the managed green check; this repo's own steps are scripts/check.d/80-99:
-  80-starter-tests           tests/ (bin/starter and the end-to-end build)
+  80-starter-tests           tests/ (bin/starter, the end-to-end build, this repo's own steps)
   81-layer-tests             every layer's tests under template/
   82-json-parses             every JSON file under template/ and user/
   83-self-hosted-in-sync     bin/starter update --check: root copies match template/
   84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
+  85-script-idioms           Python under template/ and bin/: managed steps read through check_step, git paths with -z
 scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
-.claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes, and `template/` left out of its heading rule)
-tests/                     tests for bin/starter and the end-to-end build
+.claude/hooks/actions_yaml.py  workflows read by line for the steps that read them (22-workflow-permissions, 24-action-refs, overlay 51 and 53): each step's or job's own pinned `uses:`, the lines outside block scalars (managed; from template/code/.claude/hooks/)
+.claude/checks/            this repo's own check settings (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints; script-idioms.json: 85's allow list)
+tests/                     tests for bin/starter, the end-to-end build and this repo's own check steps (85)
 LESSONS.md                 every lesson: rule, why, origin, where enforced
 ```
 
@@ -72,7 +74,11 @@ Every layer dir under `template/` follows the same rules; `bin/starter` is the o
   - `gitattributes`: concatenated into `.gitattributes`' managed block (same markers), so a project keeps its own lines (e.g. `export-ignore`) below it.
 - **`_tracker/local/`, `_tracker/github/`** (core only): files for the chosen issue tracker; treated as plain files of the layer.
 - **`scripts/check.d/NN-name`**: executable steps. `scripts/check` (code layer) runs them all in name order and fails if any fails. Ranges: `00–29` code layer, `30–49` full, `50–79` overlays, `80–99` project-owned (put in `_seed/` or added by the project). Steps in `scripts/check.d/ci/` (same names and ranges) are CI-only: run after the rest, only when `CI` is set (CI, and `--local-green`, which sets `CI=1`); otherwise each is named as skipped.
-- **`scripts/lib/`** (code layer): shared Python for check steps and scripts (`check_step.py`: `git_top`, `read_settings`, `allowed`, `squeeze`, `fail_settings`, `tracked`; `ts_scan.py` and `pytest_scan.py`: each kind's `TEST_FILE` and `titles()`, for test-file scans such as `scripts/removed-tests`), imported and never run. It sits outside `check.d` because `scripts/check` runs, and fails on, every file there. A step or script imports it by a path from its own file (`../lib` from `check.d`, `lib` from `scripts/`, with `sys.dont_write_bytecode = True`), so the import works under `template/code/scripts/` and in a project's `scripts/`.
+  - **Exit codes:** a step exits 0 to pass, 1 on findings, or 2 when it can't run (bad settings, a file it can't read or decode, git failing), naming the file. It never ends in a traceback.
+  - **Shared helpers:** a Python step gets git file lists, settings and their validation, allow matching, whitespace squeezing, file reading and Python-file discovery from `scripts/lib/check_step.py`. Its tests use `CheckDCase` (`scripts/tests/check_d_case.py`). A missing helper is added there and made public, never written inside the step.
+  - **Git paths with `-z`:** a Python script reads paths from git with `-z` (`check_step.git_paths` and `tracked` add it), never by parsing quoted output or splitting on whitespace, so a path with a space, a quote or a non-ASCII byte arrives whole.
+  - **Enforced:** in this repo, `85-script-idioms` (tests: `tests/test_script_idioms.py`) fails a managed step that reads text, loads JSON, lists files or squeezes whitespace itself (**Shared helpers**), and any Python under `template/` or `bin/` that reads git paths without `-z`. Each step's tests enforce **Exit codes** through `CheckDCase.assertBroken`: exit 2, the file named, no traceback.
+- **`scripts/lib/`** (code layer): shared Python for check steps and scripts (`check_step.py`, whose module docstring lists its helpers; `ts_scan.py` and `pytest_scan.py`: each kind's `TEST_FILE` and `titles()`, for test-file scans such as `scripts/removed-tests`), imported and never run. It sits outside `check.d` because `scripts/check` runs, and fails on, every file there. A step or script imports it by a path from its own file (`../lib` from `check.d`, `lib` from `scripts/`, with `sys.dont_write_bytecode = True`), so the import works under `template/code/scripts/` and in a project's `scripts/`.
 - **`.claude/checks/<step>.json`**: a managed step's owned settings, one JSON object per step, seeded by the layer's `_seed/` and read through `check_step.read_settings`. A key left out, or no file (`update` never seeds), takes the step's built-in default; a broken file exits 2 naming it.
 - **`scripts/setup.d/NN-name`**: executable steps that install dependencies; `scripts/setup` (code layer) runs them in order. CI runs `scripts/setup` then `scripts/check`, and so must every fresh worktree (a worktree without setup silently tests the main checkout's stale build).
 - **Skills**: `template/core/.agents/skills/` is the pristine upstream copy and is not copied as plain files; `bin/starter` copies it and then runs the project's `scripts/update-skills --from <pristine dir>`, which applies `.claude/skill-patches/*.patch` (managed) then `.claude/skill-patches.local/*.patch` (owned). `.claude/skills/<name>` are relative symlinks into `.agents/skills/<name>`.
@@ -89,7 +95,7 @@ A `"source"` of `"."` means the root being updated, working tree and uncommitted
 
 Three optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
-- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status.
+- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status. It must also make `uvx` available (`astral-sh/setup-uv`), because `16-python-style` runs ruff only through `uvx`.
 - `"ci_os": ["ubuntu-latest", "windows-latest"]`: the runners `check.yml` runs setup and check on, one matrix entry each (default `["ubuntu-latest"]`); the required `check` job passes only when every one passed. Add an OS the product ships to.
 - `"skip_checks": ["25-glossary-avoid"]`: `scripts/check` skips these managed `check.d` steps by exact name and prints that it did. A project-owned step is deleted instead of skipped.
 
@@ -101,4 +107,5 @@ Adopting an existing repo: there is no `adopt` command. Add the `CLAUDE.md` mark
 - Upstream skills are pristine under `template/core/.agents/skills/`; every local change is a patch in `template/core/.claude/skill-patches/` (ADR 0001). Never edit a vendored skill in place.
 - **Bumping the vendored skills**: `template/core/scripts/update-skills --root template/core --pristine [--ref REF]` fetches upstream into the pristine copy and records each skill's commit and `computedHash` (the `skills` CLI's hash of the pristine folder) in `skills-lock.json`, applying no patch. Then refit each patch that no longer applies to the pristine copy (its `# Why:` header says what to keep; redo the change against the new upstream file and regenerate the patch by diffing the pristine copy against the edit; delete a patch whose intent upstream now carries). Then `bin/starter update`, and commit the template and the root copies together. Never run it without `--pristine` against `template/core`: that applies the patches into the pristine copy.
 - Every lesson added to a layer gets a `LESSONS.md` entry with its enforcement.
+- **Porting a project's code** into a layer: before the spec's PR, file an issue on the project it came from, asking it to delete its copy at its next `starter update` and listing the bugs the port's review fixed.
 - Overlays install packages, so `tests/test_e2e.py` leaves them out: after changing an overlay, build a project with it (`bin/starter new <scratch dir> ... --overlay <name>`) and run its `scripts/setup` and `scripts/check`.

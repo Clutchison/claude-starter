@@ -38,7 +38,8 @@ or any worktree. In order it:
    then it prints the commands).
 
 Steps 8 and 9 are best-effort: a failure is a warning, exit status stays 0. A conflict,
-a failed commit, a failed setup, a red check or a failed push resets the spec branch to where it was,
+a failed commit, a failed setup, a red check or a failed push resets the spec branch to
+where it was,
 so the fix goes on the ticket branch and the command is simply run again. Exit status:
 0 done, 1 refused or failed, 2 usage.
 """
@@ -105,10 +106,9 @@ def require_clean(wt, ignored=False):
     if ignored:
         dirty = workflow.changes(str(wt), untracked_all=True)
     else:
-        dirty = git(wt, "-c", "core.quotePath=false", "status", "--porcelain",
-                    "--untracked-files=all").splitlines()
+        dirty = workflow.status(str(wt), "--untracked-files=all")
     if dirty:
-        files = ", ".join(line[3:] for line in dirty)
+        files = ", ".join(entry[3:] for entry in dirty)
         raise Refused(f"{wt} has uncommitted changes ({files}); commit or remove them first")
 
 
@@ -258,7 +258,10 @@ def squash(local_green, review, n):
 
     merged = run(["git", "merge", "--squash", source], spec_wt, check=False)
     if merged.returncode != 0:
-        conflicts = git(spec_wt, "diff", "--name-only", "--diff-filter=U").split()
+        try:
+            conflicts = workflow.git_paths(spec_wt, "diff", "--name-only", "--diff-filter=U")
+        except RuntimeError:
+            conflicts = []  # merged.stderr says where instead
         raise undo(f"squashing {source} into {spec_branch} conflicts in "
                    f"{', '.join(conflicts) or merged.stderr.strip()}; merge {spec_branch} "
                    f"into {source} and resolve it there")

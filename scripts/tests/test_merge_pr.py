@@ -140,7 +140,8 @@ class RetriedReads(MergePr):
         (self.s.bin / "gh").chmod(0o755)
         out = self.merge()
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(out.stdout.count("reading PR #5 failed: gh: fake failure; trying again"), 2)
+        self.assertEqual(
+            out.stdout.count("reading PR #5 failed: gh: fake failure; trying again"), 2)
         self.assertIn("PR #5: merged", out.stdout)
 
 
@@ -201,11 +202,11 @@ class LocalGreen(MergePr):
         self.assertEqual(self.calls("pr", "merge"), [])
 
 
-
 # scripts/setup "installs" deps.txt as the ignored .installed, and says where it ran.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
          "! grep -q broken deps.txt || exit 1\n"
-         "cp deps.txt .installed && echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
+         "cp deps.txt .installed && "
+         "echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
 
 
 class SetUpMain(unittest.TestCase):

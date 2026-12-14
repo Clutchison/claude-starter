@@ -83,9 +83,10 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: lts/*
+      # Every project: 16-python-style runs its pinned ruff through uvx only, and
+      # 15-shellcheck falls back to uvx when shellcheck isn't on PATH.
       # setup-uv publishes no major tags after v7, only exact versions: bump by hand.
-      - if: hashFiles('pyproject.toml') != ''
-        uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: scripts/setup
       - run: scripts/check
 

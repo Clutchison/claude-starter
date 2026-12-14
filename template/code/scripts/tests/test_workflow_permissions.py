@@ -174,6 +174,8 @@ class WorkflowPermissions(CheckDCase, unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_a_permissions_line_inside_a_run_script_is_not_a_grant(self):
+        # Passes without #97's fix: key_path puts a script line under its `run`
+        # key, so grants() never matches it. This locks that in.
         self.workflow("check.yml", """\
             on: [pull_request]
             jobs:

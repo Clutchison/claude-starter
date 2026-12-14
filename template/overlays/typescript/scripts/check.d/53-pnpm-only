@@ -5,7 +5,11 @@ dependencies go through pnpm (`pnpm add`, `pnpm install`), tools run with
 pnpm-lock.yaml, resolve other versions, and npx runs packages that are not
 dependencies. Matches the bare words only (`npm-run-all`, `.npmrc` pass).
 A package.json that isn't one UTF-8 JSON object, or whose "scripts" isn't an
-object of strings: exit 2."""
+object of strings: exit 2.
+
+Unlike the other workflow steps, this one reads every workflow line, block-scalar
+text included, on purpose: the npm and npx commands it forbids live inside `run:`
+scripts, so skipping that text (actions_yaml.lines_outside_scalars) would miss them."""
 import os
 import re
 import sys

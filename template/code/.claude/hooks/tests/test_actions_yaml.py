@@ -1,7 +1,8 @@
 """actions_yaml's generic readers, called directly (#78): lines_outside_scalars,
 which skips the text of every block scalar however it opens; USES_PINNED, which
 reads a `uses: <action>@<ref>` line, quotes paired as uses() pairs them; and
-pinned_uses, which reads only a step's or a job's own."""
+pinned_uses, which reads only a step's or a job's own; steps_using, which skips a
+block scalar's text too (#97)."""
 import sys
 import textwrap
 import unittest
@@ -141,6 +142,20 @@ class PinnedUses(unittest.TestCase):
                     uses: a/b@v5
             """).splitlines()
         self.assertEqual(list(yml.pinned_uses(lines)), [(4, "c/d", "v2")])
+
+
+class StepsUsing(unittest.TestCase):
+    def test_a_uses_line_inside_a_run_script_is_not_a_step(self):
+        lines = textwrap.dedent("""\
+            steps:
+              - run: |
+                  - uses: a/b@v1
+              - uses: a/b@v2
+                with:
+                  x: 1
+            """).splitlines()
+        self.assertEqual(yml.steps_using(lines, "a/b"),
+                         [(3, ["  - uses: a/b@v2", "    with:", "      x: 1"])])
 
 
 if __name__ == "__main__":

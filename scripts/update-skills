@@ -77,7 +77,8 @@ def apply_patches(root: Path) -> None:
             raise Fail(
                 f"skill patch failed to apply: {rel}\n{r.stderr.rstrip()}\n"
                 f"Upstream changed under this mod. Re-port it: read the '# Why:' header in {rel},\n"
-                f"make the same change by hand against the new upstream file, then regenerate the patch\n"
+                f"make the same change by hand against the new upstream file, then regenerate"
+                f" the patch\n"
                 f"(diff the pristine copy against your edit). Patches after it were not applied."
             )
         print(f"applied {p.relative_to(root)}")
@@ -178,7 +179,8 @@ def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
         clones = {}
         for i, source in enumerate(sources):
             clone = Path(tmp) / str(i)
-            run(["git", "clone", "--quiet", "--filter=blob:none", f"https://github.com/{source}.git", str(clone)])
+            run(["git", "clone", "--quiet", "--filter=blob:none",
+                 f"https://github.com/{source}.git", str(clone)])
             if ref:
                 run(["git", "-C", str(clone), "checkout", "--quiet", ref])
             clones[source] = (clone, run(["git", "-C", str(clone), "rev-parse", "HEAD"]))
@@ -191,7 +193,8 @@ def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
         missing = sorted(name for name, e in skills.items()
                          if not (clones[e["source"]][0] / e["skillPath"]).is_file())
         if missing:
-            raise Fail(f"no upstream skill for {', '.join(missing)} at the fetched commit; nothing was replaced")
+            raise Fail(f"no upstream skill for {', '.join(missing)} at the fetched commit;"
+                       " nothing was replaced")
         for name, entry in sorted(skills.items()):
             clone, commit = clones[entry["source"]]
             replace_skill(root, name, (clone / entry["skillPath"]).parent)
@@ -205,7 +208,8 @@ def fetch(root: Path, lock: dict, ref: str | None, add: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
                     help="project root (default: the project this script lives in)")
     ap.add_argument("--ref", help="upstream ref to fetch (default: default branch HEAD)")
@@ -220,14 +224,16 @@ def main(argv: list[str] | None = None) -> int:
     root = a.root.resolve()
     try:
         if a.pristine:
-            clash = [flag for flag, given in (("--from", a.from_dir), ("--check", a.check)) if given]
+            clash = [flag for flag, given in (("--from", a.from_dir), ("--check", a.check))
+                     if given]
             if clash:
                 raise Fail(f"--pristine fetches; it cannot be combined with {' or '.join(clash)}")
             applied = [p.relative_to(root).as_posix() for p in patches(root)
                        if git_apply(root, p, "--reverse", "--check").returncode == 0]
             if applied:
-                raise Fail(f"--pristine would strip patches applied under {root} ({', '.join(applied)}); "
-                           f"it refreshes the Starter's pristine copy: run it with --root template/core")
+                raise Fail(f"--pristine would strip patches applied under {root}"
+                           f" ({', '.join(applied)}); it refreshes the Starter's pristine copy:"
+                           " run it with --root template/core")
         if a.check:
             return check(root)
         lock = json.loads((root / LOCK).read_text())

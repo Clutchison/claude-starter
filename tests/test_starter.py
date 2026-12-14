@@ -27,7 +27,8 @@ def write(p: Path, text: str, mode: int | None = None) -> None:
 
 def make_source(root: Path) -> Path:
     t = root / "template"
-    write(t / "core/_seed/CLAUDE.md", "# {{project}}\n\n<!-- starter:begin -->\n<!-- starter:end -->\n\n## Project\n")
+    write(t / "core/_seed/CLAUDE.md",
+          "# {{project}}\n\n<!-- starter:begin -->\n<!-- starter:end -->\n\n## Project\n")
     write(t / "core/_fragments/CLAUDE.md", "core rules for {{prefix}}")
     write(t / "core/_fragments/gitignore", ".env")
     write(t / "core/_fragments/gitattributes", "* text=auto eol=lf")
@@ -42,7 +43,8 @@ def make_source(root: Path) -> Path:
     write(t / "code/.githooks/pre-commit", "#!/bin/sh\n", 0o755)
     write(t / "code/.github/workflows/check.yml", "name: check")
     write(t / "code/_fragments/CLAUDE.md", "code rules")
-    write(t / "code/_fragments/settings.json", json.dumps({"permissions": {"allow": ["A", "B"]}, "hooks": {"x": 1}}))
+    write(t / "code/_fragments/settings.json",
+          json.dumps({"permissions": {"allow": ["A", "B"]}, "hooks": {"x": 1}}))
     write(t / "full/docs/agents/spec-workflow.md", "spec")
     write(t / "overlays/python/_seed/pyproject.toml", 'name = "{{project}}"')
     write(t / "overlays/python/scripts/check.d/50-ruff", "#!/bin/sh\n", 0o755)
@@ -275,13 +277,16 @@ class StarterTest(unittest.TestCase):
     def test_source_dot_manifest_is_byte_identical_across_updates_and_worktrees(self):
         self.self_hosted()
         manifest = ".claude/starter.json"
-        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        self.assertEqual(
+            self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
         first = (self.proj / manifest).read_bytes()
-        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        self.assertEqual(
+            self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
         self.assertEqual((self.proj / manifest).read_bytes(), first)
         other = self.tmp / "other-worktree"
         shutil.copytree(self.proj, other, symlinks=True)
-        self.assertEqual(self.run_starter("update", "--root", str(other), cwd=self.tmp).returncode, 0)
+        self.assertEqual(
+            self.run_starter("update", "--root", str(other), cwd=self.tmp).returncode, 0)
         self.assertEqual((other / manifest).read_bytes(), first)
 
     def test_any_other_source_stores_the_absolute_path_and_a_version(self):
@@ -308,7 +313,8 @@ class StarterTest(unittest.TestCase):
                 if p.is_symlink():
                     out[str(p.relative_to(root))] = ("link", os.readlink(p))
                 elif p.is_file():
-                    out[str(p.relative_to(root))] = ("file", p.read_bytes(), st.st_mode, st.st_mtime_ns)
+                    out[str(p.relative_to(root))] = ("file", p.read_bytes(), st.st_mode,
+                                                     st.st_mtime_ns)
                 else:
                     out[str(p.relative_to(root))] = ("dir", st.st_mode)
         return out
@@ -402,7 +408,8 @@ class StarterTest(unittest.TestCase):
 
     def test_check_with_source_dot_reads_the_roots_own_template(self):
         self.self_hosted()
-        self.assertEqual(self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
+        self.assertEqual(
+            self.run_starter("update", "--root", str(self.proj), cwd=self.tmp).returncode, 0)
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         write(self.proj / "template/core/docs/agents/domain.md", "uncommitted template edit")

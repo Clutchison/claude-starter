@@ -75,7 +75,6 @@ class ReadSettings(unittest.TestCase):
         self.assertEqual(settings.path, ".claude/checks/made-up.json")
 
 
-
 class Tracked(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())

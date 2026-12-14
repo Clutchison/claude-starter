@@ -4,7 +4,8 @@ Markdown included. Exempt, because they must quote the words: every GLOSSARY.md,
 docs/research/ and the vendored skills (.agents/, .claude/skills/, the skill-patch
 folders, at any depth). Exempt too, because the project cannot edit them: every Starter-managed
 file (.claude/starter.json's `managed` list) and CLAUDE.md's managed block (between
-`<!-- starter:begin -->` and `<!-- starter:end -->`); the rest of CLAUDE.md is checked. A term matches in any case with its words joined by space, `-`, `_` or
+`<!-- starter:begin -->` and `<!-- starter:end -->`); the rest of CLAUDE.md is
+checked. A term matches in any case with its words joined by space, `-`, `_` or
 nothing, at word or identifier boundaries: "Foo bar" matches `FooBar`, `fooBar`,
 `foo-bar`, `FOO_BAR`, but not `food bars`. An entry may name external literals
 (an API field, a library identifier) it does not cover, in backquotes after

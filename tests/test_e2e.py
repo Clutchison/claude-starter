@@ -8,11 +8,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 STARTER = Path(__file__).resolve().parent.parent / "bin" / "starter"
+sys.path.insert(0, str(STARTER.parent.parent / "template/code/.claude/hooks"))
+import actions_yaml  # noqa: E402  (the hooks' reader of workflow YAML)
 BEGIN = "<!-- starter:begin -->"  # the CLAUDE.md managed block's opening marker
 
 
@@ -67,6 +70,11 @@ class EndToEnd(unittest.TestCase):
                                     "heading_exclude": []})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
+        # #84: 16-python-style runs, with its owned settings seeded with the default
+        self.assertIn("==> 16-python-style", r.stdout)
+        settings = json.loads((proj / ".claude/checks/python-style.json").read_text())
+        self.assertEqual(settings, {"paths": ["scripts"]})
+        self.assertNotIn(".claude/checks/python-style.json", manifest["managed"])
 
     def test_typescript_overlay_installs_its_pnpm_steps_and_pins_pnpm(self):
         # Built only: setup would install packages (see the module docstring).
@@ -233,6 +241,12 @@ class EveryOs(unittest.TestCase):
         checkouts = self.workflow.count("uses: actions/checkout@")
         self.assertGreater(checkouts, 0)
         self.assertEqual(self.workflow.count("persist-credentials: false"), checkouts)
+
+    def test_every_project_gets_uv_so_the_pinned_tools_run(self):
+        # #84: 16-python-style runs ruff through uvx only (15-shellcheck falls back to it)
+        [(_, step)] = actions_yaml.steps_using(job(self.workflow, "checks").splitlines(),
+                                               "astral-sh/setup-uv")
+        self.assertFalse(any(re.match(r"\s*(-\s+)?if\s*:", line) for line in step), step)
 
     def test_a_checkout_keeps_lf_line_endings(self):
         attributes = (self.proj / ".gitattributes").read_text().splitlines()

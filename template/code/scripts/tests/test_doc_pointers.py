@@ -358,7 +358,8 @@ class DocPointers(DocPointersCase, unittest.TestCase):
 
     def test_a_setting_of_the_wrong_type_exits_2_naming_it(self):
         for values, problem in [({"prefixes": "src/"}, '"prefixes" must be a list'),
-                                ({"docs": [3]}, '"docs" must list only items like "CODING_STANDARDS.md"'),
+                                ({"docs": [3]},
+                                 '"docs" must list only items like "CODING_STANDARDS.md"'),
                                 ({"allow": {}}, '"allow" must be a list'),
                                 ({"prefix": ["src/"]}, 'unknown key "prefix"')]:
             with self.subTest(values=values):

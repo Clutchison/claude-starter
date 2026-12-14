@@ -53,7 +53,7 @@ scripts/check              the managed green check; this repo's own steps are sc
   83-self-hosted-in-sync     bin/starter update --check: root copies match template/
   84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
 scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
-.claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes, and `template/` left out of its heading rule)
+.claude/checks/            this repo's own settings for managed check steps (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints)
 tests/                     tests for bin/starter and the end-to-end build
 LESSONS.md                 every lesson: rule, why, origin, where enforced
 ```
@@ -89,7 +89,7 @@ A `"source"` of `"."` means the root being updated, working tree and uncommitted
 
 Three optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
-- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status.
+- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status. It must also make `uvx` available (`astral-sh/setup-uv`), because `16-python-style` runs ruff only through `uvx`.
 - `"ci_os": ["ubuntu-latest", "windows-latest"]`: the runners `check.yml` runs setup and check on, one matrix entry each (default `["ubuntu-latest"]`); the required `check` job passes only when every one passed. Add an OS the product ships to.
 - `"skip_checks": ["25-glossary-avoid"]`: `scripts/check` skips these managed `check.d` steps by exact name and prints that it did. A project-owned step is deleted instead of skipped.
 

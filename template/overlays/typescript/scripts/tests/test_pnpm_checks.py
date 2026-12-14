@@ -376,7 +376,8 @@ class TestCopies(Repo):
         self.assertSeen("src/app/a.test.ts", fixture)
 
     def test_a_template_line_at_column_0_inside_a_test_keeps_the_test_blanked(self):
-        text = "it('a', () => {\n  expect(x).toBe(\n`hello\nworld`);\n" + indented(SCREENS) + "});\n"
+        text = ("it('a', () => {\n  expect(x).toBe(\n`hello\nworld`);\n" + indented(SCREENS)
+                + "});\n")
         self.write("src/app/a.test.ts", text)
         self.assertSeen("src/app/a.test.ts", blanked(text))
 

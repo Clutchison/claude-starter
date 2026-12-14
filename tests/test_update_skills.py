@@ -35,8 +35,10 @@ diff --git a/.agents/skills/demo/SKILL.md b/.agents/skills/demo/SKILL.md
 # The test vectors of the `skills` CLI 1.10.1 README, section "Lock File Content Hash"
 # (package/README.md in https://registry.npmjs.org/skills/-/skills-1.10.1.tgz).
 HASH_EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"  # no files
-HASH_HI = "93c36952d8843b33e68ae970ebabcc03e1687c9bb0dd1ecaf357060318952f55"  # SKILL.md = "# hi\n"
-HASH_NESTED = "b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24"  # SKILL.md = "a\n", docs/b.md = "b\n"
+# SKILL.md = "# hi\n"
+HASH_HI = "93c36952d8843b33e68ae970ebabcc03e1687c9bb0dd1ecaf357060318952f55"
+# SKILL.md = "a\n", docs/b.md = "b\n"
+HASH_NESTED = "b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24"
 NESTED = {"skills/demo/SKILL.md": "a\n", "skills/demo/docs/b.md": "b\n"}
 
 B_PATCH = """\
@@ -61,7 +63,8 @@ def load_script():
     return module
 
 
-def run(*args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+def run(*args: str, cwd: Path | None = None,
+        env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True)
 
 
@@ -102,7 +105,8 @@ class FromDir(TempProject):
         self.assertEqual(str(link.readlink()), "../../.agents/skills/demo")
         self.assertTrue((link / "SKILL.md").is_file())
         # the lock is untouched by --from
-        self.assertEqual(json.loads((self.root / "skills-lock.json").read_text())["skills"]["demo"]["commit"], "abc")
+        lock = json.loads((self.root / "skills-lock.json").read_text())
+        self.assertEqual(lock["skills"]["demo"]["commit"], "abc")
 
     def test_leaves_the_lock_byte_for_byte(self) -> None:
         lock = self.root / "skills-lock.json"
@@ -146,7 +150,8 @@ class FromDir(TempProject):
 class FailingPatch(TempProject):
     def test_failing_patch_is_named_and_exits_1(self) -> None:
         (self.patches / "0001-demo.patch").write_text(PATCH)
-        (self.patches / "0002-stale.patch").write_text(PATCH.replace(" name: demo\n", " name: gone\n"))
+        (self.patches / "0002-stale.patch").write_text(
+            PATCH.replace(" name: demo\n", " name: gone\n"))
         r = self.update()
         self.assertEqual(r.returncode, 1)
         self.assertIn(".claude/skill-patches/0002-stale.patch", r.stderr)
@@ -163,7 +168,8 @@ class Check(TempProject):
     def test_check_fails_naming_unapplied_patch(self) -> None:
         (self.patches / "0001-demo.patch").write_text(PATCH)
         self.assertEqual(self.update().returncode, 0)
-        shutil.copytree(self.pristine / "demo", self.root / ".agents/skills/demo", dirs_exist_ok=True)
+        shutil.copytree(self.pristine / "demo", self.root / ".agents/skills/demo",
+                        dirs_exist_ok=True)
         r = self.check()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("0001-demo.patch", r.stderr)
@@ -228,9 +234,11 @@ class Pristine(FakeUpstream):
     def test_refuses_from_and_check_naming_each_flag_given(self) -> None:
         for given in (["--from"], ["--check"], ["--from", "--check"]):
             with self.subTest(given=given):
-                args = [a for flag in given for a in ([flag, str(self.pristine)] if flag == "--from" else [flag])]
+                args = [a for flag in given
+                        for a in ([flag, str(self.pristine)] if flag == "--from" else [flag])]
                 r = self.pristine_update(*args)
-                self.assertEqual(r.returncode, 1, r.stderr)  # not argparse's 2: the clash is named, not unknown
+                # not argparse's 2: the clash is named, not unknown
+                self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertIn("--pristine", r.stderr)
                 for flag in given:
                     self.assertIn(flag, r.stderr)
@@ -245,7 +253,8 @@ class Pristine(FakeUpstream):
         before_lock = lock_path.read_text()
         for name in ("demo", "gone"):
             (self.root / ".agents/skills" / name).mkdir(parents=True)
-            (self.root / ".agents/skills" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nOld.\n")
+            (self.root / ".agents/skills" / name / "SKILL.md").write_text(
+                f"---\nname: {name}\n---\nOld.\n")
         r = self.pristine_update()
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("gone", r.stderr)
@@ -253,7 +262,8 @@ class Pristine(FakeUpstream):
         self.assertEqual(lock_path.read_text(), before_lock)
 
     def test_refuses_an_installed_tree(self) -> None:
-        # Installed = some patch is applied (template/core keeps .claude/skills links, so links can't tell).
+        # Installed = some patch is applied (template/core keeps .claude/skills links,
+        # so links can't tell).
         (self.patches / "0001-demo.patch").write_text(PATCH)
         self.assertEqual(self.update().returncode, 0)
         r = self.pristine_update()
@@ -288,7 +298,8 @@ class ComputedHash(FakeUpstream):
         self.assertEqual(r.returncode, 0, r.stderr)
         entry = self.lock_entry("two")
         self.assertEqual(entry["computedHash"], HASH_HI)
-        self.assertEqual(list(entry), ["commit", "computedHash", "skillPath", "source", "sourceType"])
+        self.assertEqual(list(entry),
+                         ["commit", "computedHash", "skillPath", "source", "sourceType"])
 
     def test_entry_keys_are_written_sorted(self) -> None:
         lock_path = self.root / "skills-lock.json"
@@ -297,17 +308,20 @@ class ComputedHash(FakeUpstream):
             "skillPath": "skills/demo/SKILL.md", "commit": "abc"}}}))
         r = self.pristine_update()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(list(self.lock_entry()), ["commit", "computedHash", "skillPath", "source", "sourceType"])
+        self.assertEqual(list(self.lock_entry()),
+                         ["commit", "computedHash", "skillPath", "source", "sourceType"])
 
     def test_skips_what_the_installer_skips_and_hashes_crlf_as_lf(self) -> None:
         self.commit_upstream({"skills/demo/SKILL.md": b"# hi\r\n",
                               "skills/demo/metadata.json": "{}\n",
                               "skills/demo/__pycache__/m.pyc": b"junk\0\n",
-                              "skills/demo/docs/metadata.json/x.md": "a folder named metadata.json\n"},
+                              "skills/demo/docs/metadata.json/x.md":
+                                  "a folder named metadata.json\n"},
                              drop="skills/demo")
         r = self.pristine_update()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue((self.root / ".agents/skills/demo/metadata.json").is_file())  # copied, not hashed
+        # copied, not hashed
+        self.assertTrue((self.root / ".agents/skills/demo/metadata.json").is_file())
         self.assertEqual(self.lock_entry()["computedHash"], HASH_HI)
 
     def test_file_with_a_nul_byte_keeps_its_crlf(self) -> None:

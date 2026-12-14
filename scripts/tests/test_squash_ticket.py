@@ -112,7 +112,6 @@ class Happy(SquashTicket):
         self.assertIn("context=check", posts[0])
         self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
 
-
     def test_local_green_runs_the_check_with_ci_set_and_says_so(self):
         """#8: --local-green stands in for CI, so the CI-only steps run too."""
         self.s.set_gh(runs=[])
@@ -224,12 +223,12 @@ class Labels(SquashTicket):
         self.assertEqual(out.returncode, 0, out.stderr)
 
 
-
 # scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails
 # unless what is installed matches deps.txt, as tsc fails on a stale node_modules.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
          "! grep -q broken deps.txt || exit 1\n"
-         "cp deps.txt .installed && echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
+         "cp deps.txt .installed && "
+         "echo \"setup ran in $(python3 -c 'import os; print(os.getcwd())')\"\n")
 DEPS_CHECK = "#!/bin/sh\necho checking\ncmp -s deps.txt .installed\n"
 IGNORE = "__pycache__/\n.claude/worktrees/\n.installed\ndist/\nout/\nkeep/\n"
 

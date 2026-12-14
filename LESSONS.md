@@ -82,6 +82,12 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach `coding-standards` skill; `glossary-avoid.txt`.
 - **Enforced:** code `check.d/25-glossary-avoid`; `coding-standards` skill's filter, rung 1.
 
+### Python style is a check: blank lines, whitespace and lines over 100 columns fail `scripts/check`
+- **Why:** The check steps and their tests are Python, but nothing linted `scripts/` Python in a project without the Python overlay, so line-length and blank-line nits cost bean-gpt#53 a review round. ruff is a tool, not a dependency: `scripts/` stays stdlib-only.
+- **How:** ruff pinned to one version, run only through `uvx` (never from `PATH`, so every machine runs the same one), `--isolated` from any project ruff config, with `--preview` (without it ruff skips E3) and `--select E3,E501,W --line-length 100`, over the files `check_step.python_files` finds under the owned `.claude/checks/python-style.json`'s `paths` (default `scripts`), `.agents/` left out, each entry matching a tracked file. Findings exit 1; a step that can't run (no `uvx`, ruff unfetchable) exits 2, so it never looks like a finding. Every code project's CI installs `uv`; a `"ci": "own"` workflow must too.
+- **Origin:** retro of bean-gpt spec #59 (bean-gpt#63, filed by bean-gpt#68); claude-starter#84 (spec #88).
+- **Enforced:** code `check.d/16-python-style`, tested in `scripts/tests/test_python_style.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `check.yml` installs `astral-sh/setup-uv` with no `if:`, asserted in `tests/test_e2e.py`.
+
 ### An avoided glossary term fails in any case and separator form: "Player card" also catches `PlayerCard`, `playerCard`, `player-card`, `player_card`
 - **Why:** The check matched whole words only, so identifiers, CSS classes and selectors built from an avoided term passed; only a reviewer caught `PlayerCard.tsx`, and every later brief carried a manual warning.
 - **Origin:** over-notes spec #1 (#2's `PlayerCard`, `.player-card`); claude-starter #5.

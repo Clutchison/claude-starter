@@ -16,6 +16,8 @@ main
 
 ## Steps
 
+**Announce long waits.** Before any wait longer than 5 minutes (CI, an implementer, a squash's check), the orchestrator tells the user what it is waiting on and when it expects the wait to end. A silent wait looks like a stalled run.
+
 1. **Plan.** Grill the spec, then file it with `/to-spec`. A spec that changes what the user sees is grilled on that behaviour before `/to-spec`, even one from `/improve-codebase-architecture`. Commit what grilling settled to the spec branch as soon as the spec issue exists (**Planning a spec** in `implementing.md`).
 2. **Start.** Check `main`'s CI (**The loop** in `git-workflow.md`). Build on `<PREFIX>-<spec>` if it exists, locally or on `origin`; otherwise cut it from `origin/main`. Its worktree is `.claude/worktrees/<PREFIX>-<spec>`. Open the spec's draft PR once the branch has a commit ahead of `main` (`gh pr create --draft --base main --head <PREFIX>-<spec>`, unless `gh pr list --head <PREFIX>-<spec>` shows one); its body ends `Closes #<spec>`. Create the spec's Spec log (**Spec log** below). Details: **Starting a spec** in `implementing.md`.
 3. **Slice** into tickets with `/to-tickets`, by **Writing tickets** in `implementing.md`, and post the coverage map and any squash order on the spec issue.

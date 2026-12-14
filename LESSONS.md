@@ -311,7 +311,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ## Tickets and specs (full process)
 
 ### Ticket-writing rules
-Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story and solution bullet to a criterion.
+Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story, and every Solution and Implementation Decision sentence quoted verbatim, to a criterion.
 - **Why:** Each rule traces to a ticket that passed its criteria and still shipped the bug.
 - **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
 - **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
@@ -325,6 +325,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
 - **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### State moved into a shared or longer-lived owner lists both lifecycles as paths: destroyed or rebuilt, a late answer, what clears what
+- **Why:** Tickets that moved a component's state into a shared owner broke "players see no difference" four times: the tickets never listed the component's lifecycle (destroyed, rebuilt, an answer arriving after it's gone), and review caught each case.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the lifecycle-events bullet). Doc only.
 
 ### A ticket that adds a state gets one criterion per surface that reacts to state, naming its owner ticket
 - **Why:** The new state's ticket covered where it was entered; surfaces owned by other tickets misbehaved in it until review found each one.
@@ -345,6 +350,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### "Whichever lands first" is not an owner; each later ticket names every option it adds to a shared module
+- **Why:** One shared module gained an option per ticket, and its owner was "whichever ticket lands first". That ended in a merge conflict and an interface that needs narrowing.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the one-owner-ticket bullet). Doc only.
 
 ### Before drafting agents split the tickets, the orchestrator writes a shared-contract table for every drafter
 - **Why:** Drafting agents split spec #76's tickets with the shared helpers, constants, settings keys and fixtures left unwritten, each naming them its own way, so the fresh-subagent check of every criterion before filing found about 50 problems. The table, posted on the spec issue, gives every drafter each piece's name and signature before writing.
@@ -495,6 +505,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** spec #76's retro, #67 (claude-starter#93).
 - **Enforced:** core skill patch 0010 (`retro` step 5, the rule's home: the match's parent from `gh issue view <n> --json parent`, then that parent's labels from `gh issue view <parent> --json labels`); code `retro-for-spec` points there; `check.d/20-skill-patches` proves 0010 applies. Doc only.
 
+### The coverage map quotes every Solution and Implementation Decision sentence verbatim; a ticket allowing less records it under "Decisions made while slicing"
+- **Why:** Three spec sentences were weakened while slicing. The map paraphrased them, so the weakening was invisible until the whole-spec review.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet). Doc only.
+
+### The per-ticket Spec reviewer is given that ticket's coverage-map rows
+- **Why:** Per-ticket Spec reviews judged against the ticket, so a spec sentence the ticket had weakened passed them; only the whole-spec review caught it.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+
 ### Existing issues become tickets as sub-issues with a `Ticket-ready` comment, then the coverage map
 - **Why:** In spec Clutchison/bean-gpt#59 the tickets were existing issues and grilling stopped before Slice; nothing said how an existing issue becomes a ticket, so the orchestrator improvised it.
 - **Origin:** retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63, lesson claude-starter#80 (claude-starter#93).
@@ -584,6 +604,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** A Bash call caps at 10 minutes.
 - **Origin:** poker-coach `docs/agents/implementer-brief.md`.
 - **Enforced:** code `merge-pr`, full `squash-ticket` (bounded internally); user `CLAUDE.md`.
+
+### Before any wait longer than 5 minutes, the orchestrator says what it is waiting on and when it expects the wait to end
+- **Why:** The user asked three times whether a spec run had stalled. Each time it was in a long, unannounced wait.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
+- **Enforced:** full `docs/agents/spec-workflow.md` › Steps. Doc only.
 
 ### Usage gate: no new work at ≥90% of the five-hour limit
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).

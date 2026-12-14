@@ -555,6 +555,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** obsidian `CLAUDE.md`.
 - **Enforced:** per project; doc only.
 
+### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
+- **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
+- **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
+- **Enforced:** user `CLAUDE.md` › Data and publishing. Doc only.
+
 ### Check a third-party content source before scaffolding a project around it
 - **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.
 - **Origin:** horse-whisperer session 2026-11-27.
@@ -578,6 +583,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
 - **Origin:** `swantisserie/CLAUDE.md`. The old CLI-flag form (`--maxWorkers=4`) was superseded by config in a-1 (`ng test` rejects the flag).
 - **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); user `CLAUDE.md`.
+
+### A socket-heavy suite runs under a machine-wide `flock`, taken by the project's check step
+- **Why:** Two api suites at once ran the machine out of ephemeral ports; the only fix was a lock every agent had to remember. Taken by the check step, the lock holds without anyone remembering it.
+- **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
+- **Enforced:** user `CLAUDE.md` › This machine. Doc only.
 
 ## Working with the user
 

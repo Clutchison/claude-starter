@@ -227,6 +227,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #31 (Clutchison/bean-gpt#40, story 28) → claude-starter#71.
 - **Enforced:** core skill patches 0018 (`code-review`: a given ref is diffed, logged and read with `git show <ref>:<path>`) and 0005 (`implement-spec` step 5); full `docs/agents/implementing.md` › **Review before the PR to `main`** and `spec-workflow.md` step 6 for the whole-spec review; code `check.d/20-skill-patches` proves the patches apply, `check.d/83-self-hosted-in-sync`. That nobody checks out is doc only.
 
+### A prose-only ticket may be reviewed by the orchestrator alone; any other ticket gets the three-axis review
+- **Why:** Spec #76's seven doc-only tickets were reviewed by the orchestrator alone, which no doc allowed. A three-axis review of prose costs a round for little; the bound (every changed file is prose; the diff read against **Writing** in `domain.md` and the rule that a fact has one home) and the whole-spec review as backstop keep it safe.
+- **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94).
+- **Enforced:** full `docs/agents/implementing.md` › **Squashing into the spec branch**. Doc only.
+
+### From 80% of the usage window, per-ticket reviews may use a smaller model; the whole-spec review always uses the session's model
+- **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength.
+- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94).
+- **Enforced:** full `docs/agents/implementing.md` › **Squashing into the spec branch**. Doc only.
+
 ### Implementers read `CODING_STANDARDS.md` before writing code
 - **Why:** User decision 2026-12-02: catching a known rule in review means rework.
 - **Origin:** claude-starter design session.
@@ -359,6 +369,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
 - **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
+
+### A check run by hand is a proof script to commit as a test; "checked by hand" for a criterion an agent can prove is a gap
+- **Why:** In Clutchison/bean-gpt#52, story 25 was "checked by hand" with no committed test; the review flagged it and it cost a fix round. The proof-script rule above didn't say a hand-run check is one.
+- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#81, moved into #94).
+- **Enforced:** full `implementer-brief.md` step 6; `docs/agents/implementing.md` › **Squashing into the spec branch** (reading the hand-back). Doc only.
 
 ### Move or change an earlier ticket's test only when your ticket names it; the hand-back maps each removed test
 - **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green. The bare "stop and report" rule that followed blocked every deepening spec, since moving behaviour behind a new interface means moving its tests, and reviewers ruled differently on whether that was allowed. Meanwhile moved tests lost assertions, and one ticket deleted an invariant test with no successor and no mention. A list of removed titles makes each loss a line someone must account for. Later a ticket dropped a case from an earlier test's inputs because the spec reversed that behaviour, and the rule didn't say whether inputs count as the assertion; now the ticket names each test it moves or changes, and inputs count.

@@ -15,8 +15,9 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py312"
 # Managed by claude-starter and checked there; linting them here would fail a
-# project on an upstream file it may not edit.
-extend-exclude = [".agents", ".claude", "scripts/tests"]
+# project on an upstream file it may not edit. Every managed folder holding Python
+# is listed (a claude-starter test keeps it so); .agents holds vendored skills.
+extend-exclude = [".agents", ".claude", "scripts/lib", "scripts/tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

@@ -1,8 +1,10 @@
-"""bin/starter against a miniature template, so these tests pin the layer contract."""
+"""bin/starter against a miniature template, so these tests pin the layer contract; and the
+real template's python seed against the managed Python it must exclude from ruff."""
 import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -439,6 +441,92 @@ class StarterTest(unittest.TestCase):
         self.assertNotIn("-dirty", starter.source_version(self.src))
         (self.src / os.fsdecode(b"caf\xe9")).write_text("x")
         self.assertTrue(starter.source_version(self.src).endswith("-dirty"))
+
+
+# ---------- the real template: the python seed's ruff exclude covers managed Python ----------
+
+PYPROJECT_SEED = starter.TEMPLATE / "overlays/python/_seed/pyproject.toml"
+# Vendored upstream skills: no Python today, but any skill bump may bring some, and a project
+# cannot edit them, so the entry stays without managed Python to justify it.
+VENDORED_EXCLUDES = {".agents"}
+
+
+def ruff_extend_exclude(toml: str) -> list[str]:
+    """The `extend-exclude` list of the `[tool.ruff]` table, across lines, comments dropped.
+
+    Raises ValueError when the table or the key is missing, so a parse miss never reads as [].
+    """
+    lines = [line.split("#", 1)[0] for line in toml.splitlines()]
+    try:
+        start = [line.strip() for line in lines].index("[tool.ruff]") + 1
+    except ValueError:
+        raise ValueError("no [tool.ruff] table") from None
+    body = []
+    for line in lines[start:]:
+        if line.strip().startswith("["):
+            break
+        body.append(line)
+    found = re.search(r"^\s*extend-exclude\s*=\s*\[(.*?)\]", "\n".join(body), re.S | re.M)
+    if not found:
+        raise ValueError("no extend-exclude in [tool.ruff]")
+    return [double or single
+            for double, single in re.findall(r'"([^"]*)"|\'([^\']*)\'', found.group(1))]
+
+
+def managed_python_folders(template: Path) -> set[str]:
+    """Each project folder holding a managed .py/.pyi from any layer, as `starter` installs
+    it (every tracker); a file at the project root stands for itself."""
+    layers = {"layers": ["core", "code"], "process": "full",
+              "overlays": sorted(p.name for p in (template / "overlays").iterdir() if p.is_dir())}
+    trackers = sorted(p.name for p in (template / "core/_tracker").iterdir() if p.is_dir())
+    out = set()
+    for layer in starter.layer_dirs(layers, template):
+        for tracker in trackers:
+            for _, rel in starter.plain_files(layer, template, tracker):
+                if rel.suffix in (".py", ".pyi"):
+                    out.add(rel.parent.as_posix() if rel.parent.parts else rel.as_posix())
+    return out
+
+
+def beneath(path: str, entry: str) -> bool:
+    return path == entry or path.startswith(entry.rstrip("/") + "/")
+
+
+class RuffExcludeTest(unittest.TestCase):
+    def test_extend_exclude_is_read_across_lines_ignoring_comments(self):
+        toml = ('[tool.ruff]\nline-length = 100\n# extend-exclude = ["nope"]\n'
+                'extend-exclude = [\n  ".a",  # why\n  \'b/c\',\n]\n'
+                '[tool.ruff.lint]\nextend-exclude = ["lint"]\n')
+        self.assertEqual(ruff_extend_exclude(toml), [".a", "b/c"])
+
+    def test_a_missing_key_or_table_raises_rather_than_reading_as_empty(self):
+        for toml in ('[tool.ruff]\nline-length = 100\n[tool.ruff.lint]\nextend-exclude = ["x"]\n',
+                     '[tool.ruff.lint]\nextend-exclude = ["x"]\n', ""):
+            with self.subTest(toml=toml), self.assertRaises(ValueError):
+                ruff_extend_exclude(toml)
+
+    def test_managed_python_folders_skip_owned_composed_and_bytecode_and_strip_tracker(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            for rel in ("core/_tracker/github/tools/t.py", "core/_tracker/local/docs/x.md",
+                        "core/.agents/skills/s/run.py", "code/scripts/lib/a.py",
+                        "code/top.py", "code/_seed/tests/s.py", "code/_fragments/f.py",
+                        "full/x/__pycache__/c.py", "full/docs/readme.md",
+                        "overlays/python/stubs/a.pyi"):
+                write(t / rel, "")
+            self.assertEqual(managed_python_folders(t),
+                             {"tools", "scripts/lib", "top.py", "stubs"})
+
+    def test_python_seed_excludes_every_managed_python_folder_and_nothing_more(self):
+        excludes = ruff_extend_exclude(PYPROJECT_SEED.read_text())
+        folders = managed_python_folders(starter.TEMPLATE)
+        uncovered = sorted(f for f in folders if not any(beneath(f, e) for e in excludes))
+        self.assertEqual(uncovered, [], f"managed Python folders missing from {PYPROJECT_SEED}'s"
+                                        " [tool.ruff] extend-exclude")
+        needless = sorted(e for e in excludes if e not in VENDORED_EXCLUDES
+                          and not any(beneath(f, e) for f in folders))
+        self.assertEqual(needless, [], f"extend-exclude entries in {PYPROJECT_SEED} holding no"
+                                       " managed Python")
 
 
 if __name__ == "__main__":

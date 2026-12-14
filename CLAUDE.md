@@ -58,6 +58,7 @@ scripts/lib/               shared Python for the check steps and scripts: check_
 .claude/checks/            this repo's own check settings (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints; script-idioms.json: 85's allow list)
 tests/                     tests for bin/starter, the end-to-end build and this repo's own check steps (85)
 LESSONS.md                 every lesson: rule, why, origin, where enforced
+CODING_STANDARDS.md        this repo's judgement calls the Standards reviewer enforces (owned; built from the coding-standards skill's skeleton)
 ```
 
 ## Layer contract

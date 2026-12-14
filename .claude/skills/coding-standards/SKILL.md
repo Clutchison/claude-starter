@@ -91,6 +91,24 @@ _Hard._ Never call the function under test, or a helper it shares, to compute wh
 
 _Judgement._ Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too. Origin: Clutchison/claude-starter#21.
 
+### Pin a list that a later ticket will extend exactly in one test; every other test asserts membership
+
+_Judgement._ Why: when many tests pin the whole list, each ticket that adds an entry must loosen tests it doesn't own; with one exact test, adding an entry is one edit there. Origin: Clutchison/bean-gpt#84.
+
+### An end-to-end test across a restart waits until the saved state the restart reads can be seen before stopping the app, and polls for a state before reading it
+
+_Judgement._ Wait on the saved state itself (the file, the row), never on a sleep or on what the screen shows. Why: the app saves in the background, so a test that stops it early, or reads once, races the app's own saves and fails at random. Origin: Clutchison/bean-gpt#84.
+
+## Outside services
+
+### A write whose answer was lost is maybe made: look before saying it failed, and before writing it again
+
+_Judgement._ A timeout or an unreadable reply after the request was sent leaves the write maybe made: read the service's state before reporting a failure or sending the write again. A tool that writes a test record names that record in every failure after the write was sent. Why: a maybe-made write treated as failed duplicates the user's record when it is sent again, or loses it when the caller undoes what it thinks never happened; a test record the failure doesn't name is left behind in the user's data. Origin: Clutchison/bean-gpt#84.
+
+### Every call to an outside service has a deadline in a named constant, answered with a fixed reason
+
+_Judgement._ When the deadline passes, the caller gets the same fixed reason every time. A test with fake timers shows the call still waiting just before the deadline and answered with that reason at it. Why: a call with no deadline hangs whatever waits on it, for as long as the service stays silent; a deadline tested on one side only can be off by a tick. Origin: Clutchison/bean-gpt#84.
+
 ## Docs
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name
@@ -104,4 +122,4 @@ _Judgement._ This covers docs, comments, docstrings and hand-backs. Why: a sente
 _Judgement._ An action that needs the list does nothing while it is `null`, and retries the load. Why: a list that starts as `[]` cannot tell "not loaded" from "empty", so an early click reads "no items" and can destroy data. Origin: Clutchison/claude-starter#18.
 ```
 
-Check each pointer still resolves before writing the skeleton; drop any that doesn't. Drop _UI state_ when the project has no UI.
+Check each pointer still resolves before writing the skeleton; drop any that doesn't. Drop _Outside services_ when the code calls none, and _UI state_ when the project has no UI.

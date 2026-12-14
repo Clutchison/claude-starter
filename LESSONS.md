@@ -319,6 +319,31 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Judgement._; _Audit_ adds it to an existing file). Doc only.
 
+### A write whose answer was lost is maybe made: look before saying it failed or writing it again; a test record is named in every failure after the write
+- **Why:** In bean-gpt spec #84 a write whose answer was lost (a timeout, an unreadable reply) was treated as failed or as safe to repeat, in four tickets, two of them High: that duplicates or loses the user's records.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 32).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); enforced by the Standards reviewer. Doc only.
+
+### Every call to an outside service has a deadline in a named constant, answered with a fixed reason, tested just before and at it with fake timers
+- **Why:** In bean-gpt spec #84 an outside call with no deadline hung a confirm forever.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 33).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); enforced by the Standards reviewer. Doc only.
+
+### A list a later ticket will extend is pinned exactly in one test; every other test asserts membership
+- **Why:** In bean-gpt spec #84 later tickets had to loosen an earlier ticket's exact-list assertions four times, which cost two stopped implementers and four orchestrator decisions.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 34).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); enforced by the Standards reviewer. Doc only.
+
+### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
+- **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); enforced by the Standards reviewer. Doc only.
+
+### claude-starter keeps its own `CODING_STANDARDS.md`, built from the skeleton, with the rules #104's reviews found
+- **Why:** claude-starter had no `CODING_STANDARDS.md`, so its own implementers never saw the skeleton's Tests and Docs rules, and #104's reviews found the same kinds of mistake in more than one round: a caller re-deriving part of a rule's one home, hand-parsers missing forms of a standard format, a setting validated on a path that never used it, a refusal's fix never tested as worded, a shared test base given a class-state option.
+- **Origin:** retro of claude-starter spec #104 (whole-spec review items 1, 3, 7 and 11; the review of #105); claude-starter spec #116 (#124, stories 36 and 37).
+- **Enforced:** this repo's `CODING_STANDARDS.md` (each rule _Judgement._); enforced by the Standards reviewer; `26-doc-pointers` keeps its pointers live.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.

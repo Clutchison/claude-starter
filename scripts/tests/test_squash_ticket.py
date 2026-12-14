@@ -316,6 +316,20 @@ class CiWorkflow(SquashTicket):
                 self.assertEqual(self.state(), before)
                 self.assertFalse(any(c[:2] == ["run", "list"] for c in self.s.gh_calls()))
 
+    # Whole-spec review of #104, 3: --local-green never uses the workflow.
+    def test_local_green_squashes_over_a_ci_workflow_it_never_uses(self):
+        self.configure({"ci_workflow": 7})
+        self.s.set_gh(runs=[])
+        out = self.squash("--local-green", "21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    # Whole-spec review of #104, 4: the refusal names the real cause.
+    def test_a_starter_json_that_cannot_be_read_is_named_not_a_missing_prefix(self):
+        self.manifest.write_text("{not json")
+        out = self.squash("21")
+        self.refused(out, "can't read", "starter.json")
+        self.assertNotIn("names no ticket prefix", out.stderr)
+
 
 class Labels(SquashTicket):
     """#9: a bug filed with --label needs-triage needs that label on the tracker."""

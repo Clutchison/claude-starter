@@ -115,7 +115,6 @@ def pattern(term):
 
 
 # Declared names on one line, by file kind (see the docstring).
-# Declared names on one line, by file kind (see the docstring).
 PY_NAMES = [re.compile(r"\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)"),
             re.compile(r"(?:(?:else|try|finally)[ \t]*:[ \t]*)?"
                        r"([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)")]
@@ -142,7 +141,7 @@ def typescript_names(path, lines):
     if text is None:
         return []
     added = {n for n, _ in lines}
-    code = code_only(text).splitlines()
+    code = code_only(text).split("\n")  # as git counts lines, never on \f or \x85
     found = [(n, title) for n, title in titles_at(text) if n in added]
     for n in added:
         m = TS_NAME.match(code[n - 1]) if n <= len(code) else None

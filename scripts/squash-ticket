@@ -47,7 +47,8 @@ so the fix goes on the ticket branch and the command is simply run again. Exit s
 0 done, 1 refused or failed, 2 usage.
 
 `--ci-workflow` prints the workflow step 3 waits on and exits 0, calling no gh and
-changing nothing; it exits 1 when .claude/starter.json can't be read.
+changing nothing; it exits 1 when .claude/starter.json can't be read or its
+`ci_workflow` isn't a non-empty string.
 """
 
 import subprocess
@@ -175,10 +176,13 @@ def require_spec_open(main, spec_branch):
                       f"it would never reach main: open a new issue and branch instead")
 
 
-def require_green(main, branch, tip, ci, own):
-    """own: the project keeps its own CI, so a wrong name is fixed in starter.json."""
+def require_green(main, branch, tip, workflow_ci):
+    """workflow_ci: workflow.ci_workflow()'s answer. When the project configured it
+    (`"ci": "own"` or `ci_workflow`), a refusal names the `ci_workflow` key as the fix
+    for a wrong name."""
+    ci = workflow_ci.name
     rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
-              f".claude/starter.json to its file name" if own else "")
+              f".claude/starter.json to its file name" if workflow_ci.configured else "")
     try:
         runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", ci,
                                 "--json", "databaseId,headSha,status,conclusion,url",
@@ -226,12 +230,11 @@ def co_authors(wt, spec_branch, source):
 def squash(local_green, review, n):
     here = Path.cwd()
     main = Path(workflow.main_checkout(str(here)))
-    settings = workflow.config(str(here))
+    settings = workflow.read_config(str(here))
     prefix = settings.get("prefix")
     if not prefix:
         raise Refused(".claude/starter.json names no ticket prefix")
-    ci = workflow.ci_workflow(str(here))
-    own = settings.get("ci") == "own" or "ci_workflow" in settings
+    ci = None if local_green else workflow.ci_workflow(settings)
     require_labels(main)
     source, spec, ticket, subject = target(main, prefix, review, n)
     spec_branch = f"{prefix}-{spec}"
@@ -257,7 +260,7 @@ def squash(local_green, review, n):
     if local_green:
         require_local_green(main, source, tip)
     else:
-        require_green(main, source, tip, ci, own)
+        require_green(main, source, tip, ci)
 
     git(main, "fetch", "--quiet", "origin", spec_branch)
     remote = f"refs/remotes/origin/{spec_branch}"
@@ -372,7 +375,7 @@ def main(argv):
         return 2
     try:
         if parsed == PRINT_CI_WORKFLOW:
-            print(workflow.ci_workflow(str(Path.cwd())))
+            print(workflow.ci_workflow(workflow.read_config(str(Path.cwd()))).name)
         else:
             squash(*parsed)
     except (Refused, RuntimeError, ValueError) as why:

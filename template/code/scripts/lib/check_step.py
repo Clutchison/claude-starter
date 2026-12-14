@@ -77,18 +77,19 @@ def added_lines(root, ref, *pathspec):
     counted from 1 in the working-tree copy and `text` without its line ending
     (a symlink's one line is its target). A renamed file gives only the lines
     its rename changed (a file renamed from a path `pathspec` leaves out counts
-    as all new); a deleted file, none. Paths are from root, as tracked() gives
-    them, read with -z (git_paths), never from the patch's headers. None,
-    printing nothing, when `ref` or its merge-base with HEAD doesn't resolve (a
-    shallow clone, no commit yet), so the caller says what that means for it;
-    exits 2, saying why, when a later git command fails."""
+    as all new); a deleted file or a submodule, none. Paths are from root, as
+    tracked() gives them, read with -z (git_paths), never from the patch's
+    headers. None, printing nothing, when `ref` or its merge-base with HEAD
+    doesn't resolve (a shallow clone, no commit yet), so the caller says what
+    that means for it; exits 2, saying why, when a later git command fails."""
     base = subprocess.run(["git", "-C", str(root), "merge-base", ref, "HEAD"],
                           capture_output=True)
     if base.returncode != 0:
         return None
     # Both commands list the same files in the same order; a deletion has no
-    # added line, so it is left out of both.
-    options = ["--relative", "-M", "--diff-filter=d",
+    # added line, so it is left out of both, and so is a submodule, which
+    # diff.submodule=log would print with no `diff ` header.
+    options = ["--relative", "-M", "--diff-filter=d", "--ignore-submodules=all",
                base.stdout.decode("ascii").strip(), "--", *pathspec]
     fields = git_paths(root, "diff", "--name-status", *options)
     files = []  # (path, patches): a type change (file to symlink) prints two
@@ -102,31 +103,41 @@ def added_lines(root, ref, *pathspec):
         print("git diff failed: " + diff.stderr.decode("utf-8", "replace").strip(),
               file=sys.stderr)
         sys.exit(2)
-    patches = [[]]
-    for line in diff.stdout.split(b"\n"):
-        if line.startswith(b"diff "):
-            patches.append([])
-        patches[-1].append(line)
-    patches = patches[1:]
+    patches = _patches(diff.stdout)
     if len(patches) != sum(n for _, n in files):
         print(f"git diff printed {len(patches)} patches for {len(files)} files",
               file=sys.stderr)
         sys.exit(2)
     found = {}
     for path, count in files:
-        lines = []
-        for patch in patches[:count]:
-            n = None  # inside a hunk once its @@ line is read; headers come before
-            for line in patch:
-                if line.startswith(b"@@ "):
-                    n = int(re.match(rb"@@ -\S+ \+(\d+)", line).group(1))
-                elif n is not None and line.startswith(b"+"):
-                    lines.append((n, line[1:].rstrip(b"\r").decode("utf-8", "replace")))
-                    n += 1
+        lines = [added for patch in patches[:count] for added in _added_in(patch)]
         patches = patches[count:]
         if lines:
             found[path] = lines
     return found
+
+
+def _patches(diff):
+    """The patches in `git diff` output (bytes), each a list of its lines,
+    split where a line starts with `diff `."""
+    patches = [[]]
+    for line in diff.split(b"\n"):
+        if line.startswith(b"diff "):
+            patches.append([])
+        patches[-1].append(line)
+    return patches[1:]
+
+
+def _added_in(patch):
+    """(line, text) of each line one -U0 patch adds, `line` counted from its
+    hunk's @@ header; the file headers before the first hunk are not lines."""
+    n = None
+    for line in patch:
+        if line.startswith(b"@@ "):
+            n = int(re.match(rb"@@ -\S+ \+(\d+)", line).group(1))
+        elif n is not None and line.startswith(b"+"):
+            yield n, line[1:].rstrip(b"\r").decode("utf-8", "replace")
+            n += 1
 
 
 def python_file(path):

@@ -22,8 +22,8 @@ checked out (scripts/setup, as CI runs it before scripts/check).
 gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
 gh_json() parses that output as JSON.
 
-ci_workflow() names the project's CI workflow, from read_config()
-(.claude/starter.json, refusing one it can't read).
+ci_workflow() names the project's CI workflow, and whether the project chose it,
+from the .claude/starter.json read_config() reads (refusing one it can't read).
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
@@ -223,21 +223,27 @@ CI_WORKFLOW = "check.yml"
 OWN_CI_WORKFLOW = "ci.yml"
 
 
-def ci_workflow(here):
-    """The file name of the project's CI workflow: .claude/starter.json's `ci_workflow`
-    when set, else OWN_CI_WORKFLOW when `"ci"` is `"own"`, else CI_WORKFLOW. Raise
-    ValueError naming the problem when the file can't be read (read_config()) or
-    `ci_workflow` isn't a non-empty string. This is the rule's one home in code;
-    `scripts/squash-ticket --ci-workflow` prints its answer, for the implementer brief
-    and agents to ask."""
-    found = read_config(here)
+class CiWorkflow(NamedTuple):
+    name: str  # the workflow's file name
+    configured: bool  # the project chose it: `"ci": "own"` or a `ci_workflow` key
+
+
+def ci_workflow(found):
+    """The project's CI workflow, from `found`, its .claude/starter.json as read_config()
+    gives it: `ci_workflow` when set, else OWN_CI_WORKFLOW when `"ci"` is `"own"`, else
+    CI_WORKFLOW, with `configured` true for either key, since then a wrong name is the
+    project's to fix in starter.json. Raise ValueError when `ci_workflow` isn't a
+    non-empty string. This is the rule's one home in code; `scripts/squash-ticket
+    --ci-workflow` prints its name, for the implementer brief and agents to ask."""
     if "ci_workflow" in found:
         name = found["ci_workflow"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f".claude/starter.json key ci_workflow must be a workflow's "
                              f"file name (a non-empty string), not {name!r}")
-        return name.strip()
-    return OWN_CI_WORKFLOW if found.get("ci") == "own" else CI_WORKFLOW
+        return CiWorkflow(name.strip(), True)
+    if found.get("ci") == "own":
+        return CiWorkflow(OWN_CI_WORKFLOW, True)
+    return CiWorkflow(CI_WORKFLOW, False)
 
 
 TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")

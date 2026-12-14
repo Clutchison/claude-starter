@@ -184,9 +184,6 @@ class DeclaredSince(CheckDCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("GLOSSARY.md", GLOSSARY)
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
-        self.git("checkout", "-q", "-b", "main")
         self.write("src/old.py", "class WibCard:\n    pass\n")
         self.git("commit", "-q", "-m", "base")
         self.git("checkout", "-q", "-b", "work")
@@ -194,8 +191,7 @@ class DeclaredSince(CheckDCase, unittest.TestCase):
     def warns(self, rel, text):
         """Add text to rel, run --declared-since main: exit 0, the output."""
         self.write(rel, text)
-        self.args = ["--declared-since", "main"]
-        out = self.run_step()
+        out = self.run_step("--declared-since", "main")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn("Traceback", out.stderr)
         return out.stderr
@@ -307,6 +303,14 @@ class DeclaredSince(CheckDCase, unittest.TestCase):
         self.assertIn("src/a.test.ts:1: zorp %s", out)
         self.assertNotIn("zonked", out)
 
+    # Whole-spec review of #104, 2: lines are counted as git counts them, on
+    # "\n" only, so a form feed or other line break inside a line shifts none.
+    def test_a_typescript_line_after_a_form_feed_keeps_its_number(self):
+        for sep in ("\f", "\x0b", "\x1c", "\x85", " ", "\r"):
+            with self.subTest(sep=repr(sep)):
+                self.assertWarns("src/a.ts", f"const ok = 1;{sep}// x\nconst zorpA = 2;\n",
+                                 2, "zorpA", "zorp")
+
     def test_markdown_is_not_reported(self):
         self.assertSilent("README.md", "A zorp game.\nzorp = 1\n")
 
@@ -336,16 +340,14 @@ class DeclaredSince(CheckDCase, unittest.TestCase):
 
     def test_a_ref_that_does_not_resolve_warns_naming_it_and_exits_0(self):
         self.write("src/a.py", "class ZorpTable: pass\n")
-        self.args = ["--declared-since", "origin/no-such-branch"]
-        out = self.run_step()
+        out = self.run_step("--declared-since", "origin/no-such-branch")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("origin/no-such-branch", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
 
     def test_a_glossary_that_is_not_utf_8_still_exits_2(self):
-        self.args = ["--declared-since", "main"]
         (self.root / "GLOSSARY.md").write_bytes(b"_Avoid_: caf\xe9\n")
-        self.assertBroken("GLOSSARY.md", "not UTF-8")
+        self.assertBroken("GLOSSARY.md", "not UTF-8", args=["--declared-since", "main"])
 
     # The "declared_since" setting
     def settings(self, text):
@@ -365,8 +367,7 @@ class DeclaredSince(CheckDCase, unittest.TestCase):
     def test_the_flag_overrides_the_setting(self):
         self.settings('{"declared_since": "no-such-ref"}')
         self.write("src/a.py", "class ZorpTable: pass\n")
-        self.args = ["--declared-since", "main"]
-        out = self.run_step()
+        out = self.run_step("--declared-since", "main")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("src/a.py:1: ZorpTable", out.stderr)
         self.assertNotIn("no-such-ref", out.stderr)

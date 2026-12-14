@@ -58,8 +58,8 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (added_lines, managed, python_file, read_settings,  # noqa: E402
-                        read_text, tracked)
+from check_step import (added_lines, managed, numbered_lines, python_file,  # noqa: E402
+                        read_settings, read_text, tracked)
 from ts_scan import code_only, titles_at  # noqa: E402
 
 DEFAULTS = {"declared_since": ""}
@@ -160,11 +160,12 @@ def matches(line, terms):
             yield term
 
 
-def owned_lines(path, lines):
-    """(n, line) of lines the project owns: in CLAUDE.md, those outside the managed
-    block (the marker lines included in the block)."""
+def owned_lines(path, text):
+    """(n, line) of text's lines the project owns, numbered as git numbers them:
+    in CLAUDE.md, those outside the managed block (the marker lines included in
+    the block)."""
     inside = False
-    for n, line in enumerate(lines, 1):
+    for n, line in numbered_lines(text):
         if path == "CLAUDE.md" and line.strip() == CLAUDE_BEGIN:
             inside = True
         if not inside:
@@ -225,7 +226,7 @@ def main():
             continue
         if b"\0" in data:
             continue
-        for n, line in owned_lines(path, data.decode("utf-8", "replace").splitlines()):
+        for n, line in owned_lines(path, data.decode("utf-8", "replace")):
             for term in matches(line, terms):
                 hits.append(f"{path}:{n}:{line.strip()}   <- avoid {term!r}")
     if hits:

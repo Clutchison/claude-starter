@@ -19,7 +19,8 @@ The helpers, each documented where it is defined:
 - the checkout and its files: git_top, git_paths, tracked, python_files,
   python_file, managed (the Starter manifest's managed list),
   added_lines (the lines added since a ref);
-- reading: read_text, read_json_object;
+- reading: read_text, read_json_object, numbered_lines (a text's lines
+  numbered as git numbers them);
 - settings: read_settings (returning Settings), fail_settings, json_kind,
   fits, allowed, squeeze.
 
@@ -295,6 +296,20 @@ def read_settings(step, defaults, root=None):
                                 ' "value" and a string "reason"; one is'
                                 f" {json.dumps(entry)}")
     return Settings({**defaults, **values}, path, given=values)
+
+
+def numbered_lines(text):
+    """Each (number, line) of text, from 1. Lines are numbered as git and an
+    editor number them, splitting only on "\\n"; the "\\r" of a "\\r\\n" (or
+    a last line's trailing "\\r") is dropped from the line's text, which git
+    keeps. Never number lines through str.splitlines(): it also
+    splits on a form feed, a lone "\\r", "\\x0b", "\\x1c"-"\\x1e", "\\x85",
+    U+2028 and U+2029, so every later line's number runs past git's (#115)."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    for number, line in enumerate(lines, 1):
+        yield number, line[:-1] if line.endswith("\r") else line
 
 
 def squeeze(text):

@@ -37,6 +37,12 @@ class DocPointers(DocPointersCase, unittest.TestCase):
                    "# Standards\n\nSee `src/app/gone.ts` for it.\n")
         self.assertFails("CODING_STANDARDS.md:3:", "src/app/gone.ts")
 
+    # #115: a form feed ends no line for git, so the pointer is on git's line 3.
+    def test_a_dead_path_after_a_form_feed_is_on_the_line_git_numbers(self):
+        self.write("CODING_STANDARDS.md",
+                   "# Standards\n\fPage two.\nSee `src/app/gone.ts` for it.\n")
+        self.assertFails("CODING_STANDARDS.md:3: `src/app/gone.ts`")
+
     def test_a_live_path_or_folder_passes(self):
         self.write("src/app/here.ts", "export const here = 1;\n")
         self.write("scripts/tool", "echo\n")

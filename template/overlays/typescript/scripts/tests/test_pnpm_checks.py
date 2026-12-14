@@ -561,6 +561,14 @@ class TestCopies(Repo):
         self.assertFails("src/app/a.test.ts:2: import { laptop } from './b.test.ts';",
                          "src/test-support/")
 
+    # #115: the step numbers the import as git does (line 3), so it must quote
+    # git's line 3 too, not the line str.splitlines() puts there after a form feed.
+    def test_an_import_after_a_form_feed_is_quoted_from_the_line_git_numbers(self):
+        self.write("src/app/a.test.ts", "import { it } from 'vitest';\n\f\n"
+                                        "import { laptop } from './b.test.ts';\n")
+        self.write("src/app/b.test.ts", "export const laptop = 1;\n")
+        self.assertFails("src/app/a.test.ts:3: import { laptop } from './b.test.ts';")
+
     def test_a_test_importing_from_test_support_passes(self):
         self.write("src/app/a.test.ts",
                    "import { laptop } from '../test-support/screens.ts';\n")

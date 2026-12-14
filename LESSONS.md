@@ -179,6 +179,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter spec #104; spec #116 (#117).
 - **Enforced:** code `scripts/tests/check_d_case.py`'s docstring gives the two lines; `tests/test_e2e.py` `test_full_process_project_passes_its_own_check` runs every module under the built project's `scripts/tests/` that imports `check_d_case` (found by reading the files) as `scripts.tests.<module>` from the top and asserts exit 0.
 
+### A check step numbers lines through `check_step.numbered_lines`, never `splitlines()`
+- **Why:** `str.splitlines()` also ends a line at a form feed, a lone `\r`, `\x0b`, `\x1c`–`\x1e`, `\x85`, U+2028 and U+2029, so after one of them every finding named a line past the one `git grep -n` and an editor show, and `59-test-copies` quoted the wrong line beside a right number (#115). `numbered_lines` numbers lines as git does, splitting only on `\n`; the `\r` of a `\r\n` is dropped from the text (git keeps it).
+- **Origin:** claude-starter spec #104 (#115); spec #116 (#125).
+- **Enforced:** code `scripts/lib/check_step.py` `numbered_lines`, tested in `scripts/tests/test_check_step.py` (`NumberedLines`: literal numbers for each of those characters, `\r\n` and a missing final newline); its users `check.d/25-glossary-avoid` (full mode), `check.d/26-doc-pointers` (`prose()`) and the typescript overlay's `check.d/59-test-copies` each have a test with a form feed above the finding (`test_glossary_avoid.py`, `test_doc_pointers.py`, `test_pnpm_checks.py`).
+
 ### A SessionStart change is proven only in a new Claude process, and again after `/clear`; its matcher is `startup|resume|clear|compact`
 - **Origin:** issue_hud #88, #93; `~/.claude/hooks/go-path.sh`.
 - **Enforced:** code settings fragment (matcher); proof: doc only (`git-workflow.md`).

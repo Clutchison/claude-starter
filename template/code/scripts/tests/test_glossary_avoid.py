@@ -140,6 +140,13 @@ class GlossaryAvoid(CheckDCase, unittest.TestCase):
         self.assertIn("CLAUDE.md:7:", out.stderr)
         self.assertIn("avoid 'zorp'", out.stderr)
 
+    # #115: a form feed ends no line for git, so the hit is on git's line 3.
+    def test_a_hit_after_a_form_feed_is_on_the_line_git_numbers(self):
+        self.write("src/a.py", "# page one\n\f# page two\nwib_card = 1\n")
+        out = self.run_step()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("src/a.py:3:wib_card = 1", out.stderr)
+
     # 37: a backquoted literal on the _Avoid_ line is skipped
     def test_the_avoided_word_outside_the_literal_fails(self):
         self.assertFails("src/a.py", "zap_key = load()\n", "zap key")

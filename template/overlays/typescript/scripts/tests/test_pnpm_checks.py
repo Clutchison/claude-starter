@@ -131,6 +131,18 @@ class PackageManager(Repo):
         self.package()
         self.assertFails("release.yaml")
 
+    def test_an_action_setup_only_inside_a_run_script_is_not_a_step(self):
+        # #97: a block scalar's text is script, not steps
+        self.workflow("check.yml", CHECK_YML.replace(
+            "          - if: hashFiles('package.json') != ''\n"
+            "            uses: pnpm/action-setup@v4\n",
+            "          - run: |\n"
+            "              cat > example.yml <<'YAML'\n"
+            "              - uses: pnpm/action-setup@v4\n"
+            "              YAML\n"))
+        self.package()
+        self.assertPasses()
+
     def test_no_workflow_uses_pnpm_action_setup_passes(self):
         self.workflow("check.yml", CHECK_YML.replace("pnpm/action-setup@v4",
                                                      "actions/cache@v4"))

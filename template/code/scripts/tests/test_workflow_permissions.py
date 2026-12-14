@@ -162,6 +162,35 @@ class WorkflowPermissions(CheckDCase, unittest.TestCase):
         out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    # #97: a block scalar's text is script, not steps or grants
+    def test_a_checkout_only_inside_a_run_script_is_not_a_step(self):
+        self.workflow("release.yml", GOOD.replace(
+            "          - run: scripts/setup\n",
+            "          - run: |\n"
+            "              cat > example.yml <<'YAML'\n"
+            "              - uses: actions/checkout@v4\n"
+            "              YAML\n"))
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_permissions_line_inside_a_run_script_is_not_a_grant(self):
+        # Passes without #97's fix: key_path puts a script line under its `run`
+        # key, so grants() never matches it. This locks that in.
+        self.workflow("check.yml", """\
+            on: [pull_request]
+            jobs:
+              check:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: actions/checkout@v4
+                  - run: |
+                      cat > example.yml <<'YAML'
+                      permissions: write-all
+                      YAML
+            """)
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     # #89: actions_yaml.read exits 2 naming the file, never a traceback
     def test_a_workflow_that_is_not_utf_8_exits_2_naming_it(self):
         (self.root / ".github/workflows/latin.yml").write_bytes(b"name: caf\xe9\n")

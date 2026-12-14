@@ -178,7 +178,9 @@ def step_lines(lines, i, m):
 
 
 def steps_using(lines, action):
-    """(i, step's lines) for each step whose `uses:` (line i) names action."""
+    """(i, step's lines) for each step whose `uses:` (line i, from 0) names action,
+    outside a block scalar's text (lines_outside_scalars)."""
     rx = uses(action)
-    return [(i, step_lines(lines, i, m)) for i, line in enumerate(lines)
+    return [(number - 1, step_lines(lines, number - 1, m))
+            for number, line in lines_outside_scalars(lines)
             if (m := rx.match(line))]

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Python scripts keep two idioms: a managed step reads through scripts/lib's
-helpers, and git paths are read with -z. Both rules are the Layer contract's,
-in CLAUDE.md.
+"""Python scripts keep the Layer contract's idioms (CLAUDE.md): a managed step
+reads and numbers lines through scripts/lib's helpers, git paths are read with
+-z, a test module builds its repo through the shared bases, workflow.config(
+stays in the hooks, and patch text is read only by check_step.added_lines.
 
 The files: the tracked Python files (check_step.python_files) under template/
 and bin/, except any under a .agents/ folder (the pristine vendored skills). Each is read as UTF-8
@@ -23,6 +24,45 @@ squeezed; it exits 1.
   without -z, so a path git would quote (a space, a non-ASCII byte) reaches
   the script quoted. A statement calling git_paths( or tracked( passes, since
   they add the -z.
+- The numbering rule, in a managed step (as the helper rule): a .splitlines(
+  call (text.splitlines(), .splitlines(True), str.splitlines(text)), which
+  also ends a line at a form feed and other Unicode line breaks, so line
+  numbers drift from git's. check_step.numbered_lines numbers lines as git does.
+- The sandbox rule, in a test module (test_*.py): a git call whose subcommand
+  is init. The shared bases build the repo: check_d_case.CheckDCase or
+  gitsandbox.GitSandbox.
+- The config rule, in every file outside a .claude/hooks/ folder: a
+  workflow.config( call, a `from workflow import ... config`, or a bare
+  config( in a file with that import. workflow.config returns {} for a
+  missing or broken starter.json; workflow.read_config raises instead.
+- The patch rule, in every file: a git call that prints a patch. Its
+  subcommand is diff, diff-tree, diff-index, diff-files, log, show,
+  whatchanged or stash show, and an argument after it is -p, -u, --patch,
+  -U<n>, --unified[=n], --cc, --patch-with-stat or --patch-with-raw (fetch -p,
+  grep -p, add -p and stash -u mean something else and pass); or the
+  subcommand is diff or show with none of --name-only, --name-status, --stat,
+  --numstat, --shortstat, --quiet, --no-patch, -s, --raw or --check
+  (--exit-code alone still prints the diff), unless, for show, the first
+  non-option argument after it is a string holding a ":" (a <rev>:<path>
+  blob read). check_step.added_lines is the one reader of patch text.
+
+A git call, for the sandbox and patch rules, is a git( call (self.git(,
+self.s.git() or a list or call holding a "git" string; its argv is the
+arguments after that, each read only when it is one string literal. The
+subcommand is the first such string that is not an option or the value of a
+global option that takes one (git_guardrails.GLOBAL_WITH_VALUE: -C, -c,
+--git-dir, --work-tree, --namespace; a variable value is still skipped).
+Forms these rules don't read, each passing today (a test pins each):
+- git through another wrapper: _git(, run_git(, git_out(;
+- a literal path as a wrapper's first argument (git(".", "diff")), taken as
+  the subcommand;
+- a shell string ("git diff HEAD", shell=True) or "git init -q".split();
+- an argv built in an earlier statement (cmd = [...]; git(root, *cmd)),
+  spread in ([*inner, "init"]) or concatenated (["git"] + ["diff"]);
+- git format-patch, which writes patches without diff, show or -p;
+- workflow imported under another name (import workflow as wf; wf.config()
+  or relatively (from .workflow import config);
+- splitlines passed uncalled (map(str.splitlines, texts)).
 
 Settings: .claude/checks/script-idioms.json, read through
 check_step.read_settings. Its "allow" is a list of {"value", "reason"}; a
@@ -41,6 +81,11 @@ sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (allowed, git_top, python_files, read_settings,  # noqa: E402
                         read_text, squeeze)
+# git's global options that take a separate value, from the guardrails hook that
+# reads git commands too (its main() runs only as a script).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                ".claude", "hooks"))
+from git_guardrails import GLOBAL_WITH_VALUE  # noqa: E402
 
 FOLDERS = ["template", "bin"]
 EXCLUDE = (".agents",)
@@ -132,6 +177,8 @@ def helper_findings(line):
             yield f"{does}: use {helper}"
     if "ls-files" in line and not LISTS.search(line):
         yield "git ls-files: use check_step.tracked or git_paths"
+    if ".splitlines(" in line:  # also str.splitlines(text) and .splitlines(True)
+        yield ".splitlines() in a check step: number lines with check_step.numbered_lines"
 
 
 def z_findings(line):
@@ -144,6 +191,130 @@ def z_findings(line):
         yield f"{flag} without -z: read the paths with -z (check_step.git_paths)"
 
 
+# A git call: git( (self.git(, self.s.git(; not _git( or run_git(), or a "git"
+# string, whose argv is the rest of the call or list it opens. Each argument of
+# that argv is read only when it is one string literal; any other (a variable,
+# str(root), *args) is None, kept in place.
+GIT_CALL = re.compile(r"""\bgit\(|(['"])git\1""")
+STRING_LITERAL = re.compile(r"""(?i:[rbfu]{0,2})(['"])((?:\\.|(?!\1).)*)\1""")
+
+
+def top_level_arguments(text):
+    """text (a call's arguments) cut at its commas outside brackets and quotes."""
+    parts, depth, quote, start, i = [], 0, None, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch in OPENERS:
+            depth += 1
+        elif ch in CLOSERS:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    return parts + [text[start:]]
+
+
+def git_argvs(line):
+    """Each git call's arguments after the call or the "git" string: a string
+    literal's text, or None for any other argument."""
+    for m in GIT_CALL.finditer(line):
+        argv = []
+        for part in top_level_arguments(arguments(line, m.end())):
+            part = part.strip()
+            if part:
+                literal = STRING_LITERAL.fullmatch(part)
+                argv.append(literal.group(2) if literal else None)
+        yield argv
+
+
+def subcommand(argv):
+    """(index, name) of argv's git subcommand: its first string argument that
+    is not an option or a global option's value; (None, None) when none."""
+    skip = False
+    for i, arg in enumerate(argv):
+        if skip:
+            skip = False
+        elif arg in GLOBAL_WITH_VALUE:
+            skip = True
+        elif arg is not None and not arg.startswith("-"):
+            return i, arg
+    return None, None
+
+
+# The sandbox rule: a test module (TEST_MODULE) whose git call is an init.
+TEST_MODULE = re.compile(r"(^|/)test_[^/]*\.py$")
+
+
+def test_findings(line):
+    if any(subcommand(argv)[1] == "init" for argv in git_argvs(line)):
+        yield ("git init in a test module: build the repo with check_d_case.CheckDCase"
+               " or gitsandbox.GitSandbox")
+
+
+# The config rule: workflow.config (which returns {} for a missing starter.json)
+# outside the hooks, called as workflow.config( or imported by name.
+HOOKS = re.compile(r"(^|/)\.claude/hooks/")
+WORKFLOW_CONFIG_CALL = re.compile(r"\bworkflow\.config\(")
+CONFIG_IMPORT = re.compile(r"^from workflow import \(?.*(?<!\w)config(?!\w)")
+BARE_CONFIG_CALL = re.compile(r"(?<![\w.])config\(")
+
+
+def config_findings(line, imports_config):
+    if (WORKFLOW_CONFIG_CALL.search(line) or CONFIG_IMPORT.search(line)
+            or (imports_config and BARE_CONFIG_CALL.search(line))):
+        yield ("workflow.config( outside .claude/hooks/: use workflow.read_config,"
+               " which raises instead of returning {}")
+
+
+# The patch rule: a git call that prints patch text, which check_step.added_lines parses.
+# The commands whose -p, -u and the rest print a patch; fetch -p, grep -p,
+# add -p and stash -u mean something else. stash counts only as stash show.
+PATCH_COMMANDS = {"diff", "diff-tree", "diff-index", "diff-files", "log", "show",
+                  "whatchanged", "stash show"}
+PATCH_FLAG = re.compile(r"-p|-u|--patch|-U\d*|--unified(=\d+)?|--cc"
+                        r"|--patch-with-stat|--patch-with-raw")
+# diff and show print a patch unless one of these is given.
+PATCH_OFF = {"diff": ["--name-only", "--name-status", "--stat", "--numstat", "--shortstat",
+                      "--quiet", "--no-patch", "-s", "--raw", "--check"],
+             "show": ["--no-patch", "-s", "--name-only", "--name-status", "--stat",
+                      "--numstat", "--shortstat", "--raw", "--check"]}
+
+
+def turns_patch_off(arg, options):
+    return arg is not None and any(arg == option or arg.startswith(option + "=")
+                                   for option in options)
+
+
+def prints_patch(argv):
+    at, name = subcommand(argv)
+    if name is None:
+        return False
+    rest = argv[at + 1:]
+    if name == "stash" and rest[:1] == ["show"]:
+        name, rest = "stash show", rest[1:]
+    if name not in PATCH_COMMANDS:
+        return False
+    if any(arg is not None and PATCH_FLAG.fullmatch(arg) for arg in rest):
+        return True
+    if name not in PATCH_OFF or any(turns_patch_off(arg, PATCH_OFF[name]) for arg in rest):
+        return False
+    shown = next((arg for arg in rest if arg is None or not arg.startswith("-")), None)
+    return not (name == "show" and shown is not None and ":" in shown)  # a <rev>:<path> blob
+
+
+def patch_findings(line):
+    if any(prints_patch(argv) for argv in git_argvs(line)):
+        yield "git prints a patch: read added lines with check_step.added_lines"
+
+
 def main():
     root = git_top()
     if root is None:
@@ -154,12 +325,21 @@ def main():
     for path in python_files(root, FOLDERS, exclude=EXCLUDE):
         text = read_text(os.path.join(root, path), name=path)
         in_step = bool(STEP.match(path))
-        for number, line in statements(path, text):
+        in_test = bool(TEST_MODULE.search(path))
+        in_hooks = bool(HOOKS.search(path))
+        found = statements(path, text)
+        imports_config = any(CONFIG_IMPORT.search(line) for _, line in found)
+        for number, line in found:
             if line in allow:
                 continue
             problems = list(z_findings(line))
             if in_step:
                 problems = list(helper_findings(line)) + problems
+            if in_test:
+                problems += test_findings(line)
+            if not in_hooks:
+                problems += config_findings(line, imports_config)
+            problems += patch_findings(line)
             for problem in problems:
                 hits.append(f"{path}:{number}: {problem}\n    {line}")
     if hits:

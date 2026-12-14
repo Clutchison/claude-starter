@@ -29,6 +29,7 @@ Every candidate goes through these in order and lands at the first rung that fit
 ## Writing a rule
 
 - **Rule**: one imperative sentence as the `###` heading, specific enough that a reviewer can point at the hunk that breaks it. Use `GLOSSARY.md` terms.
+- **Interface**: a rule about an interface (a function, a module, a component's props) points at the interface's own doc, its docstring or module, and names no option of it. Why: a rule that lists an interface's options goes stale the day the interface changes.
 - **Weight**: _Hard._ (a breach blocks) or _Judgement._ (flag and discuss), opening the body. Default to judgement; mark hard when the user says so or the rule came from rung 6.
 - **Why**: one sentence. The reason lets the reader judge a new case or spot a legitimate exception.
 - **Example**: a `BAD` / `GOOD` pair in the project's language when the sentence alone isn't obvious, taken from real code in this repo.
@@ -89,6 +90,12 @@ _Hard._ Never call the function under test, or a helper it shares, to compute wh
 ### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
 
 _Judgement._ Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too. Origin: Clutchison/claude-starter#21.
+
+## Docs
+
+### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name
+
+_Judgement._ This covers docs, comments, docstrings and hand-backs. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999.
 
 ## UI state
 

@@ -283,6 +283,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #21, ticket #23; claude-starter #18.
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › UI state (_Judgement._, kept only in projects with a UI). Doc only.
 
+### A coding-standards rule about an interface points at the interface's own doc and lists none of its options
+- **Why:** In swantisserie spec #999 a coding-standards rule that listed an interface's options went stale when the interface changed.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
+- **Enforced:** code `coding-standards` skill, _Writing a rule_ › Interface. Doc only.
+
+### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments
+- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Judgement._; _Audit_ adds it to an existing file). Doc only.
+
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
 - **Origin:** issue_hud `b4253be` (#86); swantisserie `implement`.

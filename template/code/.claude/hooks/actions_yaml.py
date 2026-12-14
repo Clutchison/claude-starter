@@ -31,6 +31,9 @@ USES_PINNED = re.compile(USES_KEY + r"""(?P<action>[^'"\s]+)@(?P<ref>[^'"\s]+)\3
 BLOCK_SCALAR = re.compile(
     r"""(\s*)(-\s+)?(?P<key>(?:[\w.-][^:]*?|"[^"]*"|'[^']*')\s*:\s*)?"""
     r"(?:[&!]\S*\s+)*[|>][-+0-9]*$")
+# A `- ` sequence item alone on its line (`-`, trailing space stripped): its keys
+# start on the lines below.
+BARE_ITEM = re.compile(r"\s*-$")
 
 
 def files():
@@ -115,7 +118,9 @@ def uses(action):
 
 def own_uses(lines, i):
     """Whether line i, a `uses:` line, is a step's own (`steps:` item) or a job's
-    own (`jobs.<id>.uses`), not an input of that name under `with:`."""
+    own (`jobs.<id>.uses`), not an input of that name under `with:`. It reads the
+    lines above line i, so lines are as read() returns them: a comment left in
+    can hide the `steps:` key."""
     path = key_path(lines, i)
     if len(path) == 3 and path[0] == "jobs":
         return True
@@ -126,7 +131,8 @@ def own_uses(lines, i):
         if not line.strip():
             continue
         item = re.match(r"\s*-\s+", line)
-        if item and item.end() == column:
+        if (item and item.end() == column) or (
+                BARE_ITEM.match(line) and indent(line) < column):
             return parent_key(lines, j) == "steps"
         if indent(line) < column:
             return False
@@ -135,21 +141,24 @@ def own_uses(lines, i):
 
 def parent_key(lines, j):
     """The key whose value holds the `- ` sequence item on line j (a sequence may
-    sit level with its key), or None."""
+    sit level with its key; the key may carry an anchor or a tag, `steps: &s`), or
+    None."""
     dash = indent(lines[j])
     for line in reversed(lines[:j]):
         if not line.strip() or indent(line) > dash:
             continue
         if indent(line) == dash and re.match(r"\s*-(\s|$)", line):
             continue
-        m = re.match(r"""\s*(?:-\s+)?['"]?([^'":]+?)['"]?\s*:\s*$""", line)
+        m = re.match(r"""\s*(?:-\s+)?['"]?([^'":]+?)['"]?\s*:(?:\s+[&!]\S*)*\s*$""",
+                     line)
         return m.group(1) if m else None
     return None
 
 
 def pinned_uses(lines):
     """(line number from 1, action, ref) for each step's or job's own pinned
-    `uses:` line (USES_PINNED, own_uses) outside a block scalar's text."""
+    `uses:` line (USES_PINNED, own_uses) outside a block scalar's text; lines as
+    read() returns them."""
     for number, line in lines_outside_scalars(lines):
         m = USES_PINNED.match(line)
         if m and own_uses(lines, number - 1):
@@ -166,7 +175,7 @@ def step_lines(lines, i, m):
             if not lines[j].strip():
                 continue
             d = re.match(r"\s*-\s+", lines[j])
-            if d and d.end() == k:
+            if (d and d.end() == k) or (BARE_ITEM.match(lines[j]) and indent(lines[j]) < k):
                 start = j
                 break
             if indent(lines[j]) < k:
@@ -180,7 +189,7 @@ def step_lines(lines, i, m):
 def steps_using(lines, action):
     """(i, step's lines) for each step whose own `uses:` (line i, from 0; own_uses,
     so not an input named `uses` under `with:`) names action, outside a block
-    scalar's text (lines_outside_scalars)."""
+    scalar's text (lines_outside_scalars); lines as read() returns them."""
     rx = uses(action)
     return [(number - 1, step_lines(lines, number - 1, m))
             for number, line in lines_outside_scalars(lines)

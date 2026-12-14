@@ -2,7 +2,7 @@
 which skips the text of every block scalar however it opens; USES_PINNED, which
 reads a `uses: <action>@<ref>` line, quotes paired as uses() pairs them; and
 pinned_uses, which reads only a step's or a job's own; steps_using, which skips a
-block scalar's text too (#97)."""
+block scalar's text too (#97) and reads only a step's own (#102)."""
 import sys
 import textwrap
 import unittest
@@ -167,6 +167,20 @@ class StepsUsing(unittest.TestCase):
             """).splitlines()
         self.assertEqual(yml.steps_using(lines, "a/b"),
                          [(1, ["  - uses: a/b@v1", "    with:", "      uses: a/b"])])
+
+    def test_a_steps_key_with_an_anchor_or_tag_still_holds_steps(self):
+        # #102 review: own_uses must not drop these, or 22 misses a real checkout
+        for key in ("steps: &s", "steps: !!seq"):
+            with self.subTest(key=key):
+                lines = [key, "  - uses: a/b@v1"]
+                self.assertEqual(yml.steps_using(lines, "a/b"), [(1, ["  - uses: a/b@v1"])])
+                self.assertEqual(list(yml.pinned_uses(lines)), [(2, "a/b", "v1")])
+
+    def test_a_bare_dash_opens_the_step_whose_keys_follow(self):
+        # #102 review: `-` alone on its line (trailing space stripped), keys below
+        lines = ["steps:", "  -", "    with:", "      x: 1", "    uses: a/b@v1"]
+        self.assertEqual(yml.steps_using(lines, "a/b"), [(4, lines[1:])])
+        self.assertEqual(list(yml.pinned_uses(lines)), [(5, "a/b", "v1")])
 
 
 if __name__ == "__main__":

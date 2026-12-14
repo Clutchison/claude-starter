@@ -310,10 +310,10 @@ class EveryOs(unittest.TestCase):
 
     def test_every_project_gets_uv_so_the_pinned_tools_run(self):
         # #84: 16-python-style runs ruff through uvx only (15-shellcheck falls back to it)
-        # Comments stripped, as actions_yaml.read does: own_uses reads the lines above
-        lines = [actions_yaml.strip_comment(line)
-                 for line in job(self.workflow, "checks").splitlines()]
-        [(_, step)] = actions_yaml.steps_using(lines, "astral-sh/setup-uv")
+        # Read by actions_yaml.read, as the check steps read it: comments stripped
+        workflow = "\n".join(actions_yaml.read(self.proj / ".github/workflows/check.yml"))
+        [(_, step)] = actions_yaml.steps_using(job(workflow, "checks").splitlines(),
+                                               "astral-sh/setup-uv")
         self.assertFalse(any(re.match(r"\s*(-\s+)?if\s*:", line) for line in step), step)
 
     def test_a_checkout_keeps_lf_line_endings(self):

@@ -171,7 +171,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A workflow that writes sets `permissions: {}` and `persist-credentials: false`; write scope only in a job that runs no project code
 - **Why:** A job that runs `pnpm install` or the build runs every dependency's install script; with a write token in scope, or left in `.git/config` by checkout, a compromised dependency can push or publish.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), release workflow Clutchison/bean-gpt#11; starter #38.
-- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow whose top-level or job `permissions:` grants a write scope; a step input named `permissions` is not a grant), reading workflows through code `.claude/hooks/actions_yaml.py`; write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
+- **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow whose top-level or job `permissions:` grants a write scope; a step input named `permissions` is not a grant, nor one named `uses` a checkout step (#102)), reading workflows through code `.claude/hooks/actions_yaml.py`; write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
 
 ### One action is pinned at one ref across every workflow, keyed on its `owner/repo`
 - **Why:** A starter update bumps the managed `check.yml` and leaves a project's own workflows on their old refs; in bean-gpt that drift was the whole of Clutchison/bean-gpt#58 (`check-windows.yml`), and `release.yml` drifted the same way (Clutchison/bean-gpt#62), noticed only by the spec-wide review. When GitHub retires the runtime an old ref needs, that workflow stops. Sub-actions and reusable workflows of one repo are one checkout, and GitHub reads owner and repo case-insensitively, so the key is the lower-cased `owner/repo`; a `uses:` line inside a block scalar (`run: |`) is script text, not a step.
@@ -181,7 +181,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### TypeScript: `package.json` pins `packageManager`
 - **Why:** `pnpm/action-setup` without a `version` reads pnpm's version from `packageManager`; without it every CI run failed at setup while `scripts/check` passed locally.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#14; starter #29.
-- **Enforced:** typescript seed `package.json`; `check.d/51-package-manager` (fails when the field is missing while any workflow runs `pnpm/action-setup` without `version`).
+- **Enforced:** typescript seed `package.json`; `check.d/51-package-manager` (fails when the field is missing while any workflow runs `pnpm/action-setup` without `version`; only a step's own `uses:`, never a `with:` input of that name (#102)).
 
 ### TypeScript: pnpm and `pnpm exec`, never `npm` or `npx`
 - **Why:** `npm install` and `npx` ignore `pnpm-lock.yaml`, resolve other versions, and `npx` can run a package that isn't a dependency; review caught an `npm pkg set` that no check did.

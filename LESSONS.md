@@ -300,6 +300,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
+### Before drafting agents split the tickets, the orchestrator writes a shared-contract table for every drafter
+- **Why:** Drafting agents split spec #76's tickets with the shared helpers, constants, settings keys and fixtures left unwritten, each naming them its own way, so the fresh-subagent check of every criterion before filing found about 50 problems. The table, posted on the spec issue, gives every drafter each piece's name and signature before writing.
+- **Origin:** claude-starter spec #76 retro (spec #88 story 29, #92).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### Input only the user can supply starts with one real sample; the fixture copies its shapes
 - **Why:** A fixture written from a guess at an export format passed its tests while the real export's records had shapes the reader never handled.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #27).
@@ -313,6 +318,26 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed
 - **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed.
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket that widens what a check fails on lists every new failure, found by running the rule
+- **Why:** bean-gpt#53 widened a check and its ticket counted the new failures by hand. The count missed the doc-pointers step itself and bean-gpt#47's test fixture, and both surfaced mid-build. Running the widened rule as a throwaway patch over the tree and the step's own tests finds them all, each with a planned fix.
+- **Origin:** bean-gpt spec #59 retro, bean-gpt#63, filed by bean-gpt#68 (claude-starter #82, moved into #92).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket that wraps an external tool lists the tool's silent default limits, each with a test-case criterion
+- **Why:** jscpd skips files over 1 MB without a word. #65 wrapped it without saying so, so a skipped file would pass green, and only spec #76's whole-spec review asked about it.
+- **Origin:** claude-starter spec #76 retro, from #65 (spec #88 story 30, #92).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket adding a check step that reads files another step reads runs both on one fixture
+- **Why:** `25-glossary-avoid` and `26-doc-pointers` both read `GLOSSARY.md` and disagreed on its avoid lines. No scratch build seeded a glossary, so nothing ran both on one file until review.
+- **Origin:** claude-starter spec #76 retro (spec #88 story 28, #92).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A ticket names an edit site by heading or bold lead when another ticket of the spec edits the same file
+- **Why:** #65, #67, #68 and #74 pointed at edits by line number, and other tickets' squashes had moved the lines by the time each was built. The squash order is set only at Start, so the rule keys on any other ticket of the spec.
+- **Origin:** claude-starter spec #76 retro (spec #88 story 31, #92).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
 ### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them

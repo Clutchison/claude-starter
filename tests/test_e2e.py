@@ -114,6 +114,10 @@ class EndToEnd(unittest.TestCase):
         # #91: the seeded docs reach both doc-reading steps; each planted failure,
         # in a copy of this one build, names the planted file
         self.assertIn("==> 25-glossary-avoid", r.stdout)
+        # #106: 25-glossary-avoid's settings are seeded with the default, the full mode
+        settings = json.loads((proj / ".claude/checks/glossary-avoid.json").read_text())
+        self.assertEqual(settings, {"declared_since": ""})
+        self.assertNotIn(".claude/checks/glossary-avoid.json", manifest["managed"])
         with self.subTest("a dead path in the ADR fails 26-doc-pointers"):
             copy = self.copy_of(proj)
             with open(copy / ADR, "a") as f:

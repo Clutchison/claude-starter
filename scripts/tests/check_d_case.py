@@ -4,7 +4,8 @@ itself: no test_ prefix, so discover doesn't collect it.
 A test class mixes in CheckDCase before unittest.TestCase and sets `step`, the
 step's file name in scripts/check.d beside this folder. Each test gets a fresh
 git repo as `self.root`; `write` puts a file in it and `run_step` runs the step
-there, as a subprocess started the way this OS can (gitsandbox.command).
+there, as a subprocess started the way this OS can (gitsandbox.command), with
+the arguments in `self.args` (none unless a test sets them).
 assertFails, assertPasses and assertBroken run the step and check its exit
 (1, 0 and 2); a class may define its own instead."""
 import os
@@ -25,6 +26,7 @@ STEPS = _tests.parent / "check.d"
 
 class CheckDCase:
     step = None
+    args = ()
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -48,7 +50,7 @@ class CheckDCase:
         return file
 
     def run_step(self, cwd=None, env=None):
-        return subprocess.run(command([STEPS / self.step]), cwd=cwd or self.root,
+        return subprocess.run(command([STEPS / self.step, *self.args]), cwd=cwd or self.root,
                               capture_output=True, text=True, encoding="utf-8",
                               env=None if env is None else {**os.environ, **env})
 

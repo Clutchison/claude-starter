@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import subprocess  # noqa: E402
 
 from check_d_case import remove_tree  # noqa: E402  (gitsandbox's, found as check_d_case finds it)
-from check_step import (allowed, git_paths, managed, python_files,  # noqa: E402
-                        read_settings, read_text, squeeze, tracked)
+from check_step import (added_lines, allowed, git_paths, managed,  # noqa: E402
+                        python_files, read_settings, read_text, squeeze, tracked)
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -233,16 +233,30 @@ class GitPaths(unittest.TestCase):
                 "git ls-files failed", "no-such-option")
 
 
-class PythonFiles(unittest.TestCase):
+class Repo:
+    """A fresh git repo as self.root, on branch main, for helpers that read git."""
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, self.root)
-        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                       capture_output=True)
 
     def add(self, rel, data):
+        """Write data (bytes, or text as UTF-8) to rel under root and stage it."""
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, str):
+            data = data.encode("utf-8")
         (self.root / rel).write_bytes(data)
-        subprocess.run(["git", "-C", str(self.root), "add", "--", rel], check=True)
+        self.git("add", "--", rel)
+
+
+class PythonFiles(Repo, unittest.TestCase):
 
     def test_py_and_python_shebang_files_are_found_and_binary_and_shell_are_not(self):
         self.add("bin/lib.py", b"x = 1\n")
@@ -270,6 +284,118 @@ class PythonFiles(unittest.TestCase):
         (self.root / "bin/gone.py").unlink()
         (self.root / "bin/gone-tool").unlink()
         self.assertEqual(python_files(self.root, ["bin"]), ["bin/a.py"])
+
+
+class AddedLines(Repo, unittest.TestCase):
+    """#106: the lines a branch adds since a ref's merge-base with HEAD, the
+    working tree included, for checks that read only what changed."""
+
+    def commit(self):
+        self.git("commit", "-q", "-m", "x")
+
+    def test_lines_added_since_the_merge_base_are_found_and_unchanged_ones_are_not(self):
+        self.add("a.py", "one\ntwo\nthree\n")
+        self.add("gone.py", "x\n")
+        self.commit()
+        self.git("checkout", "-q", "-b", "work")
+        self.add("a.py", "one\nTWO\nthree\nfour\n")
+        self.commit()
+        self.add("a.py", "one\nTWO\nthree\nfour\nfive\n")  # staged, not committed
+        (self.root / "b.py").write_text("new\n", encoding="utf-8")
+        self.git("add", "-N", "b.py")
+        self.git("rm", "-q", "gone.py")
+        self.assertEqual(added_lines(self.root, "main"),
+                         {"a.py": [(2, "TWO"), (4, "four"), (5, "five")],
+                          "b.py": [(1, "new")]})
+
+    def test_a_ref_ahead_of_head_counts_only_the_branch_s_own_lines(self):
+        self.add("a.py", "one\n")
+        self.commit()
+        self.git("checkout", "-q", "-b", "work")
+        self.git("checkout", "-q", "main")
+        self.add("main.py", "on main only\n")
+        self.commit()
+        self.git("checkout", "-q", "work")
+        self.add("a.py", "one\ntwo\n")
+        self.assertEqual(added_lines(self.root, "main"), {"a.py": [(2, "two")]})
+
+    def test_a_pathspec_limits_the_files(self):
+        self.add("a.py", "")
+        self.commit()
+        self.add("a.py", "x\n")
+        self.add("docs/research/b.md", "y\n")
+        self.assertEqual(added_lines(self.root, "HEAD", ".", ":(exclude)docs/research/"),
+                         {"a.py": [(1, "x")]})
+
+    def test_a_renamed_file_counts_only_its_changed_lines(self):
+        self.add("old.py", "".join(f"line {n}\n" for n in range(20)))
+        self.commit()
+        self.git("mv", "old.py", "new.py")
+        (self.root / "new.py").write_text(
+            "".join(f"line {n}\n" for n in range(20)) + "added\n", encoding="utf-8")
+        self.assertEqual(added_lines(self.root, "HEAD"), {"new.py": [(21, "added")]})
+
+    # Review of #106, 1: one diff's file headers are never read as added lines.
+    def test_many_files_in_one_diff_keep_their_own_lines(self):
+        self.add("a.py", "a\n")
+        self.add("b.py", "b\n")
+        self.add("c.py", "c\n")
+        self.commit()
+        self.add("a.py", "a\n+a2\n")
+        self.add("b.py", "")
+        self.add("c.py", "c\n++c2\n")
+        self.add("d.py", "d\n")
+        self.assertEqual(added_lines(self.root, "HEAD"),
+                         {"a.py": [(2, "+a2")], "c.py": [(2, "++c2")], "d.py": [(1, "d")]})
+
+    def test_a_file_turned_into_a_symlink_counts_the_link_as_its_one_line(self):
+        self.add("a.py", "x\n")
+        self.add("z.py", "z\n")
+        self.commit()
+        (self.root / "a.py").unlink()
+        try:
+            os.symlink("target", self.root / "a.py")
+        except OSError:
+            self.skipTest("this file system makes no symlinks")
+        self.add("z.py", "z\nz2\n")
+        self.assertEqual(added_lines(self.root, "HEAD"),
+                         {"a.py": [(1, "target")], "z.py": [(2, "z2")]})
+
+    # Review of #106, 3: paths are from root, not the top, as tracked() gives them.
+    def test_from_a_folder_below_the_top_paths_are_from_that_folder(self):
+        self.add("sub/a.py", "")
+        self.add("top.py", "")
+        self.commit()
+        self.add("sub/a.py", "x\n")
+        self.add("sub/b c.py", "y\n")
+        self.add("top.py", "z\n")
+        self.assertEqual(added_lines(self.root / "sub", "HEAD"),
+                         {"a.py": [(1, "x")], "b c.py": [(1, "y")]})
+        self.assertEqual(added_lines(self.root / "sub", "HEAD", "a.py"), {"a.py": [(1, "x")]})
+
+    def test_a_path_with_a_space_and_a_quote_arrives_whole(self):
+        self.add("a.py", "")
+        self.commit()
+        self.add('my "dir"/a b.py', "x\n")
+        self.assertEqual(added_lines(self.root, "HEAD"), {'my "dir"/a b.py': [(1, "x")]})
+
+    def test_a_ref_that_does_not_resolve_is_none_not_an_exit(self):
+        self.add("a.py", "")
+        self.commit()
+        err = StringIO()
+        with redirect_stderr(err):
+            self.assertIsNone(added_lines(self.root, "origin/no-such-branch"))
+        self.assertEqual(err.getvalue(), "")
+
+    def test_no_commit_yet_is_none(self):
+        self.assertIsNone(added_lines(self.root, "main"))
+
+    # Review of #106, 11
+    def test_a_git_failure_after_the_ref_resolves_exits_2_saying_why(self):
+        self.add("a.py", "")
+        self.commit()
+        exits_2(self, lambda: added_lines(self.root, "HEAD", ":(nosuchmagic)a.py"),
+                "git diff failed", "nosuchmagic")
 
 
 if __name__ == "__main__":

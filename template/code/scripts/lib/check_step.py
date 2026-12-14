@@ -17,7 +17,8 @@ names the keys it set.
 The helpers, each documented where it is defined:
 
 - the checkout and its files: git_top, git_paths, tracked, python_files,
-  managed (the Starter manifest's managed list);
+  python_file, managed (the Starter manifest's managed list),
+  added_lines (the lines added since a ref);
 - reading: read_text, read_json_object;
 - settings: read_settings (returning Settings), fail_settings, json_kind,
   fits, allowed, squeeze.
@@ -69,6 +70,80 @@ def tracked(root, *pathspec, untracked=False):
     return git_paths(root, "ls-files", "--cached", *others, "--", *pathspec)
 
 
+def added_lines(root, ref, *pathspec):
+    """The lines added since `ref`: {path: [(line, text), ...]} for each
+    tracked file under root (limited to `pathspec` when given) whose
+    working-tree copy differs from the merge-base of `ref` and HEAD, `line`
+    counted from 1 in the working-tree copy and `text` without its line ending
+    (a symlink's one line is its target). A renamed file gives only the lines
+    its rename changed (a file renamed from a path `pathspec` leaves out counts
+    as all new); a deleted file, none. Paths are from root, as tracked() gives
+    them, read with -z (git_paths), never from the patch's headers. None,
+    printing nothing, when `ref` or its merge-base with HEAD doesn't resolve (a
+    shallow clone, no commit yet), so the caller says what that means for it;
+    exits 2, saying why, when a later git command fails."""
+    base = subprocess.run(["git", "-C", str(root), "merge-base", ref, "HEAD"],
+                          capture_output=True)
+    if base.returncode != 0:
+        return None
+    # Both commands list the same files in the same order; a deletion has no
+    # added line, so it is left out of both.
+    options = ["--relative", "-M", "--diff-filter=d",
+               base.stdout.decode("ascii").strip(), "--", *pathspec]
+    fields = git_paths(root, "diff", "--name-status", *options)
+    files = []  # (path, patches): a type change (file to symlink) prints two
+    while fields:
+        status, count = fields[0], 2 if fields[0].startswith("R") else 1
+        files.append((fields[count], 2 if status == "T" else 1))
+        fields = fields[count + 1:]
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--no-color", "--no-ext-diff",
+                           "--no-textconv", "-U0", *options], capture_output=True)
+    if diff.returncode != 0:
+        print("git diff failed: " + diff.stderr.decode("utf-8", "replace").strip(),
+              file=sys.stderr)
+        sys.exit(2)
+    patches = [[]]
+    for line in diff.stdout.split(b"\n"):
+        if line.startswith(b"diff "):
+            patches.append([])
+        patches[-1].append(line)
+    patches = patches[1:]
+    if len(patches) != sum(n for _, n in files):
+        print(f"git diff printed {len(patches)} patches for {len(files)} files",
+              file=sys.stderr)
+        sys.exit(2)
+    found = {}
+    for path, count in files:
+        lines = []
+        for patch in patches[:count]:
+            n = None  # inside a hunk once its @@ line is read; headers come before
+            for line in patch:
+                if line.startswith(b"@@ "):
+                    n = int(re.match(rb"@@ -\S+ \+(\d+)", line).group(1))
+                elif n is not None and line.startswith(b"+"):
+                    lines.append((n, line[1:].rstrip(b"\r").decode("utf-8", "replace")))
+                    n += 1
+        patches = patches[count:]
+        if lines:
+            found[path] = lines
+    return found
+
+
+def python_file(path):
+    """Whether the file at path is Python: it ends in .py, or its first line
+    (read as bytes, so a binary file is never decoded) is a `#!` naming python.
+    False for a file that isn't on disk or can't be opened."""
+    if not os.path.isfile(path):
+        return False
+    if path.endswith(".py"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            return bool(PYTHON_SHEBANG.match(f.readline(256)))
+    except OSError:
+        return False
+
+
 def python_files(root, folders, exclude=()):
     """The tracked files under `folders` (paths from root) that end in .py or
     whose first line is a `#!` naming python, as paths from root. The first
@@ -77,21 +152,9 @@ def python_files(root, folders, exclude=()):
     isn't on disk or can't be opened (deleted and not yet staged, a symlink to
     a folder)."""
     skip = {name.strip("/") for name in exclude}
-    found = []
-    for path in tracked(root, *folders):
-        if skip.intersection(path.split("/")[:-1]) or not os.path.isfile(
-                os.path.join(root, path)):
-            continue
-        if not path.endswith(".py"):
-            try:
-                with open(os.path.join(root, path), "rb") as f:
-                    first = f.readline(256)
-            except OSError:
-                continue
-            if not PYTHON_SHEBANG.match(first):
-                continue
-        found.append(path)
-    return found
+    return [path for path in tracked(root, *folders)
+            if not skip.intersection(path.split("/")[:-1])
+            and python_file(os.path.join(root, path))]
 
 
 def read_text(path, skip_undecodable=False, name=None):

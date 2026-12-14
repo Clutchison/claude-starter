@@ -10,6 +10,8 @@
 # A non-executable file there fails the check: a lost mode bit would skip it.
 # A step named in `skip_checks` in .claude/starter.json is skipped, and says so; use it
 # only for a managed step that cannot fit the project (a project-owned step is deleted).
+# A skipped step reads none of its settings: for 25-glossary-avoid, too noisy in full,
+# take it out of skip_checks and set "declared_since" in .claude/checks/glossary-avoid.json.
 #
 # CI-only steps live in scripts/check.d/ci/ (same names and ranges). They run after
 # the others, only when CI is set (CI sets it; so does --local-green), so heavy suites

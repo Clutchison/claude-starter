@@ -174,5 +174,212 @@ class GlossaryAvoid(CheckDCase, unittest.TestCase):
                 self.assertBroken("starter.json")
 
 
+class DeclaredSince(CheckDCase, unittest.TestCase):
+    """#106: --declared-since <ref> (or the "declared_since" setting) reports only
+    names declared on lines added since the ref, and never fails. Each test
+    starts from a commit on main and a branch "work"."""
+
+    step = "25-glossary-avoid"
+
+    def setUp(self):
+        super().setUp()
+        self.write("GLOSSARY.md", GLOSSARY)
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        self.git("checkout", "-q", "-b", "main")
+        self.write("src/old.py", "class WibCard:\n    pass\n")
+        self.git("commit", "-q", "-m", "base")
+        self.git("checkout", "-q", "-b", "work")
+
+    def warns(self, rel, text):
+        """Add text to rel, run --declared-since main: exit 0, the output."""
+        self.write(rel, text)
+        self.args = ["--declared-since", "main"]
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        return out.stderr
+
+    def assertWarns(self, rel, text, where, name, term):
+        out = self.warns(rel, text)
+        self.assertIn(f"{rel}:{where}: {name}", out)
+        self.assertIn(f"avoid {term!r}", out)
+
+    def assertSilent(self, rel, text):
+        out = self.warns(rel, text)
+        self.assertNotIn("avoid", out)
+
+    # One per language form
+    def test_a_python_def_is_reported(self):
+        self.assertWarns("src/a.py", "x = 1\n\ndef deal_wib_card():\n    pass\n",
+                         3, "deal_wib_card", "Wib card")
+
+    def test_a_python_class_is_reported(self):
+        self.assertWarns("src/a.py", "class ZorpTable:\n    pass\n", 1, "ZorpTable", "zorp")
+
+    def test_a_python_module_level_assignment_is_reported(self):
+        self.assertWarns("src/a.py", "ZONKED_LIMIT: int = 3\n", 1, "ZONKED_LIMIT",
+                         "zonked")
+
+    def test_a_python_script_without_py_is_read_as_python(self):
+        self.assertWarns("bin/tool", "#!/usr/bin/env python3\nzorp = 1\n", 2, "zorp",
+                         "zorp")
+
+    def test_a_typescript_const_is_reported(self):
+        self.assertWarns("src/a.ts", "export const wibCard = 1;\n", 1, "wibCard",
+                         "Wib card")
+
+    def test_a_typescript_function_is_reported(self):
+        self.assertWarns("src/a.tsx", "export default async function ZorpView() {}\n",
+                         1, "ZorpView", "zorp")
+
+    def test_a_typescript_type_is_reported(self):
+        self.assertWarns("src/a.ts", "type IsZonked = boolean;\n", 1, "IsZonked",
+                         "zonked")
+
+    def test_typescript_let_var_interface_and_enum_are_reported(self):
+        out = self.warns("src/a.ts", "let zorpA = 1;\nvar zorpB = 2;\n"
+                                     "export interface ZorpC {}\nconst enum ZorpD {}\n"
+                                     "class ZorpE {}\nfunction* zorpF() {}\n")
+        for n, name in enumerate(["zorpA", "zorpB", "ZorpC", "ZorpD", "ZorpE", "zorpF"], 1):
+            self.assertIn(f"src/a.ts:{n}: {name}", out)
+
+    # Test titles
+    def test_an_it_title_is_reported(self):
+        self.assertWarns("src/a.test.ts", 'it("deals a wib card", () => {});\n', 1,
+                         "deals a wib card", "Wib card")
+
+    def test_test_and_describe_titles_are_reported(self):
+        out = self.warns("src/a.test.js", "describe('zorp rules', () => {\n"
+                                          "  test.only(`a zonked wib`, () => {});\n});\n")
+        self.assertIn("src/a.test.js:1: zorp rules", out)
+        self.assertIn("src/a.test.js:2: a zonked wib", out)
+
+    def test_a_python_test_function_is_reported(self):
+        self.assertWarns("tests/test_a.py", "def test_a_wib_card_is_dealt(self):\n", 1,
+                         "test_a_wib_card_is_dealt", "Wib card")
+
+    # Not declared names
+    def test_a_comment_is_not_reported(self):
+        self.assertSilent("src/a.py", "# the wib card\n")
+        self.assertSilent("src/b.ts", "// const wibCard = 1;\n/* class Zorp */\n")
+
+    def test_a_string_that_is_not_a_test_title_is_not_reported(self):
+        self.assertSilent("src/a.py", 'print("a wib card")\n')
+        self.assertSilent("src/b.ts", 'log("zorp");\nconst ok = "zorp";\n')
+
+    def test_an_indented_python_assignment_is_not_reported(self):
+        self.assertSilent("src/a.py", "def f():\n    zorp = 1\n")
+
+    def avoid_too(self, words):
+        self.write("GLOSSARY.md", GLOSSARY + f"_Avoid_: {words}\n")
+        self.git("commit", "-q", "-m", "more avoided words")
+
+    def test_a_python_keyword_before_an_assignment_is_not_a_name(self):
+        self.avoid_too("try")
+        self.assertSilent("src/a.py", "try: x = 1\nexcept OSError: pass\n")
+
+    # Review of #106, 4
+    def test_the_name_after_else_try_or_finally_is_reported(self):
+        out = self.warns("src/a.py", "if c:\n    pass\nelse: ZorpA = 1\n"
+                                     "try: zorp_b = 2\nfinally: ZORP_C = 3\n")
+        for n, name in [(3, "ZorpA"), (4, "zorp_b"), (5, "ZORP_C")]:
+            self.assertIn(f"src/a.py:{n}: {name}", out)
+
+    def test_a_typescript_name_that_is_a_python_keyword_is_reported(self):
+        self.avoid_too("from, assert, async")
+        out = self.warns("src/a.ts", "const from = 1;\nfunction assert() {}\nlet async = 2;\n")
+        for n, name in [(1, "from"), (2, "assert"), (3, "async")]:
+            self.assertIn(f"src/a.ts:{n}: {name}", out)
+
+    # Review of #106, 5 and 9: TypeScript is read as code (ts_scan)
+    def test_an_indented_typescript_declaration_is_reported(self):
+        self.assertWarns("src/a.ts", "function f() {\n  const zorpInner = 1;\n}\n", 2,
+                         "zorpInner", "zorp")
+
+    def test_typescript_in_a_block_comment_or_template_literal_is_not_reported(self):
+        self.assertSilent("src/a.ts", "/*\nconst zorpA = 1;\n*/\nconst s = `\n"
+                                      "const zorpB = 1;\nit('zorp c')\n`;\n")
+
+    def test_an_each_title_is_reported_and_one_inside_a_string_is_not(self):
+        out = self.warns("src/a.test.ts", 'it.each([1])("zorp %s", (n) => {});\n'
+                                          "fmt(\"it('a zonked wib')\");\n")
+        self.assertIn("src/a.test.ts:1: zorp %s", out)
+        self.assertNotIn("zonked", out)
+
+    def test_markdown_is_not_reported(self):
+        self.assertSilent("README.md", "A zorp game.\nzorp = 1\n")
+
+    def test_a_declaration_on_an_unchanged_line_is_not_reported(self):
+        self.assertSilent("src/old.py", "class WibCard:\n    pass\n\nok = 1\n")
+
+    # except literals, exempt files
+    def manage(self, *paths):
+        self.write(".claude/starter.json", json.dumps({"managed": list(paths)}))
+
+    def test_a_name_equal_to_an_except_literal_is_not_reported(self):
+        self.assertSilent("src/a.py", "ACME_ZAP_KEY = 1\n")
+        self.assertWarns("src/b.py", "zap_key = 1\n", 1, "zap_key", "zap key")
+
+    def test_exempt_files_are_not_read(self):
+        self.manage("src/managed.py")
+        for rel in ["docs/research/a.py", ".agents/skills/x/a.py",
+                    "template/core/.claude/skills/y/a.py", "src/managed.py"]:
+            with self.subTest(rel=rel):
+                self.assertSilent(rel, "class WibCard: pass\n")
+
+    # Exit codes
+    def test_hits_exit_0_where_the_full_mode_fails(self):
+        self.write("src/a.py", "class ZorpTable: pass\n")
+        self.assertEqual(self.run_step().returncode, 1)
+        self.assertWarns("src/a.py", "class ZorpTable: pass\n", 1, "ZorpTable", "zorp")
+
+    def test_a_ref_that_does_not_resolve_warns_naming_it_and_exits_0(self):
+        self.write("src/a.py", "class ZorpTable: pass\n")
+        self.args = ["--declared-since", "origin/no-such-branch"]
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("origin/no-such-branch", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_a_glossary_that_is_not_utf_8_still_exits_2(self):
+        self.args = ["--declared-since", "main"]
+        (self.root / "GLOSSARY.md").write_bytes(b"_Avoid_: caf\xe9\n")
+        self.assertBroken("GLOSSARY.md", "not UTF-8")
+
+    # The "declared_since" setting
+    def settings(self, text):
+        self.write(".claude/checks/glossary-avoid.json", text)
+
+    def test_the_setting_runs_the_warn_only_mode(self):
+        self.write("src/old.py", "class WibCard:\n    pass\n# a zorp\n")
+        self.git("commit", "-q", "-am", "unchanged since work began")
+        self.settings('{"declared_since": "main"}')
+        self.git("commit", "-q", "-m", "settings")
+        self.write("src/a.py", "class ZorpTable: pass\n")
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("src/a.py:1: ZorpTable", out.stderr)
+        self.assertNotIn("old.py", out.stderr)
+
+    def test_the_flag_overrides_the_setting(self):
+        self.settings('{"declared_since": "no-such-ref"}')
+        self.write("src/a.py", "class ZorpTable: pass\n")
+        self.args = ["--declared-since", "main"]
+        out = self.run_step()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("src/a.py:1: ZorpTable", out.stderr)
+        self.assertNotIn("no-such-ref", out.stderr)
+
+    def test_an_empty_setting_keeps_the_full_mode(self):
+        self.settings('{"declared_since": ""}')
+        self.write("src/a.py", "# a zorp\n")
+        self.assertEqual(self.run_step().returncode, 1)
+
+    def test_a_setting_of_the_wrong_type_exits_2_naming_the_file(self):
+        self.settings('{"declared_since": 1}')
+        self.assertBroken(".claude/checks/glossary-avoid.json", "declared_since")
+
+
 if __name__ == "__main__":
     unittest.main()

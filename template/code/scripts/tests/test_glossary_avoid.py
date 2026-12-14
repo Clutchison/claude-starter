@@ -156,6 +156,16 @@ class GlossaryAvoid(CheckDCase, unittest.TestCase):
         self.git("rm", "-q", "--cached", "GLOSSARY.md")
         self.assertPasses("src/a.py", "wib_card = 1\n")
 
+    # #89: a file the step reads is decoded by check_step.read_text, never a traceback
+    def test_a_glossary_that_is_not_utf_8_exits_2_naming_it(self):
+        (self.root / "GLOSSARY.md").write_bytes(b"_Avoid_: caf\xe9\n")
+        self.assertBroken("GLOSSARY.md", "not UTF-8")
+
+    def test_a_manifest_that_is_not_utf_8_exits_2_naming_it(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/starter.json").write_bytes(b'{"managed": ["caf\xe9"]}')
+        self.assertBroken("starter.json", "not UTF-8")
+
 
 if __name__ == "__main__":
     unittest.main()

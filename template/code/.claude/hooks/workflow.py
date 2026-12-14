@@ -24,6 +24,8 @@ gh_json() parses that output as JSON.
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
+git_paths() and status() read git's paths with -z, never parsing quoted output.
+
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
 can be regenerable, so a listed name never hides a file git would commit. An ignored
@@ -139,6 +141,40 @@ def git_out(cwd, *args):
     if code != 0:
         raise RuntimeError(f"git {' '.join(args)}: {one_line(err)}")
     return out.strip()
+
+
+def git_paths(cwd, command, *args):
+    """The NUL-separated fields of `git <command> -z <args>` in cwd: each path
+    byte-for-byte as git stores it, decoded with surrogateescape (never quoted,
+    never split on a space). As scripts/lib/check_step.git_paths, which a hooks
+    module can't import, but raising RuntimeError on failure."""
+    try:
+        out = subprocess.run(["git", command, "-z", *args], cwd=cwd, capture_output=True,
+                             stdin=subprocess.DEVNULL)
+    except OSError as e:
+        raise RuntimeError(f"git {command}: {one_line(e)}") from e
+    if out.returncode != 0:
+        raise RuntimeError(f"git {command} {' '.join(args)}: "
+                           f"{one_line(out.stderr.decode('utf-8', 'replace'))}")
+    return [f for f in out.stdout.decode("utf-8", "surrogateescape").split("\0") if f]
+
+
+def status(cwd, *args):
+    """One `XY path` entry per line `git status --porcelain <args>` would print in
+    cwd, read with -z (git_paths), so the path is never quoted; a rename or copy is
+    named by its new path."""
+    fields, entries = git_paths(cwd, "status", "--porcelain", *args), []
+    i = 0
+    while i < len(fields):
+        entries.append(fields[i])
+        i += 2 if "R" in fields[i][:2] or "C" in fields[i][:2] else 1
+    return entries
+
+
+def shown(text):
+    """text printable on any stream: a byte git's path held that isn't UTF-8
+    (surrogateescape) as U+FFFD."""
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def one_line(text):
@@ -349,9 +385,9 @@ def fast_forward(main, seconds):
         return "not fast-forwarded: the main checkout has no branch checked out"
     if branch != MAIN:
         return f"not fast-forwarded: the main checkout is on {branch}, not {MAIN}"
-    changes = git_out(main, "status", "--porcelain", "--untracked-files=no").splitlines()
+    changes = status(main, "--untracked-files=no")
     if changes:
-        listed = ", ".join(c.strip() for c in changes)
+        listed = shown(", ".join(c.lstrip() for c in changes))
         return f"not fast-forwarded: the main checkout has uncommitted changes: {listed}"
     if git_out(main, "rev-parse", f"refs/heads/{MAIN}") == target:
         return f"up to date with origin/{MAIN} at {target[:7]}"
@@ -417,38 +453,12 @@ def listed_regenerable(tree):
                  if name.strip() and not name.strip().startswith("#"))
 
 
-_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f",
-            "r": "\r", '"': '"', "\\": "\\"}
-
-
-def status_path(line):
-    """The path of a `git status --porcelain` line, unquoted: git wraps one holding
-    a space, a quote, a backslash or a control character in quotes, C-escaped
-    (`!! "ig a/"`); a byte it writes as octal (`\\303`)."""
-    path = line[3:]
-    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
-        return path
-    out, i, body = bytearray(), 0, path[1:-1]
-    while i < len(body):
-        c = body[i]
-        if c == "\\" and body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
-            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
-            i += 4
-        elif c == "\\" and i + 1 < len(body):
-            out += _ESCAPES.get(body[i + 1], body[i + 1]).encode("utf-8")
-            i += 2
-        else:
-            out += c.encode("utf-8")
-            i += 1
-    return out.decode("utf-8", "replace")
-
-
-def regenerable(line, names=()):
-    """Whether a `git status --porcelain --ignored=matching` line is ignored build or
+def regenerable(entry, names=()):
+    """Whether a status() entry run with --ignored=matching is ignored build or
     install output, which removing a worktree loses nothing by deleting: a path with a
     part named in CACHES or names, a .pyc or an .egg-info."""
-    path = status_path(line).rstrip("/")
-    return line.startswith("!! ") and (path.endswith(".pyc") or any(
+    path = entry[3:].rstrip("/")
+    return entry.startswith("!! ") and (path.endswith(".pyc") or any(
         part in CACHES or part in names or part.endswith(".egg-info")
         for part in path.split("/")))
 
@@ -479,13 +489,10 @@ def changes(path, untracked_all=False):
     read on disk."""
     extra = ["--untracked-files=all"] if untracked_all else []
     names = listed_regenerable(path)
-    # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
-    return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
-                                     "--porcelain", "--ignored=matching",
-                                     *extra).splitlines()
-            if not regenerable(line, names)
-            and not (line.startswith("!! ") and status_path(line).endswith("/")
-                     and is_empty_tree(os.path.join(path, status_path(line))))]
+    return [entry for entry in status(path, "--ignored=matching", *extra)
+            if not regenerable(entry, names)
+            and not (entry.startswith("!! ") and entry.endswith("/")
+                     and is_empty_tree(os.path.join(path, entry[3:])))]
 
 
 def is_commit(main, ref):
@@ -507,7 +514,7 @@ def prune_one(main, here, path, branch, done):
     """Remove path's worktree and branch, finished by done, unless that loses work."""
     dirty = changes(path)
     if dirty:
-        listed = ", ".join(c.strip() for c in dirty)
+        listed = shown(", ".join(c.lstrip() for c in dirty))
         return f"kept: {done.signal}, but it has uncommitted changes: {listed}"
     holders = [h for h in done.holders if is_commit(main, h.ref)]
     unheld = git_out(main, "rev-list", "--abbrev-commit", f"refs/heads/{branch}",

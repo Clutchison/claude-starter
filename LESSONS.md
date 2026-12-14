@@ -185,6 +185,12 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** Clutchison/bean-gpt#31 review item 12 (copied window setup, copied credit-refusal fixtures), also #33, #34, #38; retro of bean-gpt spec #31, filed as Clutchison/bean-gpt#40 through #50; calibration Clutchison/bean-gpt#44; starter #65.
 - **Enforced:** typescript `check.d/59-test-copies` (cross-file copies by jscpd, imports of `.test`/`.spec` modules; threshold and allow list in the owned `.claude/checks/test-copies.json`) and its tests in typescript `scripts/tests/test_pnpm_checks.py`; `jscpd` in the typescript seed `package.json`; importable helpers only: the `<helpers>` slot in `implementer-brief.md` and **Building a ticket** in `docs/agents/implementing.md`, doc only.
 
+### Read paths from git with `-z`, and text through `check_step.read_text`
+- **Why:** Git quotes a path holding a space, a quote or a non-ASCII byte in its plain output, and a parser that splits on whitespace cuts one in two: `squash-ticket` named a conflict in `a b.md` as `a, b.md`, and `git()`'s `.strip()` cut the first letter off a modified file's name. Steps decoded text five different ways, and five tickets of spec #76 ended in a traceback on a file that wasn't UTF-8 or a byte-order mark that hid a heading.
+- **How:** a step or script reads git's paths with `-z`, each decoded with `surrogateescape` (`check_step.git_paths`, and `tracked()` on it; `workflow.git_paths` and `workflow.status` where a hook or a script beside the hooks reads them), and reads text with `check_step.read_text` (`utf-8-sig`; a file it can't read or decode exits 2 naming it). A hooks module, which can't import `scripts/lib`, decodes the same way and exits 2 itself (`actions_yaml.read`).
+- **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #89.
+- **Enforced:** #90's `85-script-idioms`; the helpers' tests in code `scripts/tests/test_check_step.py`, and each caller's non-UTF-8 test.
+
 ### A managed check step's header describes what it covers, not the files it happens to run
 - **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
 - **Origin:** over-notes spec #14 (#15); starter #13.

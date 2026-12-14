@@ -21,6 +21,7 @@
     ".claude/hooks/tests/gitsandbox.py",
     ".claude/hooks/tests/test_catch_up.py",
     ".claude/hooks/tests/test_git_guardrails.py",
+    ".claude/hooks/tests/test_workflow_status.py",
     ".claude/hooks/workflow.py",
     ".claude/settings.json",
     ".claude/skill-patches/0001-code-review-correctness-axis.patch",

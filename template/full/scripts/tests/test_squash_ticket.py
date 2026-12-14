@@ -177,6 +177,28 @@ class Refusals(SquashTicket):
         (self.ticket_wt / "stray.txt").write_text("x")
         self.refused(self.squash("21"), "uncommitted changes", "stray.txt")
 
+    # #89: git's paths are read with -z, so each is named as it is, whole.
+    def test_a_dirty_file_with_a_space_and_non_ascii_is_named_unquoted(self):
+        for wt in (self.spec_wt, self.ticket_wt):
+            with self.subTest(wt.name):
+                (wt / "\u00e4 b.md").write_text("x")
+                out = self.squash("21")
+                (wt / "\u00e4 b.md").unlink()
+                self.refused(out, f"{wt} has uncommitted changes (\u00e4 b.md)")
+                self.assertNotIn('"', out.stderr)
+
+    def test_a_modified_tracked_file_listed_first_is_named_in_full(self):
+        (self.spec_wt / "scripts/check").write_text(CHECK + "# changed\n")
+        self.refused(self.squash("21"), "uncommitted changes (scripts/check)")
+
+    def test_a_conflict_in_a_file_with_a_space_is_named_whole(self):
+        self.s.commit("spec side", {"a b.md": "spec\n"}, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.tip = self.s.commit("ticket side", {"a b.md": "ticket\n"}, cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+        self.refused(self.squash("21"), "conflicts in a b.md;")
+
 
 class Labels(SquashTicket):
     """#9: a bug filed with --label needs-triage needs that label on the tracker."""

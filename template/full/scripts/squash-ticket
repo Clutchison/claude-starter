@@ -105,10 +105,9 @@ def require_clean(wt, ignored=False):
     if ignored:
         dirty = workflow.changes(str(wt), untracked_all=True)
     else:
-        dirty = git(wt, "-c", "core.quotePath=false", "status", "--porcelain",
-                    "--untracked-files=all").splitlines()
+        dirty = workflow.status(str(wt), "--untracked-files=all")
     if dirty:
-        files = ", ".join(line[3:] for line in dirty)
+        files = ", ".join(entry[3:] for entry in dirty)
         raise Refused(f"{wt} has uncommitted changes ({files}); commit or remove them first")
 
 
@@ -258,7 +257,10 @@ def squash(local_green, review, n):
 
     merged = run(["git", "merge", "--squash", source], spec_wt, check=False)
     if merged.returncode != 0:
-        conflicts = git(spec_wt, "diff", "--name-only", "--diff-filter=U").split()
+        try:
+            conflicts = workflow.git_paths(spec_wt, "diff", "--name-only", "--diff-filter=U")
+        except RuntimeError:
+            conflicts = []  # merged.stderr says where instead
         raise undo(f"squashing {source} into {spec_branch} conflicts in "
                    f"{', '.join(conflicts) or merged.stderr.strip()}; merge {spec_branch} "
                    f"into {source} and resolve it there")

@@ -68,7 +68,7 @@ import tempfile
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
-                        squeeze, tracked)
+                        read_json_object, read_text, squeeze, tracked)
 from ts_scan import (TEST_FILE, blank, blank_comments, call_end,  # noqa: E402
                      code_only, test_call)
 
@@ -107,14 +107,9 @@ def scanned_files(root):
 
 def jscpd_listed():
     """Whether package.json lists jscpd in dependencies or devDependencies."""
-    try:
-        with open("package.json", encoding="utf-8") as f:
-            package = json.load(f)
-    except FileNotFoundError:
+    if not os.path.exists("package.json"):
         return False
-    except (OSError, ValueError) as error:
-        print(f"package.json: can't be read: {error}", file=sys.stderr)
-        sys.exit(2)
+    package = read_json_object("package.json")
     return any(isinstance(package.get(key), dict) and "jscpd" in package[key]
                for key in ("dependencies", "devDependencies"))
 
@@ -173,8 +168,7 @@ def copies(paths, texts, settings):
         if ran.returncode != 0 or not os.path.isfile(report):
             print(f"jscpd failed:\n{ran.stdout}{ran.stderr}", file=sys.stderr)
             sys.exit(2)
-        with open(report, encoding="utf-8") as f:
-            found = json.load(f)["duplicates"]
+        found = json.loads(read_text(report))["duplicates"]
     result = []
     for clone in found:
         ends = (clone["firstFile"], clone["secondFile"])
@@ -220,14 +214,7 @@ def main():
               "`pnpm add -D jscpd` and commit pnpm-lock.yaml (or list this step in "
               ".claude/starter.json's \"skip_checks\").", file=sys.stderr)
         return 1
-    texts = {}
-    for path in paths:
-        try:
-            with open(path, encoding="utf-8") as f:
-                texts[path] = f.read()
-        except UnicodeDecodeError as error:
-            print(f"{path}: not UTF-8, so it can't be scanned: {error}", file=sys.stderr)
-            return 2
+    texts = {path: read_text(path) for path in paths}
     failed = 0
     found = copies(paths, texts, settings)
     if found:

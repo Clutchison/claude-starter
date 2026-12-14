@@ -162,6 +162,11 @@ class WorkflowPermissions(CheckDCase, unittest.TestCase):
         out = self.run_step()
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    # #89: actions_yaml.read exits 2 naming the file, never a traceback
+    def test_a_workflow_that_is_not_utf_8_exits_2_naming_it(self):
+        (self.root / ".github/workflows/latin.yml").write_bytes(b"name: caf\xe9\n")
+        self.assertBroken("latin.yml", "not UTF-8")
+
 
 if __name__ == "__main__":
     unittest.main()

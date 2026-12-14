@@ -576,6 +576,16 @@ class HeadingRule(DocPointersCase, unittest.TestCase):
         self.write("notes.md", "**Gone** in `latin.md`\n")
         self.assertBroken("latin.md: not UTF-8")
 
+    # #89 review, 3: run from a subfolder, a doc is still named from the top.
+    def test_a_target_doc_that_is_not_utf_8_is_named_from_the_top_from_a_subfolder(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs/latin.md").write_bytes(b"# caf\xe9\n")
+        self.git("add", "docs/latin.md")
+        self.write("notes.md", "**Gone** in `docs/latin.md`\n")
+        out = self.run_step(cwd=self.root / "docs")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertTrue(out.stderr.startswith("docs/latin.md: not UTF-8"), out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

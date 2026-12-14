@@ -43,10 +43,17 @@ CHECK_YML = """\
 """
 
 
+# #89 review, 1: package.json that is UTF-8 but not one JSON object; each step
+# reads it with check_step.read_json_object, so all three say the same.
+NOT_AN_OBJECT = (("{", "package.json: not valid JSON"),
+                 ("[]", "package.json: must be a JSON object, not a list"),
+                 ("null", "package.json: must be a JSON object, not null"))
+
+
 class Repo(unittest.TestCase):
     step = ""
     # The code-layer files the step imports, copied to the same paths in the repo.
-    support = (".claude/hooks/actions_yaml.py",)
+    support = (".claude/hooks/actions_yaml.py", "scripts/lib/check_step.py")
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -130,6 +137,19 @@ class PackageManager(Repo):
         self.package()
         self.assertPasses()
 
+    # #89: package.json is read with check_step.read_text, never a traceback
+    def test_a_package_json_that_is_not_utf_8_exits_2_naming_it(self):
+        self.workflow("check.yml", CHECK_YML)
+        (self.root / "package.json").write_bytes(b'{"name": "caf\xe9"}')
+        self.assertBroken("package.json", "not UTF-8")
+
+    def test_a_package_json_that_is_not_one_json_object_exits_2_naming_it(self):
+        self.workflow("check.yml", CHECK_YML)
+        for text, said in NOT_AN_OBJECT:
+            with self.subTest(text):
+                (self.root / "package.json").write_text(text)
+                self.assertBroken(said)
+
 
 class PnpmOnly(Repo):
     step = "53-pnpm-only"
@@ -173,6 +193,23 @@ class PnpmOnly(Repo):
     def test_npm_after_a_shell_operator_in_a_package_script_fails(self):
         self.package(scripts={"build": "tsc && npm run bundle"})
         self.assertFails("package.json", "build")
+
+    # #89: package.json is read with check_step.read_text, never a traceback
+    def test_a_package_json_that_is_not_utf_8_exits_2_naming_it(self):
+        (self.root / "package.json").write_bytes(b'{"name": "caf\xe9"}')
+        self.assertBroken("package.json", "not UTF-8")
+
+    def test_a_package_json_that_is_not_one_json_object_exits_2_naming_it(self):
+        for text, said in NOT_AN_OBJECT:
+            with self.subTest(text):
+                (self.root / "package.json").write_text(text)
+                self.assertBroken(said)
+
+    def test_scripts_that_are_not_an_object_of_strings_exit_2_naming_package_json(self):
+        for scripts in ("x", [], {"e2e": 1}):
+            with self.subTest(scripts=scripts):
+                self.package(scripts=scripts)
+                self.assertBroken('package.json: "scripts" must be an object of strings')
 
     def test_no_package_json_and_no_workflows_passes(self):
         shutil.rmtree(self.root / ".github")
@@ -457,6 +494,21 @@ class TestCopies(Repo):
         self.assertFails("pnpm add -D jscpd")
         (self.root / "package.json").unlink()
         self.assertFails("pnpm add -D jscpd")
+        self.assertEqual(self.calls(), [])
+
+    # #89: a regression test for the move onto check_step.read_text
+    def test_a_package_json_that_is_not_utf_8_exits_2_naming_it(self):
+        self.write("src/app/a.test.ts", SCREENS)
+        (self.root / "package.json").write_bytes(b'{"devDependencies": {"jscpd": "caf\xe9"}}')
+        self.assertBroken("package.json")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_package_json_that_is_not_one_json_object_exits_2_naming_it(self):
+        self.write("src/app/a.test.ts", SCREENS)
+        for text, said in NOT_AN_OBJECT:
+            with self.subTest(text):
+                (self.root / "package.json").write_text(text)
+                self.assertBroken(said)
         self.assertEqual(self.calls(), [])
 
     def test_jscpd_failing_exits_2_with_its_output(self):

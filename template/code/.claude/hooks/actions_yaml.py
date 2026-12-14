@@ -11,6 +11,7 @@ whitespace) are dropped first.
 """
 
 import re
+import sys
 from pathlib import Path
 
 WORKFLOWS = Path(".github") / "workflows"
@@ -27,8 +28,19 @@ def strip_comment(line):
 
 
 def read(path):
-    """path's lines, comments stripped; line numbers stay as in the file."""
-    return [strip_comment(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
+    """path's lines, comments stripped; line numbers stay as in the file. Decoded
+    as scripts/lib/check_step.read_text does (UTF-8, a byte-order mark dropped),
+    which a hooks module can't import: a file that can't be read or isn't UTF-8
+    exits 2, naming it."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8-sig")
+    except OSError as error:
+        print(f"{path}: can't be read: {error.strerror or error}", file=sys.stderr)
+        sys.exit(2)
+    except UnicodeDecodeError as error:
+        print(f"{path}: not UTF-8 ({error.reason} at byte {error.start})", file=sys.stderr)
+        sys.exit(2)
+    return [strip_comment(line) for line in text.splitlines()]
 
 
 def indent(line):

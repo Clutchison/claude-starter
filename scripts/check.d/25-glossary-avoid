@@ -10,7 +10,7 @@ nothing, at word or identifier boundaries: "Foo bar" matches `FooBar`, `fooBar`,
 (an API field, a library identifier) it does not cover, in backquotes after
 "except": `_Avoid_: foo key (except `x-foo-key`, `FOO_KEY`)`. Text equal to a
 literal (case-sensitive) is skipped. Syntax: docs/agents/domain.md.
-No GLOSSARY.md: pass."""
+No GLOSSARY.md: pass. A GLOSSARY.md or manifest that isn't UTF-8: exit 2."""
 import json
 import os
 import re
@@ -18,7 +18,7 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import tracked  # noqa: E402
+from check_step import read_text, tracked  # noqa: E402
 
 # The vendored trees at any depth: in the Starter they sit under template/<layer>/.
 EXEMPT = [":(exclude,glob)**/GLOSSARY.md", ":(exclude)docs/research/",
@@ -72,11 +72,14 @@ def pattern(term):
 
 
 def managed():
-    """The paths .claude/starter.json lists as managed; none without a manifest."""
+    """The paths .claude/starter.json lists as managed; none without a manifest or
+    when it isn't a JSON object. A manifest that can't be read or isn't UTF-8
+    exits 2 (read_text)."""
+    if not os.path.exists(MANIFEST):
+        return set()
     try:
-        with open(MANIFEST, encoding="utf-8") as f:
-            listed = json.load(f).get("managed")
-    except (OSError, ValueError, AttributeError):
+        listed = json.loads(read_text(MANIFEST)).get("managed")
+    except (ValueError, AttributeError):
         return set()
     return set(listed) if isinstance(listed, list) else set()
 
@@ -97,8 +100,7 @@ def owned_lines(path, lines):
 def main():
     if not os.path.exists("GLOSSARY.md"):
         return 0
-    with open("GLOSSARY.md", encoding="utf-8") as f:
-        terms = [(t, pattern(t), lits) for t, lits in avoided(f.read())]
+    terms = [(t, pattern(t), lits) for t, lits in avoided(read_text("GLOSSARY.md"))]
     if not terms:
         return 0
     hits, skip = [], managed()

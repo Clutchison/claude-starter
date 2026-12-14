@@ -107,7 +107,7 @@ from urllib.parse import unquote
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
-                        squeeze, tracked)
+                        read_text, squeeze, tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
@@ -153,17 +153,6 @@ TICKS = re.compile(r"`+")
 AVOID = re.compile(r"\s*_Avoid_\s*:")
 
 
-class NotUtf8(Exception):
-    pass
-
-
-def read(doc):
-    try:
-        return doc.read_text(encoding="utf-8-sig")  # a BOM is not text
-    except UnicodeDecodeError as error:
-        raise NotUtf8(doc) from error
-
-
 def prose(text):
     """Each (line number, line) of text outside fenced code blocks, a fence in
     a blockquote included."""
@@ -198,7 +187,7 @@ def linked(root, standards):
     """The *.md in root that standards links to by a relative Markdown link
     outside its fenced blocks, as paths from root."""
     targets = []
-    for _, line in prose(read(root / standards)):
+    for _, line in prose(read_text(root / standards, name=standards)):
         targets += [a or b for a, b in INLINE_LINK.findall(line)]
         reference = REFERENCE.match(line)
         if reference:
@@ -350,23 +339,22 @@ def target_doc(root, rel, doc):
 
 def dead_headings(root, exclude):
     """Each `file:line:` failure of a pointer whose doc lacks its heading. A
-    pointing file that isn't UTF-8 is skipped; a doc that isn't raises
-    NotUtf8."""
+    pointing file that isn't UTF-8 is skipped; a doc that isn't exits 2
+    (read_text)."""
     dead = []
     cache = {}
     for rel in tracked(root):
         if not rel.endswith(".md") or rel.startswith(exclude) or not (root / rel).is_file():
             continue
-        try:
-            text = read(root / rel)
-        except NotUtf8:
+        text = read_text(root / rel, skip_undecodable=True)
+        if text is None:
             continue
         for number, x, doc in pointers(text):
             path = target_doc(root, rel, doc)
             if path is None:
                 continue
             if path not in cache:
-                cache[path] = targets(read(root / path))
+                cache[path] = targets(read_text(root / path, name=path))
             headings, leads = cache[path]
             if squeeze(x) not in headings and unled(squeeze(x)) not in leads:
                 dead.append(f"{rel}:{number}: **{x}** in `{doc}`: no heading"
@@ -406,26 +394,21 @@ def main():
     exclude = heading_exclude(settings)
     seen = {}
     dead = []
-    try:
-        for doc_path in docs(root, listed_docs(settings)):
-            for number, span in spans(read(root / doc_path)):
-                if prefixes and dead_path(root, span, prefixes):
-                    dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
-                if squeeze(span) in known:
+    for doc_path in docs(root, listed_docs(settings)):
+        for number, span in spans(read_text(root / doc_path, name=doc_path)):
+            if prefixes and dead_path(root, span, prefixes):
+                dead.append(f"{doc_path}:{number}: `{span}` doesn't exist")
+            if squeeze(span) in known:
+                continue
+            for part in names(span):
+                if part in known:
                     continue
-                for part in names(span):
-                    if part in known:
-                        continue
-                    if part not in seen:
-                        seen[part] = in_code(root, part)
-                    if not seen[part]:
-                        dead.append(f"{doc_path}:{number}: `{span}`: no file outside"
-                                    f" Markdown has `{part}`")
-        headings = dead_headings(root, exclude)
-    except NotUtf8 as error:
-        print(f"{Path(error.args[0]).relative_to(root).as_posix()}: not UTF-8",
-              file=sys.stderr)
-        return 2
+                if part not in seen:
+                    seen[part] = in_code(root, part)
+                if not seen[part]:
+                    dead.append(f"{doc_path}:{number}: `{span}`: no file outside"
+                                f" Markdown has `{part}`")
+    headings = dead_headings(root, exclude)
     reports = [
         ("A standards doc points at something that's gone: repoint it, or, for a"
          " name that isn't this project's code, add it to the \"allow\" list of"

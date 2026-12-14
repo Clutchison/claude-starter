@@ -263,7 +263,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A vendored skill that contradicts our process gets a pointer patch, not a restatement
 - **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
 - **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
-- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015 and 0005 still apply; `check.d/83-self-hosted-in-sync`.
+- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`.
 
 ### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
 - **Why:** Upstream `handoff` and `claude-handoff` save only to the temp directory, which breaks the user layer's rule that results outliving a session go somewhere durable (`user/CLAUDE.md` › Hand-offs); the article's end-of-session progress summary is what the next session resumes from. The skills point to the owners (**Spec log**, **Branch rules**, the tracker doc) rather than restating them, and redact before posting, since an issue comment is public to the repo.
@@ -346,6 +346,36 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Contradictions between tickets surfaced only at review, or as bugs: one ticket stored names "exactly as typed" while another trimmed them, so every Import duplicated a Player.
 - **Origin:** over-notes spec #1 (claude-starter #6).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Read every user story against the Implementation Decisions and Out of Scope before filing; writes count
+- **Why:** In bean-gpt spec #84 three contradictions inside the spec surfaced only in implementation: a story promised guests on a restored event while a decision ruled out attendees; "only five fields reach the model" left change and delete with no way to name their target; "no development run touches the real calendar" contradicted the stories that made the fake an opt-in switch.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### A coverage-map criterion covers its story's whole subject
+- **Why:** In bean-gpt spec #84 the coverage map narrowed a story's "no development run" to "no driven run", and nobody saw it until the whole-spec review.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet); Spec review axis. Doc only.
+
+### When several tickets add to one list, one pins it whole and the rest assert membership; an extending ticket lists the tests it changes
+- **Why:** In bean-gpt spec #84 later tickets had to loosen an earlier ticket's exact-list assertions four times, costing two stopped implementers and four orchestrator decisions.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the reversal bullet). Doc only.
+
+### A criterion asks for a screenshot only with a tool that takes one; an undrivable action is a `ready-for-human` step
+- **Why:** In bean-gpt spec #84 one ticket asked for a screenshot with no evidence tool, and another for an import through a native file dialog the drive tool can't work.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the evidence bullet). Doc only.
+
+### A ticket that changes a rule a reviewer enforces also changes the step that produces what is reviewed
+- **Why:** In claude-starter spec #104 a ticket changed a rule the reviewer enforces (match removed tests by input) without changing the implementer-brief step that tells the implementer to produce it. Only the whole-spec review caught it.
+- **Origin:** retro of claude-starter spec #104; spec #116 (#122).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### `to-tickets` puts a slicing decision that changes the spec into its body
+- **Why:** The vendored `to-tickets` said not to modify the parent issue, while **Planning a spec** edits slicing decisions into the spec body; in spec #104 the planner reconciled the two by hand.
+- **Origin:** retro of claude-starter spec #104; spec #116 (#122).
+- **Enforced:** core skill patch 0023 (a pointer to `implementing.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
 
 ### A background save's lifecycle events are paths, each with a criterion and its prior-art module
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.

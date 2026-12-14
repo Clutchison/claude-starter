@@ -1,9 +1,12 @@
 """check.d/24-action-refs against a throwaway repo: one action repository is
 pinned at one ref across .github/workflows/*.yml (#78)."""
+import sys
 import textwrap
 import unittest
+from pathlib import Path
 
-from check_d_case import CheckDCase
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase  # noqa: E402
 
 
 def job(*uses):

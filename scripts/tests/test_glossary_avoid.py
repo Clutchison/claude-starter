@@ -2,9 +2,12 @@
 case and separator form, in code and in Markdown, outside the exempt paths, and a
 backquoted literal named on its _Avoid_ line is skipped."""
 import json
+import sys
 import unittest
+from pathlib import Path
 
-from check_d_case import CheckDCase
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase  # noqa: E402
 
 GLOSSARY = """# Wibs
 

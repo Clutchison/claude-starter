@@ -169,6 +169,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #14, tickets #15 and #17 (#10).
 - **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `check.d/10-hook-tests` and `12-script-tests` set `PYTHONDONTWRITEBYTECODE=1`; `.gitignore` fragment ignores `__pycache__/`.
 
+### A test module puts its own folder on `sys.path` before importing its shared base, so it runs from any working directory
+- **Why:** The six test modules that import `check_d_case` ran from their own folder and by discovery, but `python3 -m unittest scripts.tests.test_check_step` from a project's top failed with `ModuleNotFoundError: check_d_case`; spec #104 lost two diagnosis rounds to it before running a module the way that worked.
+- **Origin:** claude-starter spec #104; spec #116 (#117).
+- **Enforced:** code `scripts/tests/check_d_case.py`'s docstring gives the two lines; `tests/test_e2e.py` `test_full_process_project_passes_its_own_check` runs every module under the built project's `scripts/tests/` that imports `check_d_case` (found by reading the files) as `scripts.tests.<module>` from the top and asserts exit 0.
+
 ### A SessionStart change is proven only in a new Claude process, and again after `/clear`; its matcher is `startup|resume|clear|compact`
 - **Origin:** issue_hud #88, #93; `~/.claude/hooks/go-path.sh`.
 - **Enforced:** code settings fragment (matcher); proof: doc only (`git-workflow.md`).

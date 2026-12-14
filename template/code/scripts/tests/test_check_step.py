@@ -13,6 +13,7 @@ from io import StringIO
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import subprocess  # noqa: E402
 

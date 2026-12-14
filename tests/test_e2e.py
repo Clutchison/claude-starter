@@ -133,6 +133,18 @@ class EndToEnd(unittest.TestCase):
             with open(copy / "CODING_STANDARDS.md", "a") as f:
                 f.write("\nThe browser tests are `99-gone`.\n")
             self.assert_step_fails_naming(copy, env, "26-doc-pointers", "CODING_STANDARDS.md")
+        # #117: a test module that imports the shared base runs from the project's top
+        # as scripts.tests.<module>, not only from its own folder or by discovery
+        importers = sorted(p.stem for p in (proj / "scripts/tests").glob("test_*.py")
+                           if re.search(r"^\s*(from|import) check_d_case\b", p.read_text(), re.M))
+        self.assertIn("test_check_step", importers)
+        quiet = {**env, "PYTHONDONTWRITEBYTECODE": "1"}
+        for module in importers:
+            with self.subTest(f"scripts.tests.{module} from the top"):
+                r = subprocess.run([sys.executable, "-m", "unittest", f"scripts.tests.{module}"],
+                                   cwd=proj, capture_output=True, text=True, env=quiet,
+                                   timeout=300)
+                self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-3000:])
 
     def copy_of(self, proj: Path) -> Path:
         """A copy of a built project, its git repo included, to plant a failure in."""

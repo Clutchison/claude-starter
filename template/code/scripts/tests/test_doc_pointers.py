@@ -2,11 +2,13 @@
 names only: the step leaves this file out of its search, but a real name here
 would still read as a pointer."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_d_case import CheckDCase
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase  # noqa: E402
 
 SETTINGS = ".claude/checks/doc-pointers.json"
 

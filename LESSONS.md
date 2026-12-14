@@ -416,6 +416,21 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
 - **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/implementing.md` › Writing tickets and › Building a ticket; `implementer-brief.md` steps 6 and 11. Whether each removed title is mapped: doc and review only.
 
+### A removed test's mapping names the survivor with the same input and expected value
+- **Why:** In swantisserie spec #999 a removed test was accepted as a "repeat" of one that checked the same rule with different inputs, so its case was lost. Matching by the rule's name hides that; matching by input and expected value shows it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review`: the Standards reviewer matches each removed title by input). Doc only.
+
+### The Standards reviewer checks each sentence a diff adds to a doc, comment or hand-back against the tip
+- **Why:** In swantisserie spec #999, docs, comments and hand-backs said more than the code did, three times, and only review caught it. A sentence the tip doesn't bear out is now a hard finding, so it is caught on the ticket that wrote it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review` step 3). Doc only.
+
+### The Standards reviewer reads a shared module's whole interface when a diff adds an option to it
+- **Why:** In swantisserie spec #999 one shared module gained an option per ticket, each hunk reasonable alone; the interface grew options only one caller used and now needs narrowing. Reading the whole interface at the tip shows the drift on the ticket that adds to it.
+- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
+- **Enforced:** core skill patch 0019 (`code-review` step 3: flag an option only one caller uses, a judgement call). Doc only.
+
 ### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
 - **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
 - **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).

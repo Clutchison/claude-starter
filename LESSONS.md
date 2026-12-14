@@ -82,6 +82,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** poker-coach & issue_hud `CLAUDE.md`, `.githooks/pre-commit`.
 - **Enforced:** code `.githooks/pre-commit`, `.github/workflows/check.yml`.
 
+### The pre-commit hook skips a tree `scripts/check` just passed on
+- **Why:** In spec #104 the hook re-ran the full check on trees that had just passed it, minutes per commit on the critical path. A pass now writes a **Green stamp**: the tracked tree as it stands in the working tree, through `git add -u` into a copy of the index, per worktree. The hook skips only a commit of exactly that tree, read from the index git hands it, so an edit, a newly staged file, or a partly staged or `--only` commit still runs the check. No stamp is written while any untracked, not-ignored file exists, because steps read the disk (test discovery and imports, `git grep --untracked`, overlay tools), so a pass can depend on a file the commit leaves out. Nor when an index entry is assume-unchanged or skip-worktree (`git add -u` can't see its edits), when the index holds a submodule (an edit inside it leaves the tree id unchanged), when the tree changed during the run, or when a later run in the same worktree has started (its token in `starter-check-run`). A failed run removes the stamp at its start and its end, or voids it (empties it) when it can't be removed. Writing the token or the stamp is best-effort and never changes the check's result. Known limits: the tree and untracked-file tests run only at a run's start and end, so a file made and removed mid-run, or a tracked edit made and reverted, isn't seen; ignored files aren't stamped.
+- **Origin:** retro of spec #104 → spec #116, #120.
+- **Enforced:** code `scripts/check` writes `$(git rev-parse --git-path starter-check-green)` on a pass and removes it at the start of every run and the end of a failed one; `.githooks/pre-commit` compares `git write-tree` to it. Tests: `test_check.py` `GreenStamp`.
+
 ### Heavy suites are CI-only steps in `scripts/check.d/ci/`, so pre-commit stays fast
 - **Why:** over-notes put a Playwright e2e test and real RapidOCR tests (~830 MB peak) in `scripts/check`, so every commit on a shared WSL2 VM with earlyoom ran OCR plus Chromium.
 - **Origin:** over-notes spec #1 (#7).

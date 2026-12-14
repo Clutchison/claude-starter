@@ -566,6 +566,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** poker-coach `scripts/squash-ticket`.
 - **Enforced:** full `scripts/squash-ticket`.
 
+### A gate's output goes to a file, and its failure names that file
+- **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
+- **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to `squash-<PREFIX>-<spec#>-<ticket#>-check.log` (and `-local-green.log` for `--local-green`, through `workflow.tee`) in the temp dir, prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`.
+
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
 - **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.

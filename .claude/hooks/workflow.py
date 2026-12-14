@@ -19,6 +19,11 @@ web UI, and scripts/merge-pr runs it once its PR has merged.
 set_up() is the one way a script sets up a worktree it is about to check or leave
 checked out (scripts/setup, as CI runs it before scripts/check).
 
+tee() runs a command and copies its output to a log file as it streams, so a caller
+that cuts the script's own output (`| tail`) still finds all of it in the log.
+mute() points a stream whose reader went away (`| head`) at the null device, so a
+script finishes its steps instead of stopping at its next line of output.
+
 gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
 gh_json() parses that output as JSON.
 
@@ -631,16 +636,22 @@ def catch_up(here, seconds):
 
 # --- setting up and checking a worktree --------------------------------------------
 
-def set_up(tree, say=print, env=None):
+def set_up(tree, say=print, env=None, piped=False):
     """Run tree's scripts/setup in tree, as CI does before scripts/check; return
     whether it passed (True when tree has none). Its output goes to this process's.
-    env, when given, replaces this process's environment for it."""
+    env, when given, replaces this process's environment for it. piped: its output
+    passes through this process (tee() with no log), so a reader of this process's
+    stdout that goes away mid-setup (`| head`) mutes it instead of killing setup with
+    SIGPIPE."""
     exe = os.path.join(tree, "scripts", "setup")
     if not os.path.exists(exe):
         return True
     say(f"running scripts/setup in {tree}")
     try:
-        code = subprocess.run(script(exe), cwd=tree, env=env).returncode
+        if piped:
+            code = tee(script(exe), tree, None, env)
+        else:
+            code = subprocess.run(script(exe), cwd=tree, env=env).returncode
     except OSError as e:
         say(f"scripts/setup could not start in {tree}: {one_line(e)}")
         return False
@@ -649,11 +660,82 @@ def set_up(tree, say=print, env=None):
     return code == 0
 
 
-def check_locally(main, sha, say=print):
+class LogFailed(Exception):
+    """tee() could not write its log; the command it ran is stopped."""
+
+
+def mute(stream):
+    """Point stream (sys.stdout or sys.stderr) at the null device: its reader is gone
+    (BrokenPipeError), so later writes, this process's and its children's, go nowhere
+    instead of failing."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, stream.fileno())
+    finally:
+        os.close(null)
+
+
+def _echo(chunk):
+    try:
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        mute(sys.stdout)  # the caller stopped reading; the log still gets it all
+
+
+def tee(argv, cwd, log, env=None):
+    """Run argv in cwd and return its exit code. Its stdout and stderr, combined, stream
+    to this process's stdout and, unless log is None, are copied as they come to the
+    file log, truncated first: a caller that cuts this process's output (`| tail`)
+    never cuts the log, and one that stops reading it (`| head`) never stops the
+    command. The log is opened only once argv has started, so it exists only for a
+    command that ran. Raises OSError when argv can't start, and LogFailed when the log
+    can't be written, after killing argv and everything it started (so too on any
+    other exception, Ctrl-C included): nothing keeps running in a tree the caller then
+    resets or removes. argv runs in its own session (start_new_session), with stdin
+    from the null device, so a terminal's Ctrl-C reaches it only as kill_tree()'s
+    SIGKILL: its own INT or TERM traps don't run."""
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        mute(sys.stdout)
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    try:
+        with proc.stdout:
+            try:
+                # unbuffered: nothing left to flush on close
+                copy = open(os.devnull if log is None else log, "wb", buffering=0)
+            except OSError as e:
+                raise LogFailed(f"can't write the log {log}: {e}") from e
+            with copy:
+                for chunk in iter(lambda: os.read(proc.stdout.fileno(), 65536), b""):
+                    try:
+                        view = memoryview(chunk)
+                        while view:
+                            view = view[copy.write(view):]
+                    except OSError as e:
+                        raise LogFailed(f"writing the log {log} failed: {e}") from e
+                    _echo(chunk)
+    except BaseException:
+        try:
+            kill_tree(proc)
+        except OSError:
+            pass  # it and everything it started have already exited
+        proc.wait()
+        raise
+    return proc.wait()
+
+
+def check_locally(main, sha, say=print, log=None):
     """Set up (set_up()) then run scripts/check on commit sha, in a throwaway worktree;
     return whether both passed. Their output goes to this process's. Both run with
     CI=1, as in CI, so scripts/check runs the CI-only steps (scripts/check.d/ci/) too:
-    a local green stands in for CI's and must not check less."""
+    a local green stands in for CI's and must not check less. With log, a path, the
+    check's output is also copied there (tee()); the file is written only once the
+    check starts, never when setup fails or sha has no scripts/check. With log, setup's
+    output is piped too (set_up(piped=True)), so the caller's stdout may close early."""
     env = {**os.environ, "CI": "1"}
     tmp = tempfile.mkdtemp(prefix="local-green-")
     path = os.path.join(tmp, "tree")
@@ -663,11 +745,15 @@ def check_locally(main, sha, say=print):
         if not os.path.exists(exe):
             say(f"local green: {sha[:12]} has no scripts/check")
             return False
-        if not set_up(path, say, env):  # it says why
+        if not set_up(path, say, env, piped=log is not None):  # it says why
             return False
         say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
             "so its CI-only steps (scripts/check.d/ci/) run too")
-        if subprocess.run(script(exe), cwd=path, env=env).returncode != 0:
+        if log is None:
+            code = subprocess.run(script(exe), cwd=path, env=env).returncode
+        else:
+            code = tee(script(exe), path, log, env)
+        if code != 0:
             say(f"local green: scripts/check failed on {sha[:12]}")
             return False
         return True

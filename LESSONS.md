@@ -168,6 +168,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), release workflow Clutchison/bean-gpt#11; starter #38.
 - **Enforced:** code `check.d/22-workflow-permissions` (top-level `permissions: {}`, `persist-credentials: false` on every checkout, in any workflow whose top-level or job `permissions:` grants a write scope; a step input named `permissions` is not a grant), reading workflows through code `.claude/hooks/actions_yaml.py`; write scope only in the publishing job: doc only (`git-workflow.md` → Workflows that write).
 
+### One action is pinned at one ref across every workflow, keyed on its `owner/repo`
+- **Why:** A starter update bumps the managed `check.yml` and leaves a project's own workflows on their old refs; in bean-gpt that drift was the whole of Clutchison/bean-gpt#58 (`check-windows.yml`), and `release.yml` drifted the same way (Clutchison/bean-gpt#62), noticed only by the spec-wide review. When GitHub retires the runtime an old ref needs, that workflow stops. Sub-actions and reusable workflows of one repo are one checkout, and GitHub reads owner and repo case-insensitively, so the key is the lower-cased `owner/repo`; a `uses:` line inside a block scalar (`run: |`) is script text, not a step.
+- **Origin:** bean-gpt spec #59's retro (Clutchison/bean-gpt#63), prototype Clutchison/bean-gpt#65; starter #78, built in spec #88.
+- **Enforced:** code `check.d/24-action-refs` (fails on one action repo at two refs, in one workflow or across several, naming `file:line:` and check.yml's ref, or every ref when check.yml doesn't pin it at one; only a step's or a job's own `uses:`, never a `with:` input of that name; `${{ }}` refs, `./` and `docker://` actions skipped; a workflow that isn't UTF-8 exits 2), reading workflows through code `.claude/hooks/actions_yaml.py` (`pinned_uses` on `USES_PINNED` and `lines_outside_scalars`), tested in `scripts/tests/test_action_refs.py` and `.claude/hooks/tests/test_actions_yaml.py`.
+
 ### TypeScript: `package.json` pins `packageManager`
 - **Why:** `pnpm/action-setup` without a `version` reads pnpm's version from `packageManager`; without it every CI run failed at setup while `scripts/check` passed locally.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16), Clutchison/bean-gpt#14; starter #29.

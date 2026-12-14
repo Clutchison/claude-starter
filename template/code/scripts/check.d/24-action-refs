@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""One GitHub Action is pinned at one ref across .github/workflows/*.yml.
+
+A starter update bumps the managed check.yml and can leave a project's own
+workflows (a release.yml, a check-windows.yml) behind on an old ref, until
+GitHub retires the runtime the old ref needs. Reads every step's and job's
+`uses: <action>@<ref>` line outside block scalars, comments dropped and quotes
+read through (.claude/hooks/actions_yaml.py), from the top of the git checkout
+it runs in, whatever the working directory. Not a git checkout, or a workflow
+that can't be read or isn't UTF-8: exit 2.
+
+An action is keyed by its repository, owner/repo compared case-insensitively
+as GitHub reads it, so `github/codeql-action/init` and `…/analyze`, or a
+reusable workflow in that repo, must share one ref. A `uses:` line inside a
+block scalar (`run: |`) is script text and is skipped.
+
+Only a step's or a job's own `uses:` is read, never an input of that name
+under `with:`.
+
+Fails when one action is used at two or more refs, in one workflow or across
+several, with a line per use whose ref differs from check.yml's: `<file>:<line>:
+<action>@<ref> (check.yml has @<ref>)`. When check.yml doesn't use the action
+at one ref, each line names every ref found instead (`refs differ: @v4, @v7`).
+The header asks to move to check.yml's ref, to pick one, or both, to fit.
+
+Misses, by design or as a known limit:
+- an action used at one ref only, in one workflow or several, passes: the step
+  never chooses a version for an action nothing else uses;
+- a ref given through an expression (`${{ … }}`) is skipped;
+- a local action (`./…`) or a `docker://` image is skipped;
+- a `uses:` written another way than one `uses: <action>@<ref>` line (a flow
+  mapping, a multi-line value, a quoted `"uses"` key) is not read;
+- a block scalar whose `|` or `>` sits on a line of its own, below its key,
+  isn't seen, so a `uses:` line in its text is read."""
+import os
+import sys
+from collections import namedtuple
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude" / "hooks"))
+from check_step import git_top  # noqa: E402
+import actions_yaml as yml  # noqa: E402
+
+CHECK_YML = "check.yml"
+HEADER = "One action is pinned at two refs across the workflows; "
+# What the header asks, by which kinds of failure line the report holds.
+TO_CHECK_YML = "move each line to check.yml's ref:"
+PICK_ONE = "pick one ref for each and move every line to it:"
+BOTH = ("move each line to check.yml's ref, or, where check.yml doesn't pin one, "
+        "pick one ref and move every line to it:")
+# One pinned `uses:` line: the workflow, its line number, the action as
+# written and its ref.
+Use = namedtuple("Use", "path number action ref")
+
+
+def repo(action):
+    """The repository an action or reusable workflow is checked out from:
+    owner/repo, lower-cased as GitHub reads it."""
+    return "/".join(action.split("/")[:2]).lower()
+
+
+def pinned_uses():
+    """{owner/repo: [Use]} for every pinned `uses:` line."""
+    by_repo = {}
+    for path in yml.files():
+        for number, action, ref in yml.pinned_uses(yml.read(path)):
+            if action.startswith(("./", "docker://")) or "${{" in ref:
+                continue
+            by_repo.setdefault(repo(action), []).append(Use(path, number, action, ref))
+    return by_repo
+
+
+def problems(by_repo):
+    """The failure lines, in file then line order, and the header's ask."""
+    out = []
+    for uses in by_repo.values():
+        refs = sorted({use.ref for use in uses})
+        if len(refs) < 2:
+            continue
+        check_refs = {use.ref for use in uses if use.path.name == CHECK_YML}
+        if len(check_refs) == 1:
+            (want,) = check_refs
+            out += [(use, f"(check.yml has @{want})") for use in uses if use.ref != want]
+        else:
+            differ = ", ".join(f"@{r}" for r in refs)
+            out += [(use, f"(refs differ: {differ})") for use in uses]
+    to_check = any(why.startswith("(check.yml") for _, why in out)
+    pick = any(why.startswith("(refs differ") for _, why in out)
+    ask = BOTH if to_check and pick else TO_CHECK_YML if to_check else PICK_ONE
+    return [f"{use.path.as_posix()}:{use.number}: {use.action}@{use.ref} {why}"
+            for use, why in sorted(out, key=lambda p: (p[0].path, p[0].number))], ask
+
+
+def main():
+    top = git_top()
+    if top is None:
+        return 2
+    os.chdir(top)
+    report, ask = problems(pinned_uses())
+    if report:
+        print(HEADER + ask, file=sys.stderr)
+        print("\n".join(report), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,9 +1,9 @@
 """GitHub Actions workflow files, read by line and indentation (stdlib only, no YAML
 library): what the check steps that read .github/workflows share.
 
-Not a hook: no setting runs it. scripts/check.d/22-workflow-permissions (code layer),
-51-package-manager and 53-pnpm-only (TypeScript overlay) import it from this
-directory, as the scripts import workflow.py.
+Not a hook: no setting runs it. scripts/check.d/22-workflow-permissions and
+24-action-refs (code layer), 51-package-manager and 53-pnpm-only (TypeScript overlay)
+import it from this directory, as the scripts import workflow.py.
 
 It reads the block style GitHub's own examples use: one key per line, nesting by
 indentation, steps as `- ` sequence items. Comments (`#` at a line's start or after
@@ -15,6 +15,22 @@ import sys
 from pathlib import Path
 
 WORKFLOWS = Path(".github") / "workflows"
+# A `uses:` line up to its value, and the value's opening quote if any (a
+# closing quote must match it): group 1 is the line's indent, group 2 its `- `
+# if a step starts on this line, group 3 the quote. uses() and USES_PINNED
+# both start with it, so `uses:` is read one way.
+USES_KEY = r"""(\s*)(-\s+)?uses\s*:\s*(['"]?)"""
+# A `uses: <action>@<ref>` line, quoted or not: groups "action" and "ref" (and
+# USES_KEY's). Any such line matches, an input named `uses` under `with:`
+# included; pinned_uses() reads only a step's or a job's own. A `uses:` with no
+# `@ref` (a local `./` action) isn't read.
+USES_PINNED = re.compile(USES_KEY + r"""(?P<action>[^'"\s]+)@(?P<ref>[^'"\s]+)\3$""")
+# A line that opens a block scalar (`run: |`, `script: >-`, `"run": &a !!str |`,
+# a keyless `- |`). Its text is every line deeper than the key, or than the `-`
+# when there is no key: groups 1 and 2 are the indent and the `- `.
+BLOCK_SCALAR = re.compile(
+    r"""(\s*)(-\s+)?(?P<key>(?:[\w.-][^:]*?|"[^"]*"|'[^']*')\s*:\s*)?"""
+    r"(?:[&!]\S*\s+)*[|>][-+0-9]*$")
 
 
 def files():
@@ -47,6 +63,23 @@ def indent(line):
     return len(line) - len(line.lstrip())
 
 
+def lines_outside_scalars(lines):
+    """(line number from 1, line) for each of lines outside a block scalar's
+    text: a `uses:` line inside a `run: |` script is text, not a step."""
+    scalar_column = None
+    for number, line in enumerate(lines, 1):
+        if scalar_column is not None:
+            if not line.strip() or indent(line) > scalar_column:
+                continue
+            scalar_column = None
+        m = BLOCK_SCALAR.match(line)
+        if m and m.group("key"):
+            scalar_column = len(m.group(1)) + len(m.group(2) or "")
+        elif m and m.group(2):
+            scalar_column = len(m.group(1))
+        yield number, line
+
+
 def children(lines, i):
     """Lines i+1.. that sit deeper than line i (a mapping key's children)."""
     out = []
@@ -75,9 +108,52 @@ def key_path(lines, i):
 
 
 def uses(action):
-    """A regex matching a step's `uses: <action>[@ref]` line. Group 1 is the line's
-    indent, group 2 its `- ` if the step starts on this line."""
-    return re.compile(rf"(\s*)(-\s+)?uses\s*:\s*['\"]?{re.escape(action)}(@|['\"]?\s*$)")
+    """A regex matching a step's `uses: <action>[@ref]` line (USES_KEY: group 1 is
+    the line's indent, group 2 its `- ` if the step starts on this line)."""
+    return re.compile(USES_KEY + re.escape(action) + r"""(?:@[^'"\s]+)?\3$""")
+
+
+def own_uses(lines, i):
+    """Whether line i, a `uses:` line, is a step's own (`steps:` item) or a job's
+    own (`jobs.<id>.uses`), not an input of that name under `with:`."""
+    path = key_path(lines, i)
+    if len(path) == 3 and path[0] == "jobs":
+        return True
+    m = re.match(USES_KEY, lines[i])
+    column = len(m.group(1)) + len(m.group(2) or "")
+    for j in range(i, -1, -1):
+        line = lines[j]
+        if not line.strip():
+            continue
+        item = re.match(r"\s*-\s+", line)
+        if item and item.end() == column:
+            return parent_key(lines, j) == "steps"
+        if indent(line) < column:
+            return False
+    return False
+
+
+def parent_key(lines, j):
+    """The key whose value holds the `- ` sequence item on line j (a sequence may
+    sit level with its key), or None."""
+    dash = indent(lines[j])
+    for line in reversed(lines[:j]):
+        if not line.strip() or indent(line) > dash:
+            continue
+        if indent(line) == dash and re.match(r"\s*-(\s|$)", line):
+            continue
+        m = re.match(r"""\s*(?:-\s+)?['"]?([^'":]+?)['"]?\s*:\s*$""", line)
+        return m.group(1) if m else None
+    return None
+
+
+def pinned_uses(lines):
+    """(line number from 1, action, ref) for each step's or job's own pinned
+    `uses:` line (USES_PINNED, own_uses) outside a block scalar's text."""
+    for number, line in lines_outside_scalars(lines):
+        m = USES_PINNED.match(line)
+        if m and own_uses(lines, number - 1):
+            yield number, m.group("action"), m.group("ref")
 
 
 def step_lines(lines, i, m):

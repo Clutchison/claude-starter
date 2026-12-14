@@ -54,6 +54,7 @@ scripts/check              the managed green check; this repo's own steps are sc
   84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
   85-script-idioms           Python under template/ and bin/: managed steps read through check_step, git paths with -z
 scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
+.claude/hooks/actions_yaml.py  workflows read by line for the steps that read them (22-workflow-permissions, 24-action-refs, overlay 51 and 53): each step's or job's own pinned `uses:`, the lines outside block scalars (managed; from template/code/.claude/hooks/)
 .claude/checks/            this repo's own check settings (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints; script-idioms.json: 85's allow list)
 tests/                     tests for bin/starter, the end-to-end build and this repo's own check steps (85)
 LESSONS.md                 every lesson: rule, why, origin, where enforced

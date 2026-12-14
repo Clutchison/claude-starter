@@ -70,6 +70,7 @@ class EndToEnd(unittest.TestCase):
                                     "heading_exclude": []})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
+        self.assertIn("==> 24-action-refs", r.stdout)  # #78
         # #84: 16-python-style runs, with its owned settings seeded with the default
         self.assertIn("==> 16-python-style", r.stdout)
         settings = json.loads((proj / ".claude/checks/python-style.json").read_text())

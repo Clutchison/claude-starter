@@ -35,10 +35,14 @@ class CheckDCase:
         subprocess.run(["git", "-C", str(self.root), *args], check=True)
 
     def write(self, rel, text, track=True):
-        """Write text to rel under self.root and stage it, unless track is False."""
+        """Write text (UTF-8), or bytes as they are, to rel under self.root and
+        stage it, unless track is False."""
         file = self.root / rel
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            file.write_bytes(text)
+        else:
+            file.write_text(text, encoding="utf-8")
         if track:
             self.git("add", rel)
         return file
@@ -62,8 +66,9 @@ class CheckDCase:
         return out
 
     def assertBroken(self, *where):
-        """The step exits 2, its contract broken (bad settings, say), with no
-        traceback, naming each of `where` (the settings file, say)."""
+        """The step can't run (the exit-code rule: **Exit codes** in the
+        Starter's CLAUDE.md › Layer contract), with no traceback, naming each
+        of `where` (the settings file, say)."""
         out = self.run_step()
         self.assertEqual(out.returncode, 2, out.stderr)
         self.assertNotIn("Traceback", out.stderr)

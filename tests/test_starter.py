@@ -430,6 +430,16 @@ class StarterTest(unittest.TestCase):
         write(self.src / "template/core/docs/agents/domain.md", "domain changed at the source")
         self.assert_drift(self.check(), "would change: docs/agents/domain.md")
 
+    # #90 review, 1: status -z prints raw path bytes; a non-UTF-8 name must not crash.
+    def test_source_version_marks_a_source_with_a_non_utf8_untracked_file_dirty(self):
+        git = ["git", "-C", str(self.src), "-c", "user.name=t", "-c", "user.email=t@e"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
+        self.assertNotIn("-dirty", starter.source_version(self.src))
+        (self.src / os.fsdecode(b"caf\xe9")).write_text("x")
+        self.assertTrue(starter.source_version(self.src).endswith("-dirty"))
+
 
 if __name__ == "__main__":
     unittest.main()

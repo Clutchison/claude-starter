@@ -58,7 +58,6 @@ under the threshold are missed; so is an import of a test file through a
 variable or inside a template's `${}`. A template literal holding a nested
 backtick, or a regular expression holding a quote or `//`, can confuse the scan
 (ts_scan.py)."""
-import json
 import os
 import re
 import subprocess
@@ -168,7 +167,7 @@ def copies(paths, texts, settings):
         if ran.returncode != 0 or not os.path.isfile(report):
             print(f"jscpd failed:\n{ran.stdout}{ran.stderr}", file=sys.stderr)
             sys.exit(2)
-        found = json.loads(read_text(report))["duplicates"]
+        found = read_json_object(report)["duplicates"]
     result = []
     for clone in found:
         ends = (clone["firstFile"], clone["secondFile"])

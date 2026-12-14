@@ -11,15 +11,15 @@ nothing, at word or identifier boundaries: "Foo bar" matches `FooBar`, `fooBar`,
 (an API field, a library identifier) it does not cover, in backquotes after
 "except": `_Avoid_: foo key (except `x-foo-key`, `FOO_KEY`)`. Text equal to a
 literal (case-sensitive) is skipped. Syntax: docs/agents/domain.md.
-No GLOSSARY.md: pass. A GLOSSARY.md or manifest that isn't UTF-8: exit 2."""
-import json
+No GLOSSARY.md: pass. A GLOSSARY.md or manifest that isn't UTF-8, or a manifest
+that isn't one JSON object: exit 2."""
 import os
 import re
 import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import read_text, tracked  # noqa: E402
+from check_step import read_json_object, read_text, tracked  # noqa: E402
 
 # The vendored trees at any depth: in the Starter they sit under template/<layer>/.
 EXEMPT = [":(exclude,glob)**/GLOSSARY.md", ":(exclude)docs/research/",
@@ -73,15 +73,12 @@ def pattern(term):
 
 
 def managed():
-    """The paths .claude/starter.json lists as managed; none without a manifest or
-    when it isn't a JSON object. A manifest that can't be read or isn't UTF-8
-    exits 2 (read_text)."""
+    """The paths .claude/starter.json lists as managed; none without a manifest
+    or a "managed" list. A manifest that can't be read, isn't UTF-8 or isn't one
+    JSON object exits 2 (read_json_object)."""
     if not os.path.exists(MANIFEST):
         return set()
-    try:
-        listed = json.loads(read_text(MANIFEST)).get("managed")
-    except (ValueError, AttributeError):
-        return set()
+    listed = read_json_object(MANIFEST).get("managed")
     return set(listed) if isinstance(listed, list) else set()
 
 

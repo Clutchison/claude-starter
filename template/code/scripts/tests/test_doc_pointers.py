@@ -168,7 +168,7 @@ class DocPointers(DocPointersCase, unittest.TestCase):
     # Failing safe
 
     def test_a_doc_that_is_not_utf_8_exits_2_naming_it(self):
-        (self.root / "GLOSSARY.md").write_bytes(b"\xff\xfe `src/x.ts`\n")
+        self.write("GLOSSARY.md", b"\xff\xfe `src/x.ts`\n", track=False)
         self.assertBroken("GLOSSARY.md")
 
     def test_outside_a_git_checkout_it_exits_2(self):
@@ -541,9 +541,7 @@ class HeadingRule(DocPointersCase, unittest.TestCase):
         self.assertNotIn("Gone b", out.stderr)
 
     def test_a_doc_with_a_byte_order_mark_keeps_its_first_heading(self):
-        (self.root / "docs").mkdir()
-        (self.root / "docs/guide.md").write_bytes("\ufeff# First part\n".encode("utf-8"))
-        self.git("add", "docs/guide.md")
+        self.write("docs/guide.md", "\ufeff# First part\n".encode("utf-8"))
         self.write("notes.md", "**First part** in `docs/guide.md`\n")
         self.assertPasses()
 
@@ -567,21 +565,17 @@ class HeadingRule(DocPointersCase, unittest.TestCase):
 
     def test_a_pointing_file_that_is_not_utf_8_is_skipped(self):
         self.write("docs/guide.md", "# Guide\n")
-        (self.root / "latin.md").write_bytes(b"caf\xe9 **Gone** in `docs/guide.md`\n")
-        self.git("add", "latin.md")
+        self.write("latin.md", b"caf\xe9 **Gone** in `docs/guide.md`\n")
         self.assertPasses()
 
     def test_a_target_doc_that_is_not_utf_8_exits_2_naming_it(self):
-        (self.root / "latin.md").write_bytes(b"# caf\xe9\n")
-        self.git("add", "latin.md")
+        self.write("latin.md", b"# caf\xe9\n")
         self.write("notes.md", "**Gone** in `latin.md`\n")
         self.assertBroken("latin.md: not UTF-8")
 
     # #89 review, 3: run from a subfolder, a doc is still named from the top.
     def test_a_target_doc_that_is_not_utf_8_is_named_from_the_top_from_a_subfolder(self):
-        (self.root / "docs").mkdir()
-        (self.root / "docs/latin.md").write_bytes(b"# caf\xe9\n")
-        self.git("add", "docs/latin.md")
+        self.write("docs/latin.md", b"# caf\xe9\n")
         self.write("notes.md", "**Gone** in `docs/latin.md`\n")
         out = self.run_step(cwd=self.root / "docs")
         self.assertEqual(out.returncode, 2, out.stderr)

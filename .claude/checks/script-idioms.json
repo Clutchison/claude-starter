@@ -1,0 +1,12 @@
+{
+  "allow": [
+    {
+      "value": "for line in git_out(main, \"worktree\", \"list\", \"--porcelain\").splitlines():",
+      "reason": "worktree list --porcelain prints each path verbatim, unquoted (only a newline in a path breaks a line), and its -z needs git 2.36; the paths are .claude/worktrees/<PREFIX>-<n>"
+    },
+    {
+      "value": "for line in git(main, \"worktree\", \"list\", \"--porcelain\").splitlines():",
+      "reason": "squash-ticket's worktrees: the same worktree list --porcelain read as workflow.worktrees, allowed for the same reason"
+    }
+  ]
+}

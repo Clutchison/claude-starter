@@ -166,6 +166,13 @@ class GlossaryAvoid(CheckDCase, unittest.TestCase):
         (self.root / ".claude/starter.json").write_bytes(b'{"managed": ["caf\xe9"]}')
         self.assertBroken("starter.json", "not UTF-8")
 
+    # #90 review, 4: the manifest is read through check_step.read_json_object.
+    def test_a_manifest_that_is_not_a_json_object_exits_2_naming_it(self):
+        for text in ("{", "[]"):
+            with self.subTest(text=text):
+                self.write(".claude/starter.json", text, track=False)
+                self.assertBroken("starter.json")
+
 
 if __name__ == "__main__":
     unittest.main()

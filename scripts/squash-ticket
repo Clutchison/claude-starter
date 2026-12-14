@@ -3,6 +3,7 @@
 
     scripts/squash-ticket [--local-green] <ticket#>
     scripts/squash-ticket [--local-green] --review <spec#>
+    scripts/squash-ticket --ci-workflow
 
 The first form squashes <PREFIX>-<ticket#> into <PREFIX>-<spec#>, where the spec is the
 ticket's parent issue (PREFIX from .claude/starter.json). `--review` squashes the
@@ -19,11 +20,13 @@ or any worktree. In order it:
    workflow.regenerable() names, including the project's .claude/regenerable), when
    .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
    squash doesn't exist locally;
-3. refuses unless CI's newest `check.yml` run on the branch's exact tip passed. The
-   workflow runs on PRs and main only, so start one on a ticket branch with
-   `gh workflow run check.yml --ref <branch>`. With --local-green (GitHub Actions
-   unavailable), it instead runs scripts/setup and scripts/check on the tip in a
-   throwaway worktree and posts commit status `check` = success on it;
+3. refuses unless the newest run of the project's CI workflow (workflow.ci_workflow(),
+   which `--ci-workflow` prints) on the branch's exact tip passed. A push alone may
+   not start it on a ticket branch, so start one with
+   `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger).
+   With --local-green (GitHub Actions unavailable), it instead runs scripts/setup and
+   scripts/check on the tip in a throwaway worktree and posts commit status `check` =
+   success on it;
 4. brings the spec branch's worktree up to date with origin (creating it if needed)
    and squashes the branch in as one commit, `<ticket title> (#n)` or
    `Review fixes for spec #n`, keeping the branch's Co-Authored-By trailers;
@@ -42,6 +45,9 @@ a failed commit, a failed setup, a red check or a failed push resets the spec br
 where it was,
 so the fix goes on the ticket branch and the command is simply run again. Exit status:
 0 done, 1 refused or failed, 2 usage.
+
+`--ci-workflow` prints the workflow step 3 waits on and exits 0, calling no gh and
+changing nothing; it exits 1 when .claude/starter.json can't be read.
 """
 
 import subprocess
@@ -54,8 +60,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hoo
 import workflow  # noqa: E402
 
 USAGE = ("usage: scripts/squash-ticket [--local-green] <ticket#>\n"
-         "       scripts/squash-ticket [--local-green] --review <spec#>")
-WORKFLOW = "check.yml"
+         "       scripts/squash-ticket [--local-green] --review <spec#>\n"
+         "       scripts/squash-ticket --ci-workflow")
 
 
 class Refused(Exception):
@@ -77,9 +83,15 @@ def say(line):
     print(line, flush=True)
 
 
+PRINT_CI_WORKFLOW = "--ci-workflow"
+
+
 def parse(argv):
-    """(local_green, review, number) from the arguments, or None."""
+    """(local_green, review, number) from the arguments, PRINT_CI_WORKFLOW for
+    `--ci-workflow` alone, or None."""
     argv = list(argv)
+    if argv == [PRINT_CI_WORKFLOW]:
+        return PRINT_CI_WORKFLOW
     local_green = "--local-green" in argv
     if local_green:
         argv.remove("--local-green")
@@ -109,7 +121,14 @@ def require_clean(wt, ignored=False):
         dirty = workflow.status(str(wt), "--untracked-files=all")
     if dirty:
         files = ", ".join(entry[3:] for entry in dirty)
-        raise Refused(f"{wt} has uncommitted changes ({files}); commit or remove them first")
+        fix = ""
+        if any(entry.startswith("!! ") for entry in dirty):
+            fix = ("; if an ignored one is build output, list its directory name in "
+                   ".claude/regenerable (one name per line, gitignored too), commit that "
+                   "on the spec branch or main and merge it into this branch: then this "
+                   "worktree and every later one cut after it pass")
+        raise Refused(f"{wt} has uncommitted changes ({files}); commit or remove them "
+                      f"first{fix}")
 
 
 class Target(NamedTuple):
@@ -156,15 +175,22 @@ def require_spec_open(main, spec_branch):
                       f"it would never reach main: open a new issue and branch instead")
 
 
-def require_green(main, branch, tip):
-    runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", WORKFLOW,
-                            "--json", "databaseId,headSha,status,conclusion,url",
-                            "--limit", "20")
+def require_green(main, branch, tip, ci, own):
+    """own: the project keeps its own CI, so a wrong name is fixed in starter.json."""
+    rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
+              f".claude/starter.json to its file name" if own else "")
+    try:
+        runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", ci,
+                                "--json", "databaseId,headSha,status,conclusion,url",
+                                "--limit", "20")
+    except RuntimeError as why:
+        raise Refused(f"{why}{rename}") from why
     on_tip = [r for r in runs if r.get("headSha") == tip]
     if not on_tip:
         raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: push {branch}, start one "
-                      f"with `gh workflow run {WORKFLOW} --ref {branch}`, wait for it to "
-                      f"pass, then re-run (or use --local-green if Actions is unavailable)")
+                      f"with `gh workflow run {ci} --ref {branch}`, wait for it to "
+                      f"pass, then re-run (or use --local-green if Actions is "
+                      f"unavailable){rename}")
     newest = on_tip[0]
     where = newest.get("url") or f"run {newest.get('databaseId')}"
     if newest.get("status") != "completed":
@@ -200,9 +226,12 @@ def co_authors(wt, spec_branch, source):
 def squash(local_green, review, n):
     here = Path.cwd()
     main = Path(workflow.main_checkout(str(here)))
-    prefix = workflow.config(str(here)).get("prefix")
+    settings = workflow.config(str(here))
+    prefix = settings.get("prefix")
     if not prefix:
         raise Refused(".claude/starter.json names no ticket prefix")
+    ci = workflow.ci_workflow(str(here))
+    own = settings.get("ci") == "own" or "ci_workflow" in settings
     require_labels(main)
     source, spec, ticket, subject = target(main, prefix, review, n)
     spec_branch = f"{prefix}-{spec}"
@@ -228,7 +257,7 @@ def squash(local_green, review, n):
     if local_green:
         require_local_green(main, source, tip)
     else:
-        require_green(main, source, tip)
+        require_green(main, source, tip, ci, own)
 
     git(main, "fetch", "--quiet", "origin", spec_branch)
     remote = f"refs/remotes/origin/{spec_branch}"
@@ -342,7 +371,10 @@ def main(argv):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        squash(*parsed)
+        if parsed == PRINT_CI_WORKFLOW:
+            print(workflow.ci_workflow(str(Path.cwd())))
+        else:
+            squash(*parsed)
     except (Refused, RuntimeError, ValueError) as why:
         print(f"squash-ticket: {why}", file=sys.stderr)
         return 1

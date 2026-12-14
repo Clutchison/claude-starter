@@ -22,6 +22,9 @@ checked out (scripts/setup, as CI runs it before scripts/check).
 gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
 gh_json() parses that output as JSON.
 
+ci_workflow() names the project's CI workflow, from read_config()
+(.claude/starter.json, refusing one it can't read).
+
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
 git_paths() and status() read git's paths with -z, never parsing quoted output.
@@ -187,18 +190,54 @@ def main_checkout(here):
     return os.path.dirname(os.path.normpath(common))  # git says C:/... on Windows
 
 
-def config(here):
-    """The project's .claude/starter.json, read from its main checkout; {} if none."""
+def read_config(here):
+    """The project's .claude/starter.json, read from its main checkout; raise ValueError
+    naming the problem when here is in no repo or the file can't be read as a JSON
+    object."""
     try:
         root = main_checkout(here)
-    except (RuntimeError, OSError):
-        return {}
+    except (RuntimeError, OSError) as e:
+        raise ValueError(f"{here} is in no git repo, so there is no .claude/starter.json "
+                         f"to read ({one_line(e)})") from e
+    path = os.path.join(root, ".claude", "starter.json")
     try:
-        with open(os.path.join(root, ".claude", "starter.json")) as f:
+        with open(path, encoding="utf-8") as f:
             found = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        raise ValueError(f"can't read {path}: {one_line(e)}") from e
+    if not isinstance(found, dict):
+        raise ValueError(f"{path} holds no JSON object")
+    return found
+
+
+def config(here):
+    """The project's .claude/starter.json (read_config()); {} if none or unreadable."""
+    try:
+        return read_config(here)
+    except ValueError:
         return {}
-    return found if isinstance(found, dict) else {}
+
+
+# the CI workflow scripts/squash-ticket waits on: the starter's, or a project's own
+CI_WORKFLOW = "check.yml"
+OWN_CI_WORKFLOW = "ci.yml"
+
+
+def ci_workflow(here):
+    """The file name of the project's CI workflow: .claude/starter.json's `ci_workflow`
+    when set, else OWN_CI_WORKFLOW when `"ci"` is `"own"`, else CI_WORKFLOW. Raise
+    ValueError naming the problem when the file can't be read (read_config()) or
+    `ci_workflow` isn't a non-empty string. This is the rule's one home in code;
+    `scripts/squash-ticket --ci-workflow` prints its answer, for the implementer brief
+    and agents to ask."""
+    found = read_config(here)
+    if "ci_workflow" in found:
+        name = found["ci_workflow"]
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f".claude/starter.json key ci_workflow must be a workflow's "
+                             f"file name (a non-empty string), not {name!r}")
+        return name.strip()
+    return OWN_CI_WORKFLOW if found.get("ci") == "own" else CI_WORKFLOW
 
 
 TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")

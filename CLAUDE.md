@@ -93,9 +93,10 @@ A project records what it was built from in `.claude/starter.json`:
 
 A `"source"` of `"."` means the root being updated, working tree and uncommitted changes included (the Self-hosted Starter); it is stored as `.` with no `version`, so an unchanged tree never changes the manifest. Any other source is stored as an absolute path with a `version`.
 
-Three optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
+Four optional keys, set by hand, for a project whose own setup cannot fit a managed file; `bin/starter` keeps them on every update:
 
-- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status. It must also make `uvx` available (`astral-sh/setup-uv`), because `16-python-style` runs ruff only through `uvx`.
+- `"ci": "own"`: the project keeps its own CI workflow and `.github/workflows/check.yml` is not installed (an existing copy is removed). The project's workflow must have a job named `check` that passes only when the rest do, because `.github/ruleset.json` requires that status. It must also make `uvx` available (`astral-sh/setup-uv`), because `16-python-style` runs ruff only through `uvx`, and have a `workflow_dispatch` trigger, because the implementer starts it on a ticket branch with `gh workflow run`. `squash-ticket` waits on `ci.yml` unless `ci_workflow` names the workflow.
+- `"ci_workflow": "build.yml"`: the file name of the CI workflow `scripts/squash-ticket` waits on, and the implementer dispatches, for a green run on a ticket's tip. Default `ci.yml` when `"ci"` is `"own"`, else `check.yml`; `scripts/squash-ticket --ci-workflow` prints the resolved name (the rule lives in `workflow.ci_workflow()`). The workflow needs a `workflow_dispatch` trigger, for `gh workflow run`.
 - `"ci_os": ["ubuntu-latest", "windows-latest"]`: the runners `check.yml` runs setup and check on, one matrix entry each (default `["ubuntu-latest"]`); the required `check` job passes only when every one passed. Add an OS the product ships to.
 - `"skip_checks": ["25-glossary-avoid"]`: `scripts/check` skips these managed `check.d` steps by exact name and prints that it did. A project-owned step is deleted instead of skipped.
 

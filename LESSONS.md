@@ -66,6 +66,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #31, Clutchison/bean-gpt#40 story 59 → #74.
 - **Enforced:** code `workflow.changes()` drops an ignored folder holding no files at any depth (`workflow.is_empty_tree()`; a symlink is content), for `squash-ticket`'s clean check and the catch-up's pruning; `git_guardrails.py` blocks a Write or Edit whose `file_path` holds `.claude/worktrees/` twice (`/` or `\`), registered for `Write|Edit` in the code layer's settings fragment. Tests: `test_squash_ticket.py` `BuildOutput`, `test_catch_up.py` `Prune`, `test_git_guardrails.py` `DoubledWorktreePath`, `tests/test_e2e.py` `test_full_process_project_passes_its_own_check`.
 
+### `squash-ticket` waits on the project's own CI workflow, named once in `starter.json`
+- **Why:** `squash-ticket` and the implementer brief named only `check.yml`, so a project on its own CI (`"ci": "own"`, workflow `ci.yml`) couldn't squash on CI: all 9 squashes of swantisserie spec #999 fell back to `--local-green`, which ran the check twice (about 90 minutes).
+- **Origin:** retro of Clutchison/swantisserie#999 → spec #104, #105.
+- **Enforced:** code `workflow.ci_workflow()` (the `ci_workflow` key of `.claude/starter.json`, else `ci.yml` when `"ci"` is `"own"`, else `check.yml`; a value that isn't a non-empty string, or a `starter.json` it can't read, refuses); full `squash-ticket` waits on it, names the `ci_workflow` key as the fix when a project on its own CI has no run or gh fails on the name, and prints it with `--ci-workflow`, which `implementer-brief.md` step 10 points at instead of naming a workflow. Tests: `test_squash_ticket.py` `CiWorkflow`.
+
+### A refusal over ignored files names `.claude/regenerable` as the fix
+- **Why:** `squash-ticket` refused over ignored build output without saying that listing it in `.claude/regenerable` fixes it once for the project, so the orchestrator cleaned it per worktree.
+- **Origin:** retro of Clutchison/swantisserie#999 → spec #104, #105.
+- **Enforced:** full `squash-ticket`'s clean check names `.claude/regenerable` and its format (one directory name per line, gitignored too) when an ignored path is among the changes, and only then, with where to commit it: on the spec branch or main, merged into the ticket branch, since each worktree reads its own copy. Tests: `test_squash_ticket.py` `BuildOutput` (`test_a_refusal_over_ignored_output_names_regenerable_and_its_format`, `test_a_refusal_over_only_untracked_or_modified_files_does_not`, `test_the_hinted_fix_lets_this_worktree_squash`).
+
 ## Green
 
 ### `scripts/check` is the one definition of green; pre-commit and CI both run it

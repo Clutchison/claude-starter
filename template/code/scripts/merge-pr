@@ -28,13 +28,23 @@ In order it:
    what to run by hand; the PR stays merged.
 
 It is safe to run again after a timeout or an interrupted run: every step is
-idempotent. A Bash tool call is capped at 10 minutes, so the default wait (540s) fits
-in one call: on exit 3, run it again. Exit: 0 merged (or auto-merge on, --no-wait),
-1 refused or failed, 2 usage, 3 still waiting.
+idempotent. Each gh call is bounded by workflow.gh_timeout() (GH_READ, GH_MERGE,
+GH_WRITE; STARTER_GH_TIMEOUT replaces each). Inside step 4's wait, only the PR reads
+it retries are also capped by what is left of --timeout (a read cut short is tried
+again, or ends the wait with exit 3). The branch update, the read after it and the
+--local-green status post keep their own bounds (GH_MERGE, GH_READ, GH_WRITE), and the
+--local-green check is not cut short, so a run can pass --timeout by up to those
+bounds and that check; a failure among them is that failure (exit 1), never still
+waiting. Run it in the background, as Waiting on CI in docs/agents/git-workflow.md
+says; the default wait (540s) bounds one run, so a PR still open ends it with exit 3:
+run it again.
+Exit: 0 merged (or auto-merge on, --no-wait), 1 refused or failed, 2 usage, 3 still
+waiting.
 """
 import argparse
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -59,9 +69,10 @@ def say(line):
     workflow.say(f"merge-pr: {line}")
 
 
-def read_pr(here, n, timeout=60):
+def read_pr(here, n, timeout):
     """The PR's fields, or raise Stop with why the read failed."""
-    code, out, err = run(["gh", "pr", "view", str(n), "--json", FIELDS], here, timeout)
+    code, out, err = run(["gh", "pr", "view", str(n), "--json", FIELDS], here,
+                         timeout=timeout)
     if code != 0:
         raise Stop(f"reading PR #{n} failed: "
                    f"{one_line(err) if code is not None else 'timed out'}")
@@ -71,10 +82,10 @@ def read_pr(here, n, timeout=60):
         raise Stop(f"reading PR #{n} gave no JSON") from None
 
 
-def gh(here, *args):
-    code, out, err = run(["gh", *args], here, 300)
+def gh(here, *args, timeout):
+    code, out, err = run(["gh", *args], here, timeout=timeout)
     if code != 0:
-        raise Stop(f"`gh {' '.join(args)}` failed: "
+        raise Stop(f"`{shlex.join(['gh', *args])}` failed: "
                    f"{one_line(err or out) if code is not None else 'timed out'}")
     return out
 
@@ -86,6 +97,12 @@ class Merger:
         self.here = here
         self.main = workflow.main_checkout(here)
         self.greened = set()  # heads it has checked locally
+
+    def out_of_time(self, failed=None):
+        why = (f"PR #{self.n} has not merged within {self.opts.timeout:g}s (--timeout): "
+               "main not fast-forwarded, nothing pruned; run merge-pr again to keep "
+               "waiting")
+        return why + (f"; the last read failed: {failed}" if failed else "")
 
     def local_green(self, head):
         if not self.opts.local_green or head in self.greened:
@@ -110,11 +127,12 @@ class Merger:
     def update(self, pr):
         """Bring a PR behind main up to date; return its new state."""
         say(f"PR #{self.n}: behind {MAIN}, updating it (gh pr update-branch)")
-        gh(self.here, "pr", "update-branch", str(self.n))
-        return read_pr(self.here, self.n)
+        gh(self.here, "pr", "update-branch", str(self.n),
+           timeout=workflow.gh_timeout(workflow.GH_MERGE))
+        return read_pr(self.here, self.n, timeout=workflow.gh_timeout(workflow.GH_READ))
 
     def merge(self):
-        pr = read_pr(self.here, self.n)
+        pr = read_pr(self.here, self.n, timeout=workflow.gh_timeout(workflow.GH_READ))
         if pr.get("state") == "CLOSED":
             raise Stop(f"PR #{self.n} was closed without merging: main not "
                        "fast-forwarded, nothing pruned")
@@ -127,7 +145,8 @@ class Merger:
         if pr.get("mergeStateStatus") == "BEHIND":
             pr = self.update(pr)
         self.local_green(pr.get("headRefOid") or "")
-        gh(self.here, "pr", "merge", str(self.n), "--squash", "--auto")
+        gh(self.here, "pr", "merge", str(self.n), "--squash", "--auto",
+           timeout=workflow.gh_timeout(workflow.GH_MERGE))
         say(f"PR #{self.n}: auto-merge is on: GitHub squash-merges it once '"
             f"{workflow.CHECK_CONTEXT}' passes on an up-to-date head")
         if self.opts.no_wait:
@@ -146,12 +165,11 @@ class Merger:
         failed = None
         while True:
             if deadline.expired():
-                why = (f"PR #{self.n} has not merged within {limit:g}s (--timeout): main "
-                       "not fast-forwarded, nothing pruned; run merge-pr again to keep "
-                       "waiting")
-                raise StillWaiting(why + (f"; the last read failed: {failed}" if failed else ""))
-            try:
-                pr = read_pr(self.here, self.n, timeout=max(1, deadline.left()))
+                raise StillWaiting(self.out_of_time(failed))
+            try:  # only this read is capped by the wait (module docstring)
+                pr = read_pr(self.here, self.n,
+                             timeout=min(workflow.gh_timeout(workflow.GH_READ),
+                                         deadline.left()))
                 failed = None
             except Stop as e:
                 failed = str(e)

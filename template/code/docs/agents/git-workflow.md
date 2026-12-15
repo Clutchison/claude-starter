@@ -38,14 +38,18 @@ A workflow that writes (tags, releases, comments, uploads) keeps its token away 
 
 On a ticket branch, where the project has `scripts/ci-run` (full process), run it: it pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, use the recipe below.
 
-A Bash call is capped at 10 minutes, so every wait is bounded and in the foreground:
+**A gate that can take longer than 180 s runs in the background, and you act on its completion notice.** The harness moves a foreground Bash call to the background after 180 s. So such a gate (`scripts/check`, a commit through the pre-commit hook, `scripts/ci-run`, `scripts/squash-ticket`, `scripts/merge-pr`, the `gh run watch` below) runs with `run_in_background`, its output sent to a file with `> <file> 2>&1`. Then end your turn; the completion notice wakes you, and you read the file. A gate you started is never polled: no `until grep`, `pgrep`, `tail --pid` or `sleep` loop over it, and no reading of the harness's task output files. Polling spends tokens and minutes on every pass, and a loop whose pattern matches its own command line never ends.
+
+**A gate's output goes to a file, never through `tail` or `head`.** A cut pipe drops the failing test's output, which is a red gate's only evidence.
+
+Every wait is still bounded, so a hung one ends and is run again:
 
 ```sh
 id=$(gh run list --branch <branch> --limit 1 --json databaseId -q '.[0].databaseId')
-timeout 580 gh run watch "$id" --exit-status
+timeout 580 gh run watch "$id" --exit-status > <file> 2>&1   # with run_in_background
 ```
 
-Repeat the `gh run watch` while it exits 124 (timed out). Done when it exits 0 and `gh run view "$id" --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: it waits up to 9 minutes and exits 3 while the PR is still open, so rerun it on 3.
+While it exits 124 (timed out), run `timeout 580 gh run watch <id> --exit-status` again with the run id the first line printed: each Bash call is a new shell, so `$id` is empty there. Done when it exits 0 and `gh run view <id> --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: its docstring says how long it waits and which exit means run it again.
 
 Run a merge as its own command, never chained with a comment or another write (`gh pr comment … && scripts/merge-pr …`): auto mode's classifier blocks the combined command.
 

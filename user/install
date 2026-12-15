@@ -1,5 +1,5 @@
 #!/bin/sh
-# Link the user layer into ~/.claude. Existing real files are moved aside to *.pre-starter.
+# Link the user layer into ~/.claude (CLAUDE.md, each skill, each hook). Existing real files are moved aside to *.pre-starter.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 link() {
@@ -15,4 +15,10 @@ link "$here/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 for skill in "$here"/skills/*/; do
   name=$(basename "$skill")
   link "${skill%/}" "$HOME/.claude/skills/$name"
+done
+# Each hook file on its own, never the folder: ~/.claude/hooks/ holds the user's own hooks too.
+# Only regular files: a folder (a __pycache__ a test left) or a symlink in hooks/ is no hook.
+for hook in "$here"/hooks/*; do
+  if [ ! -f "$hook" ] || [ -L "$hook" ]; then continue; fi
+  link "$hook" "$HOME/.claude/hooks/$(basename "$hook")"
 done

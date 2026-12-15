@@ -83,7 +83,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** code `.githooks/pre-commit`, `.github/workflows/check.yml`.
 
 ### The pre-commit hook skips a tree `scripts/check` just passed on
-- **Why:** In spec #104 the hook re-ran the full check on trees that had just passed it, minutes per commit on the critical path. A pass now writes a **Green stamp**: the tracked tree as it stands in the working tree, through `git add -u` into a copy of the index, per worktree. The hook skips only a commit of exactly that tree, read from the index git hands it, so an edit, a newly staged file, or a partly staged or `--only` commit still runs the check. No stamp is written while any untracked, not-ignored file exists, because steps read the disk (test discovery and imports, `git grep --untracked`, overlay tools), so a pass can depend on a file the commit leaves out. Nor when an index entry is assume-unchanged or skip-worktree (`git add -u` can't see its edits), when the index holds a submodule (an edit inside it leaves the tree id unchanged), when the tree changed during the run, or when a later run in the same worktree has started (its token in `starter-check-run`). A failed run removes the stamp at its start and its end, or voids it (empties it) when it can't be removed. Writing the token or the stamp is best-effort and never changes the check's result. Known limits: the tree and untracked-file tests run only at a run's start and end, so a file made and removed mid-run, or a tracked edit made and reverted, isn't seen; ignored files aren't stamped.
+- **Why:** In spec #104 the hook re-ran the full check on trees that had just passed it, minutes per commit on the critical path. A pass now writes a **Green stamp**: the tracked tree as it stands in the working tree, through `git add -u` into a copy of the index, per worktree. The hook skips only a commit of exactly that tree, read from the index git hands it, so an edit, a newly staged file, or a partly staged or `--only` commit still runs the check. No stamp is written while any untracked, not-ignored file exists, because steps read the disk (test discovery and imports, `git grep --untracked`, overlay tools), so a pass can depend on a file the commit leaves out. Nor when an index entry is assume-unchanged or skip-worktree (`git add -u` can't see its edits), when the index holds a submodule (an edit inside it leaves the tree id unchanged), when the tree changed during the run, or when a later run in the same worktree has started (its token in `starter-check-run`). A failed run removes the stamp at its start and its end, or voids it (empties it) when it can't be removed. Writing the token or the stamp is best-effort and never changes the check's result. Known limits: the tree and untracked-file tests run only at a run's start and end, so a file made and removed mid-run, or a tracked edit made and reverted, isn't seen; ignored files aren't stamped. The design and the options rejected: ADR 0007.
 - **Origin:** retro of spec #104 → spec #116, #120.
 - **Enforced:** code `scripts/check` writes `$(git rev-parse --git-path starter-check-green)` on a pass and removes it at the start of every run and the end of a failed one; `.githooks/pre-commit` compares `git write-tree` to it. Tests: `test_check.py` `GreenStamp`.
 
@@ -127,6 +127,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Why:** In bean-gpt spec #31, "Bean setup" replaced "startup", but the standards file, an ADR, a module, a type field and a test helper kept the old names; five review items were renames. The existing rules add the new term and avoid drifting words; nothing asked for the sweep of the old one.
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
 - **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
+
+### A name a docstring or `LESSONS.md` introduces gets its glossary entry in the same change; a code name never reuses a glossary term for another thing
+- **Why:** In claude-starter spec #116 a term with no glossary entry (**Green stamp**) was a hard finding, and a code name (`class Spec`) clashed with a glossary term.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 36).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Where else standards live (the Names pointer); core `docs/agents/domain.md` › Writing (a term goes into `GLOSSARY.md` in the same change); enforced by the Standards reviewer. Doc only.
 
 ### A project too noisy for the glossary _Avoid_ check runs its warn-only mode for newly declared names instead of skipping it
 - **Why:** On a real repo the full check is so noisy that swantisserie listed it in `skip_checks`, and _Avoid_ names then reached review. Reporting only the names a branch declares (classes, functions, consts, types, test titles) keeps the signal; it stays advisory because on swantisserie's #999 diff even those gave 38 hits, mostly false.
@@ -184,10 +189,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter spec #104; spec #116 (#117).
 - **Enforced:** code `scripts/tests/check_d_case.py`'s docstring gives the two lines; `tests/test_e2e.py` `test_full_process_project_passes_its_own_check` runs every module under the built project's `scripts/tests/` that imports `check_d_case` (found by reading the files) as `scripts.tests.<module>` from the top and asserts exit 0.
 
-### A check step numbers lines through `check_step.numbered_lines`, never `splitlines()`
+### A check step numbers lines through `check_step.numbered_lines`, never `splitlines()` or `split("\n")`
 - **Why:** `str.splitlines()` also ends a line at a form feed, a lone `\r`, `\x0b`, `\x1c`–`\x1e`, `\x85`, U+2028 and U+2029, so after one of them every finding named a line past the one `git grep -n` and an editor show, and `59-test-copies` quoted the wrong line beside a right number (#115). `numbered_lines` numbers lines as git does, splitting only on `\n`; the `\r` of a `\r\n` is dropped from the text (git keeps it).
-- **Origin:** claude-starter spec #104 (#115); spec #116 (#125).
-- **Enforced:** code `scripts/lib/check_step.py` `numbered_lines`, tested in `scripts/tests/test_check_step.py` (`NumberedLines`: literal numbers for each of those characters, `\r\n` and a missing final newline); its users `check.d/25-glossary-avoid` (full mode), `check.d/26-doc-pointers` (`prose()`) and the typescript overlay's `check.d/59-test-copies` each have a test with a form feed above the finding (`test_glossary_avoid.py`, `test_doc_pointers.py`, `test_pnpm_checks.py`); enforced by `85-script-idioms`, which fails a `.splitlines()` in a managed check step and names `numbered_lines` (test `tests/test_script_idioms.py`; the two reads that number no lines are allowed in `.claude/checks/script-idioms.json`).
+- **Why `split("\n")` too:** a step that splits on `"\n"` and numbers the pieces itself keeps a copy of `numbered_lines` (the `\r` of a `\r\n` stays in its text), which the `.splitlines()` rule didn't catch.
+- **Origin:** claude-starter spec #104 (#115); spec #116 (#125); retro of spec #116, spec #134 (#140).
+- **Enforced:** code `scripts/lib/check_step.py` `numbered_lines`, tested in `scripts/tests/test_check_step.py` (`NumberedLines`: literal numbers for each of those characters, `\r\n` and a missing final newline); its users `check.d/25-glossary-avoid` (full mode), `check.d/26-doc-pointers` (`prose()`) and the typescript overlay's `check.d/59-test-copies` each have a test with a form feed above the finding (`test_glossary_avoid.py`, `test_doc_pointers.py`, `test_pnpm_checks.py`); enforced by `85-script-idioms`, which fails a `.splitlines()`, and a `.split(`, `.rsplit(` or `re.split(` on the string `"\n"`, in a managed check step and names `numbered_lines` (test `tests/test_script_idioms.py`; the forms of the split it doesn't read are in its docstring's numbering rule; the reads and the split that number no lines are allowed in `.claude/checks/script-idioms.json`).
 
 ### Test modules build repos through the shared bases, only the hooks call `workflow.config(`, and only `check_step.added_lines` reads patch text
 - **Why:** Each was found in more than one review round of spec #104: test fixtures that ran their own `git init` and copied what `CheckDCase` and `GitSandbox` already build; a config reader that returned `{}` on any error and hid the real cause (`workflow.config`; `workflow.read_config` raises and names it); and patch parsing that broke under the user's git config (colour, external diff, textconv), which `added_lines` turns off.
@@ -253,10 +259,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #89.
 - **Enforced:** `85-script-idioms` (this repo's step: a git call passing `--porcelain`, `--name-only`, `--name-status`, `ls-files` or `status -s`/`--short` without `-z` fails anywhere under `template/` and `bin/`, a managed step's own text read fails), tested in `tests/test_script_idioms.py`; the helpers' tests in code `scripts/tests/test_check_step.py`, and each caller's non-UTF-8 test.
 
-### A check step exits 0 to pass, 1 on findings, 2 when it can't run, naming the file; never a traceback
-- **Why:** in spec #76 a step ended in a traceback instead of exiting 2 five times (#63, #65, #67, #73, #75), and the contract was written only in docstrings. A traceback reads as a bug in the step, not as the file the user must fix, and an exit of 1 there reads as a finding.
-- **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #90.
-- **Enforced:** `docs/agents/layer-contract.md` (**Exit codes**); each step's tests through `CheckDCase.assertBroken` (exit 2, no `Traceback`, the file named), whose docstring points at the Layer contract; `85-script-idioms` fails a managed step that reads text itself, the commonest source of the traceback.
+### A check step exits 0 to pass, 1 on findings, 2 when it can't run, naming the file; never a traceback. These codes bind check steps only: a script's exits are in its docstring
+- **Why:** in spec #76 a step ended in a traceback instead of exiting 2 five times (#63, #65, #67, #73, #75), and the contract was written only in docstrings. A traceback reads as a bug in the step, not as the file the user must fix, and an exit of 1 there reads as a finding. In spec #116 review read `scripts/ci-run`'s exit 124 (timed out, rerun) against the step contract and flagged it twice: the contract didn't say it binds only steps.
+- **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #90; spec #134 (story 37), from spec #116.
+- **Enforced:** `docs/agents/layer-contract.md` (**Exit codes**, whose last sentence limits the codes to check steps; review reads it, no test does); each step's tests through `CheckDCase.assertBroken` (exit 2, no `Traceback`, the file named), whose docstring points at the Layer contract; `85-script-idioms` fails a managed step that reads text itself, the commonest source of the traceback.
 
 ### A Python check step reads through `check_step`; a missing helper is added there, never written inside the step
 - **Why:** in spec #76, helpers that `check_step` and `CheckDCase` had, or should have had, were rebuilt inside steps: the allow-list whitespace squeeze four times, `git ls-files` three times, and `assertBroken` kept local, each copy found only at review. One public helper in `scripts/lib/check_step.py`, tested once, gives every step the same behaviour, and `CheckDCase` gives every step's tests the same scaffold.
@@ -283,7 +289,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A vendored skill that contradicts our process gets a pointer patch, not a restatement
 - **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
 - **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
-- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`.
+- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`. The rule itself: core `docs/agents/domain.md` › Writing (spec #134, #140), which this repo's `CODING_STANDARDS.md` › Where else standards live points to; doc only.
 
 ### A skill patch's hunks, context lines included, stay off lines another patch of the same skill changes or uses as context
 - **Why:** Patches apply in order, so a hunk whose context overlaps another patch's lines stops applying the moment that patch changes; spec #104's planning had to simulate the patch stack to learn where a new change could go. Listing each patch's `@@` ranges answers it in one command, and extending the patch that owns a region keeps one owner per region.
@@ -324,10 +330,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 6 (the hand-back names the break, step 11). Doc only.
 
-### A test-only option on production code throws on input it cannot honour exactly
-- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
-- **Origin:** over-notes spec #21, ticket #22; claude-starter #21.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._). Doc only.
+### A test-only option on production code throws on input it cannot honour exactly; a timing setting tests shorten has a floor, and a test of timing code injects its intervals and clock
+- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes. In claude-starter spec #116, `CI_RUN_DISPATCH_GRACE=0` dispatched twice, and the suite slept 111 s for 3.5 s of CPU because its tests ran the real intervals.
+- **Origin:** over-notes spec #21, ticket #22; claude-starter #21; retro of claude-starter spec #116 (#121), spec #134 (#140, stories 32 and 33).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); this repo's `CODING_STANDARDS.md` › Tests; enforced by the Standards reviewer. Doc only.
 
 ### A list the page loads is `null` until loaded; `[]` means empty
 - **Why:** over-notes' Category list started as `[]`; a click before it loaded read "no Categories" and cleared the Player's Category (the spec's only High finding).
@@ -339,10 +345,15 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
 - **Enforced:** code `coding-standards` skill, _Writing a rule_ › Interface. Doc only.
 
-### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments
-- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it.
-- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Judgement._; _Audit_ adds it to an existing file). Doc only.
+### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments; an Enforced line names only what fails, and an exit-code or timeout sentence is checked by running that path
+- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it. In claude-starter spec #116 such a sentence was a hard finding on nearly every ticket, so the rule is _Hard._: a lesson claimed enforcement its check lacked, and claims like "exits 124 on a timeout" went untested.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110); retro of claude-starter spec #116, spec #134 (#140, stories 25–27).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Hard._; _Audit_ adds it to an existing file); this repo's `CODING_STANDARDS.md` › Docs (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### A doc that mentions a script's behaviour (exits, file names, conditions) points at its docstring and never restates it
+- **Why:** In claude-starter spec #116 facts about a script's behaviour were written in up to four places, and the copies drifted from the script.
+- **Origin:** retro of claude-starter spec #116 (whole-spec items 7–10); spec #134 (#140, story 28).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Hard._); this repo's `CODING_STANDARDS.md` › Docs (_Hard._); enforced by the Standards reviewer. Doc only.
 
 ### A write whose answer was lost is maybe made: look before saying it failed or writing it again; a test record is named in every failure after the write
 - **Why:** In bean-gpt spec #84 a write whose answer was lost (a timeout, an unreadable reply) was treated as failed or as safe to repeat, in four tickets, two of them High: that duplicates or loses the user's records.
@@ -354,6 +365,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 33).
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); enforced by the Standards reviewer. Doc only.
 
+### A wait retries only a failure that can pass on a second try; any other ends it at once, naming the service's message
+- **Why:** In claude-starter spec #116 a wait retried every failed listing, so a permanent failure (an auth error, an unknown workflow) became an endless "still waiting"; its fix then let a failure through that could pass (regression 2a).
+- **Origin:** retro of claude-starter spec #116, whole-spec item 2 and regression 2a; spec #134 (#138). The model is `scripts/ci-run`'s `can_pass`.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); this repo's `CODING_STANDARDS.md` › Outside services (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### Every `gh` call has a timeout: outside a wait from `workflow.gh_timeout()`, which `STARTER_GH_TIMEOUT` shortens for tests; inside a wait, never more than what is left of its `Deadline`
+- **Why:** In claude-starter spec #116 `gh` calls with no timeout were found in every review round of #121; a silent `gh` hangs the script that waits on it.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#138).
+- **Enforced:** this repo's `85-script-idioms` (tests: `tests/test_script_idioms.py`) fails, under `template/` and `bin/`, a `gh` call whose text has no `timeout` or has `timeout=None`; which calls it reads, and the forms it doesn't, are in its docstring's timeout rule. `STARTER_GH_TIMEOUT`'s floor: the scripts' tests (`test_squash_ticket`, `test_spec_log`, `test_apply_ruleset`, `test_migrate_issues_to_github`).
+
 ### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
 - **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).
@@ -362,7 +383,22 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### claude-starter keeps its own `CODING_STANDARDS.md`, built from the skeleton, with the rules #104's reviews found
 - **Why:** claude-starter had no `CODING_STANDARDS.md`, so its own implementers never saw the skeleton's Tests and Docs rules, and #104's reviews found the same kinds of mistake in more than one round: a caller re-deriving part of a rule's one home, hand-parsers missing forms of a standard format, a setting validated on a path that never used it, a refusal's fix never tested as worded, a shared test base given a class-state option.
 - **Origin:** retro of claude-starter spec #104 (whole-spec review items 1, 3, 7 and 11; the review of #105); claude-starter spec #116 (#124, stories 36 and 37).
-- **Enforced:** this repo's `CODING_STANDARDS.md` (each rule _Judgement._); enforced by the Standards reviewer; `26-doc-pointers` keeps its pointers live.
+- **Enforced:** this repo's `CODING_STANDARDS.md` (each rule _Judgement._ unless marked _Hard._); enforced by the Standards reviewer; `26-doc-pointers` keeps its pointers live.
+
+### A step that hand-parses a format takes its forms from the format's own reference, and reuses a constant another module keeps
+- **Why:** In claude-starter spec #104 and again in spec #116 the list of forms a hand-written parser doesn't read was never complete.
+- **Origin:** retro of claude-starter spec #104 (whole-spec review item 1); retro of spec #116, spec #134 (#140, story 31).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts (the hand-parsed format rule); enforced by the Standards reviewer. Doc only.
+
+### Before writing a helper in a script or test, search `workflow.py`, `check_step.py`, `gitsandbox.py` and `check_d_case.py`; a second copy moves there
+- **Why:** In claude-starter spec #116 shared helpers were rewritten instead of used.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 29).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### A function that starts a process ends it on every path, and bounds its read by that process's exit
+- **Why:** In claude-starter spec #116 `tee` needed three fixes for the lifetime of the process it starts: a child left running held the pipe, so a read bounded by its end of file alone never ended. The rule follows `workflow.tee`: it waits for the process, kills the tree on an error or Ctrl-C, and stops reading at the end of the output or a drain after the exit, whichever comes first.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 34). The model is `workflow.tee`.
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts; enforced by the Standards reviewer. Doc only.
 
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.
@@ -515,7 +551,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### An implementer starts and waits on CI through `scripts/ci-run`, and never polls the harness's task output files
 - **Why:** In claude-starter #107 a `;` chain, which runs each command whatever the one before it did, started CI on a stale commit. Implementers who waited by polling the harness's task output files left orphan loops running. One script that pushes first, refuses to dispatch after a failed push, and bounds its own wait removes both.
 - **Origin:** claude-starter spec #104 retro (spec #116, #121).
-- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); `docs/agents/implementer-brief.md` step 10 (the no-polling sentence: doc only).
+- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
 
 ### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
@@ -589,7 +625,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
 - **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
-- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: full `docs/agents/implementing.md` › Squashing into the spec branch (#127), doc only.
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: code `docs/agents/git-workflow.md` › Waiting on CI (#127; moved there by spec #134, #135), which full `implementing.md` › Squashing into the spec branch points to; doc only.
 
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
@@ -630,6 +666,36 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** In claude-starter spec #104 fixes from a review round were never reviewed for Standards, and the whole-spec review reworked them a second time: a shared test base given a class-state option, and a test fixture that copied the base.
 - **Origin:** retro of claude-starter spec #104 (spec #116, #127).
 - **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+
+### A ticket that starts a process, reads a pipe, waits against a deadline, calls an outside service or writes a cache that lets a later gate skip names its failure paths as criteria
+- **Why:** In claude-starter spec #116 the three tickets that built process and timing code (`tee` in squash-ticket, the green stamp, `scripts/ci-run`) took about five hours and three or four review rounds each, while the prose tickets took about 40 minutes. Every Correctness finding in those rounds was one of a small set of failure paths no ticket had named: a child holding the pipe, a closed reader, Ctrl-C, a deadline, an outside call's failure, a second run, an input the cache key left out.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Each fix-list item states the invariant its fix must keep, and the fixer tests it
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Review before the PR to `main`. Doc only.
+
+### When a ticket's second re-review finds a new bug in its own fixes, the orchestrator asks the user before a third round
+- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+
+### Before a review finding changes a spec decision, check the new rule against every reader of the state it touches
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the green stamp's rule changed in review (#120): some steps read only tracked files and others read the disk, so with an untracked file present a commit could skip a check that would fail. A rule checked only against the finding in hand leaves the next reader to the next round.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
+
+### A Correctness review of process, timing or outside-call code runs its scenarios, on the session's model
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer near the usage gate would miss the bugs that cost the most rounds.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
+
+### A lesson that needs a new script with process or timing behaviour goes in a spec of its own
+- **Why:** In claude-starter spec #116 the prose tickets were done in about 40 minutes, while its three process and timing tickets took about five hours and three or four review rounds each; in one spec, the hard code held up the rules that could land at once.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Retro. Doc only.
 
 ### Before a ticket is squashed, each comment it turned down or deferred is filed as its own issue
 - **Why:** A finding left only on a ticket is lost when the ticket closes: #73's kebab-case rule was declined there and lost when #73 closed, until spec #76's retro filed it again as #87.
@@ -747,9 +813,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** user `new-project` skill step 2; user `CLAUDE.md`.
 
 ### Every wait is bounded: `timeout 580 gh run watch --exit-status`, rerun on 124
-- **Why:** A Bash call caps at 10 minutes.
-- **Origin:** poker-coach `docs/agents/implementer-brief.md`.
-- **Enforced:** code `merge-pr`, full `squash-ticket` (bounded internally); user `CLAUDE.md`.
+- **Why:** A wait with no bound never ends when the watched run hangs. The bound was first set by a 10-minute cap on one Bash call; the harness now moves a call to the background at 180 s instead (next entry), and the bound stays so a stuck wait ends in 124 and a rerun.
+- **Origin:** poker-coach `docs/agents/implementer-brief.md`; reason restated by spec #134 (#135).
+- **Enforced:** code `merge-pr`, full `ci-run` (each bounds its own wait); code `docs/agents/git-workflow.md` › Waiting on CI; user `CLAUDE.md` › Waiting.
+
+### A gate that can take longer than 180 s runs in the background, its output in a file, and the agent acts on the completion notice; a gate it started is never polled
+- **Why:** The rules described a 10-minute foreground Bash cap, but the harness moves a foreground call to the background after 180 s. Around that gap, spec #116's agents wrote 172 polling loops (`until grep`, `pgrep`, `tail --pid`, `sleep` loops), spending tokens and minutes on every pass; one matched its own command line and never ended.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** code `docs/agents/git-workflow.md` › Waiting on CI (the one home; full `implementer-brief.md` steps 9 and 10 point to it); user `CLAUDE.md` › Waiting keeps one sentence. Doc only.
 
 ### Before any wait longer than 5 minutes, the orchestrator says what it is waiting on and when it expects the wait to end
 - **Why:** The user asked three times whether a spec run had stalled. Each time it was in a long, unannounced wait.
@@ -758,7 +829,12 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 
 ### Usage gate: no new work at ≥90% of the five-hour limit
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
-- **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. Doc only.
+- **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. The usage-gate hook denies the `Agent` tool at 90% or more (next entry).
+
+### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% leaves a reminder to report the projected cost before the next batch, and never blocks when it can't read usage
+- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook can only remind: `additionalContext` reaches the agent with the tool's result, after the subagent has started, so the user `CLAUDE.md` › Waiting rule (tell the user the cost from 80%) stays the control there, and the user chose a reminder over an `ask` (#136).
+- **Origin:** retro of spec #116 → spec #134 (claude-starter#136).
+- **Enforced:** the usage-gate hook (`user/hooks/usage-gate`, linked by `user/install`, registered by the user in `~/.claude/settings.json` as `user/README.md` shows), `tests/test_usage_gate.py`.
 
 ### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%; from 80%, tell the user the projected cost first
 - **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.
@@ -769,6 +845,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
 - **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
 - **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+
+### A run paused at the usage gate resumes on its own at the window's reset plus 60 s, from the Spec log
+- **Why:** In spec #116 nothing resumed the run when the five-hour window reset after its pause at the gate, so it sat idle for 1 h 36 m until the user noticed and typed "continue". A background `sleep` until `resets_at` (in the same status file as the used percentage) wakes the agent without polling.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+
+### Before a spec's first batch, the orchestrator adds up its cost and starts only what fits
+- **Why:** Spec #116 started six implementers at 74% usage with no usage read, and its twelve tickets could never fit in the window. The gate checks each start, not whether the whole run fits, so the run stalled halfway.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** full `docs/agents/implementing.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.

@@ -57,8 +57,12 @@ _Avoid_: doc reference, doc link, cross-reference
 ## Work
 
 **Green stamp**:
-The tree id of the tracked tree a passing `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree.
+The tree id of the tracked tree a passing `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree. Its design and the options rejected: ADR 0007.
 _Avoid_: check cache, green marker, pass marker
+
+**Usage gate**:
+The rule that no new subagent or spec run starts once the five-hour usage window is at or past the threshold `~/.claude/CLAUDE.md` › Waiting sets (in `user/CLAUDE.md`), and the user layer's hook `user/hooks/usage-gate` that denies the subagent tool past it; the hook's docstring says how.
+_Avoid_: usage guard, quota gate
 
 **Retro**:
 A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.

@@ -1,8 +1,6 @@
 """Tests for template/core/scripts/update-skills (ADR 0001)."""
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import shutil
@@ -11,6 +9,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "tests"))
+from gitsandbox import load_script  # noqa: E402  (a script with no .py suffix as a module)
 
 STARTER = Path(__file__).resolve().parent.parent
 CORE = STARTER / "template" / "core"
@@ -52,15 +53,6 @@ diff --git a/.agents/skills/demo/docs/b.md b/.agents/skills/demo/docs/b.md
  b
 +Patched b.
 """
-
-
-def load_script():
-    """update-skills as a module (no .py suffix, so through SourceFileLoader)."""
-    loader = importlib.machinery.SourceFileLoader("update_skills", str(SCRIPT))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
 
 
 def run(*args: str, cwd: Path | None = None,
@@ -347,7 +339,7 @@ class ComputedHash(FakeUpstream):
     def test_empty_folder_hashes_to_the_sha256_of_nothing(self) -> None:
         empty = self.tmp / "empty"
         empty.mkdir()
-        self.assertEqual(load_script().skill_folder_hash(empty), HASH_EMPTY)
+        self.assertEqual(load_script(SCRIPT).skill_folder_hash(empty), HASH_EMPTY)
 
 
 class RealTemplate(unittest.TestCase):

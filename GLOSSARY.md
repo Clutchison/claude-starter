@@ -57,7 +57,7 @@ _Avoid_: doc reference, doc link, cross-reference
 ## Work
 
 **Green stamp**:
-The tree id of the tracked tree a passing `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree.
+The tree id of the tracked tree a passing `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree. Its design and the options rejected: ADR 0007.
 _Avoid_: check cache, green marker, pass marker
 
 **Retro**:

@@ -742,6 +742,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** triage of Clutchison/bean-gpt#121, item 1 (claude-starter#146) → spec #151.
 - **Enforced:** full `docs/agents/implementing.md` › Building a ticket. Doc only.
 
+### An implementer sends a decision question to the orchestrator when it arises and goes on with the rest; the orchestrator answers it as it arrives
+- **Why:** An implementer wrote its question into its final report, so the question reached the orchestrator only when the implementer ended. In Clutchison/bean-gpt spec #112 the implementer of Clutchison/bean-gpt#116 stopped on one question and its report never arrived: about 11.5 hours lost. "A fix list waiting on a question to the user starts on the items that don't depend on the answer" is the same habit, applied to the orchestrator's fix list.
+- **Origin:** triage of Clutchison/bean-gpt#121, item 5 (claude-starter#149) → spec #151.
+- **Enforced:** full `docs/agents/implementer-brief.md` › Steps; full `docs/agents/implementing.md` › Building a ticket. Doc only.
+
 ### Post a decision comment and run a merge as separate commands
 - **Why:** Auto mode blocked `gh pr merge` when combined with a comment in one command.
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.

@@ -154,10 +154,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** swantisserie a-1 memory `fresh-worktree-setup.md`.
 - **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
 
-### Run `scripts/check` before the first edit; a red base stops the work
-- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes.
-- **Origin:** `docs/research/long-running-harnesses.md`; spec #54 (claude-starter #56).
-- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (red: report to the orchestrator, don't build). Doc only.
+### Confirm the base is green before the first edit; a red base stops the work
+- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes. On a spec branch, CI's pass on the exact SHA is that test already run (› Tickets and specs, "An implementer's base is green when CI passed on the spec tip's exact SHA").
+- **Origin:** `docs/research/long-running-harnesses.md`; spec #54 (claude-starter #56); claude-starter spec #116 (#127).
+- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (`scripts/check`; a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (CI's pass on the spec tip's exact SHA counts, else `scripts/check`; red: report to the orchestrator, don't build). Doc only.
 
 ### A script sets up every worktree it checks or leaves checked out
 - **Why:** A ticket or PR that adds a dependency left the spec worktree (or, after a merge, the main checkout) on the old install: the squash's `scripts/check` failed on `tsc` from a stale `node_modules`, and `main` was red until someone ran `scripts/setup` by hand.
@@ -299,9 +299,9 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #31 (Clutchison/bean-gpt#40, story 28) → claude-starter#71.
 - **Enforced:** core skill patches 0018 (`code-review`: a given ref is diffed, logged and read with `git show <ref>:<path>`) and 0005 (`implement-spec` step 5); full `docs/agents/implementing.md` › **Review before the PR to `main`** and `spec-workflow.md` step 6 for the whole-spec review; code `check.d/20-skill-patches` proves the patches apply, `check.d/83-self-hosted-in-sync`. That nobody checks out is doc only.
 
-### A prose-only ticket may be reviewed by the orchestrator alone; any other ticket gets the three-axis review
-- **Why:** Spec #76's seven doc-only tickets were reviewed by the orchestrator alone, which no doc allowed. A three-axis review of prose costs a round for little; the bound (every changed file is prose; the diff read against **Writing** in `domain.md` and the rule that a fact has one home) and the whole-spec review as backstop keep it safe.
-- **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94).
+### A prose-only ticket skips only the Standards and Correctness reviewers; it keeps the Spec reviewer with its coverage-map rows
+- **Why:** Spec #76's seven doc-only tickets were reviewed by the orchestrator alone, which no doc allowed, and the rule that followed allowed it: a three-axis review of prose costs a round for little. In claude-starter spec #104 the prose-only tickets so got no Spec reviewer, and the orchestrator's own read of #108 missed a spec gap (a reviewer rule changed without the brief step that produces it) that only the whole-spec review caught. The Spec reviewer, given the ticket's coverage-map rows, is the one a prose ticket can't skip; it also reads the diff against **Writing** in `domain.md` and the rule that a fact has one home.
+- **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94); retro of claude-starter spec #104, #108 (spec #116, #127).
 - **Enforced:** full `docs/agents/implementing.md` › **Squashing into the spec branch**. Doc only.
 
 ### From 80% of the usage window, per-ticket reviews may use a smaller model; the whole-spec review always uses the session's model
@@ -589,7 +589,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
 - **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
-- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to `squash-<PREFIX>-<spec#>-<ticket#>-check.log` (and `-local-green.log` for `--local-green`, through `workflow.tee`) in the temp dir, prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`.
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to `squash-<PREFIX>-<spec#>-<ticket#>-check.log` (and `-local-green.log` for `--local-green`, through `workflow.tee`) in the temp dir, prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: full `docs/agents/implementing.md` › Squashing into the spec branch (#127), doc only.
 
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
@@ -605,6 +605,31 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
 - **Origin:** retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
 - **Enforced:** full `docs/agents/implementer-brief.md` step 8. Doc only.
+
+### A ticket with no predecessor never merges the spec tip; one with a predecessor, or built ahead of its turn, merges it once, when told
+- **Why:** In bean-gpt spec #84 tickets built ahead of their turn merged the spec branch after every squash: #92 merged five times and #91 three, each with a full check and two CI runs. In claude-starter spec #104 implementers with no predecessor merged again each time a sibling landed: #106 merged three times, each followed by a 3-minute check, about 12 minutes on the critical path. `squash-ticket` merges and checks the squashed result anyway, and sends a conflict back.
+- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127).
+- **Enforced:** full `docs/agents/implementing.md` › Starting a spec (the merge rule, its one home); `implementer-brief.md` step 8 and › Squashing into the spec branch (only the implementer whose predecessor landed is told) point there. Doc only.
+
+### An implementer's base is green when CI passed on the spec tip's exact SHA
+- **Why:** In claude-starter spec #104 all seven implementers ran the base check on a SHA that CI had already passed. Any event counts, since on a spec branch CI often runs only as the draft PR's `pull_request` runs; with no passed run on that SHA, `scripts/check` runs as before.
+- **Origin:** retro of claude-starter spec #104 (spec #116, #127).
+- **Enforced:** full `docs/agents/implementer-brief.md` step 4 (`gh run list --commit <sha> --workflow <workflow>`). Doc only.
+
+### Before the hand-back, an implementer checks every sentence it added against its tip and takes each count from a command
+- **Why:** In claude-starter spec #104 all three code tickets had a sentence the tip didn't bear out, in a doc, a docstring or the hand-back: "27 tests" when there were 26, limits said to be "documented" that weren't, a refusal hint that said "on main". Patch 0019 made it a hard review finding, but no implementer step asked for the check, so each was caught only by the reviewer.
+- **Origin:** retro of claude-starter spec #104 (spec #116, #127).
+- **Enforced:** full `docs/agents/implementer-brief.md` step 11 (doc only); the reviewer's side: core skill patch 0019.
+
+### A fix list waiting on a question to the user starts on the items that don't depend on the answer
+- **Why:** In bean-gpt spec #84 the whole-spec fix list waited about 5 hours overnight on one question to the user, though 11 of its 13 items didn't depend on the answer.
+- **Origin:** retro of Clutchison/bean-gpt#84 (claude-starter spec #116, #127).
+- **Enforced:** full `docs/agents/implementing.md` › Review before the PR to `main`. Doc only.
+
+### A fix round that adds a helper, fixture, test base or public option gets the Standards reviewer before the squash
+- **Why:** In claude-starter spec #104 fixes from a review round were never reviewed for Standards, and the whole-spec review reworked them a second time: a shared test base given a class-state option, and a test fixture that copied the base.
+- **Origin:** retro of claude-starter spec #104 (spec #116, #127).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
 
 ### Before a ticket is squashed, each comment it turned down or deferred is filed as its own issue
 - **Why:** A finding left only on a ticket is lost when the ticket closes: #73's kebab-case rule was declined there and lost when #73 closed, until spec #76's retro filed it again as #87.

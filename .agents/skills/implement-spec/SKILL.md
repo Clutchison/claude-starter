@@ -36,7 +36,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
    - calls the Skill tool with `tdd` to build the ticket, sending independent reads, searches and edits as one parallel batch of tool calls;
    - before each commit, checks every new name against the _Avoid_ lists in `GLOSSARY.md`, and records any new domain term there;
    - writes a hand-off note to the notes directory: the files it changed, and the files each ticket it unblocks will edit;
-   - merges the integration branch tip into its own branch before reporting done;
+   - merges the integration branch tip into its own branch only as the merge rule under **Starting a spec** in `docs/agents/implementing.md` says;
    - posts its hand-back as a comment on the ticket, since subagent reports get cleared from your context
 
    Pass `effort: medium` to the implementer of a small ticket (one area of the code, no schema change); other implementers run at their usual effort.

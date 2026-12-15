@@ -672,6 +672,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
+### A ticket that saves state the user relies on names what the user sees when the save fails, as a criterion
+- **Why:** In Clutchison/bean-gpt spec #112, bean-gpt #115 took three fix rounds. One finding was failed-save behaviour no ticket named, so it waited on the user's decision at review time, and its fix needed a Standards re-review of its own.
+- **Origin:** triage of Clutchison/bean-gpt#121, item 4 (claude-starter#148) → spec #151.
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
 ### Each fix-list item states the invariant its fix must keep, and the fixer tests it
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).

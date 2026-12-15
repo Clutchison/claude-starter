@@ -15,6 +15,38 @@
     {
       "value": "return (self.s.git(\"for-each-ref\", \"--format=%(refname) %(objectname)\"), self.s.git(\"for-each-ref\", \"--format=%(refname) %(objectname)\", cwd=self.s.origin), self.s.git(\"worktree\", \"list\", \"--porcelain\"))",
       "reason": "test_squash_ticket compares this snapshot before and after a refusal, never splitting a path out of it; worktree list --porcelain's -z needs git 2.36, as the two entries above say"
+    },
+    {
+      "value": "for line in text.splitlines():",
+      "reason": "25-glossary-avoid's avoided() reads the _Avoid_ lines of GLOSSARY.md and numbers none of them"
+    },
+    {
+      "value": "for line in read_text(root / \"pnpm-workspace.yaml\", name=\"pnpm-workspace.yaml\").splitlines():",
+      "reason": "26-doc-pointers reads the workspace globs from pnpm-workspace.yaml and numbers none of them"
+    },
+    {
+      "value": "subprocess.run([\"git\", \"init\", \"-q\", self.root], check=True)",
+      "reason": "test_pnpm_checks copies each step into a project-shaped repo, which CheckDCase doesn't build (ADR 0005)"
+    },
+    {
+      "value": "self.s.git(\"init\", \"--quiet\", \"-b\", \"main\", cwd=fresh)",
+      "reason": "test_git_guardrails' RootCommit tests the first commit of a brand-new repo, which GitSandbox's seeded repo already has"
+    },
+    {
+      "value": "diff = subprocess.run([\"git\", \"-C\", str(root), \"diff\", \"--no-color\", \"--no-ext-diff\", \"--no-textconv\", \"-U0\", *options], capture_output=True)",
+      "reason": "this is check_step.added_lines itself, the one reader of patch text"
+    },
+    {
+      "value": "before = (self.sb.git(\"diff\", \"--cached\"), self.sb.git(\"status\", \"--porcelain\", \"-z\"))",
+      "reason": "test_check snapshots the index before the green stamp and compares the patch whole afterwards; it parses no patch text, so added_lines has nothing to offer"
+    },
+    {
+      "value": "self.assertEqual(before, (self.sb.git(\"diff\", \"--cached\"), self.sb.git(\"status\", \"--porcelain\", \"-z\")))",
+      "reason": "the same index snapshot as the entry above, taken after the stamp and compared whole"
+    },
+    {
+      "value": "self.sb.git(\"init\", \"--quiet\", \"--initial-branch=main\", str(src))",
+      "reason": "test_check builds a second repo to add as a submodule; GitSandbox builds one repo"
     }
   ]
 }

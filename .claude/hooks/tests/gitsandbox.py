@@ -42,16 +42,31 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   pages of `page_size` (default 30) each, as `--paginate --slurp` does;
   `api -X PATCH .../issues/comments/<id> -F body=@<file>` (or `-f body=<text>`)
   replaces that comment's body and prints it.
-- `runs`: list of {headBranch, headSha, status, conclusion, databaseId, url} for
-  `run list --branch <b>`.
+- `runs`: list of {headBranch, headSha, status, conclusion, databaseId, url,
+  workflowName}, newest first, for `run list --branch <b> [--commit <sha>]
+  [--workflow <w>]` (a run with no `workflowName` matches any `--workflow`). Optional
+  `statuses`: a list popped one per `run list` that lists the run into `status` (the
+  last one stays), to script a wait; `conclusion` reads "" until `status` is
+  "completed", as gh's does. Optional `hidden`: the run is left out of the next n
+  such listings, as a dispatched run that GitHub hasn't listed yet.
+- `on_dispatch`: fields of the run `workflow run <w> --ref <b>` adds at the front of
+  `runs` (default {"status": "queued", "conclusion": ""}; `appear_after` sets
+  `hidden`), on the commit origin's `<b>` points at (`git ls-remote`, from the cwd),
+  numbered 500, 501 and on (the fake keeps the next number in its own `next_run`),
+  with `workflowName` <w> and a url under
+  https://github.com/<repo>/actions/runs/.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
 - `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
   lists (`workflow.triage_labels()`), so the fixture cannot drift from the doc.
+- `unknown_flags`: flags this gh lacks: a call passing one prints gh's
+  "unknown flag: <flag>" and exits 1, as an older gh does.
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
-  `fail_times`: {prefix: n} fails only the next n such calls; `land_then_fail`:
+  `fail_times`: {prefix: n} fails only the next n such calls; `fail_stderr`: what
+  those failures print (default "gh: fake failure"); `land_then_fail`:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
   write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
-  0; `hang`: prefixes that sleep 60s (in a child) first.
+  0; `hang`: prefixes that sleep 60s (in a child) first; `slow`: {prefix: seconds}
+  sleeps that long, then answers.
 
 Any other call (`issue close`, `pr merge`, `api --method POST ...`) succeeds silently;
 assert on it through `gh_calls()`.
@@ -78,7 +93,7 @@ sys.path.insert(0, str(HERE.parent))
 import workflow  # noqa: E402  (the hooks' module: how a script is started on this OS)
 
 FAKE_GH = r'''
-import contextlib, json, os, subprocess, sys
+import contextlib, json, os, subprocess, sys, time
 
 args = sys.argv[1:]
 env = os.environ
@@ -123,6 +138,14 @@ def matches(prefixes):
     return next((p for p in prefixes if args[:len(p.split())] == p.split()), None)
 
 
+unknown = next((a for a in args if a in state.get("unknown_flags", [])), None)
+if unknown:
+    print(f"unknown flag: {unknown}\n\nUsage:  gh {' '.join(args[:2])} [flags]",
+          file=sys.stderr)
+    sys.exit(1)
+slow = matches(list(state.get("slow", {})))
+if slow:
+    time.sleep(state["slow"][slow])
 hit = matches(state.get("hang", []))
 if hit:
     child = subprocess.Popen(["sleep", "60"])
@@ -134,7 +157,7 @@ if once:
     times[once] -= 1
     save()
 if hit or once:
-    print("gh: fake failure", file=sys.stderr)
+    print(state.get("fail_stderr", "gh: fake failure"), file=sys.stderr)
     sys.exit(1)
 if matches(state.get("not_json", [])):
     print("<html>not JSON</html>")
@@ -245,9 +268,47 @@ def comment(n):
     print(url)
 
 
+def list_runs(branch, commit, workflow):
+    listed = []
+    for run in state.get("runs", []):
+        if run.get("headBranch") != branch or commit not in (None, run.get("headSha")) or \
+                workflow not in (None, run.get("workflowName", workflow)):
+            continue
+        if run.get("hidden", 0) > 0:
+            run["hidden"] -= 1
+            continue
+        if run.get("statuses"):
+            run["status"] = run["statuses"].pop(0) if len(run["statuses"]) > 1 \
+                else run["statuses"][0]
+        shown = {k: v for k, v in run.items() if k not in ("statuses", "hidden")}
+        if shown.get("status") != "completed":
+            shown["conclusion"] = ""
+        listed.append(shown)
+    save()
+    print(json.dumps(listed))
+
+
+def dispatch(workflow, ref):
+    out = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{ref}"],
+                         capture_output=True, text=True)
+    if out.returncode != 0 or not out.stdout.split():
+        print(f"could not create workflow dispatch event: no ref {ref}", file=sys.stderr)
+        sys.exit(1)
+    n = state.get("next_run", 500)
+    state["next_run"] = n + 1
+    run = {"status": "queued", "conclusion": "", **state.get("on_dispatch", {})}
+    run["hidden"] = run.pop("appear_after", 0)
+    run.update({"databaseId": n, "headBranch": ref, "headSha": out.stdout.split()[0],
+                "workflowName": workflow,
+                "url": f"https://github.com/{state.get('repo', 'example/repo')}"
+                       f"/actions/runs/{n}"})
+    state.setdefault("runs", []).insert(0, run)
+    save()
+
+
 def find_pr(selector):
     if selector is None:
-        out = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"],
+        out = subprocess.run(["git", "branch", "--show-current"],
                              capture_output=True, text=True)
         selector = out.stdout.strip()
     for pr in state.get("prs", []):
@@ -295,8 +356,9 @@ def main():
         save()
         print(f"https://github.com/{state.get('repo', 'example/repo')}/issues/{n}")
     elif cmd == ["run", "list"]:
-        branch = option("--branch")
-        print(json.dumps([r for r in state.get("runs", []) if r.get("headBranch") == branch]))
+        list_runs(option("--branch"), option("--commit"), option("--workflow"))
+    elif cmd == ["workflow", "run"]:
+        dispatch(positional(2), option("--ref"))
     elif cmd == ["label", "list"]:
         print(json.dumps([{"name": n} for n in state.get("labels", [])]))
     elif cmd == ["repo", "view"]:

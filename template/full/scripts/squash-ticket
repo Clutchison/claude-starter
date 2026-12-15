@@ -21,17 +21,26 @@ or any worktree. In order it:
    .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
    squash doesn't exist locally;
 3. refuses unless the newest run of the project's CI workflow (workflow.ci_workflow(),
-   which `--ci-workflow` prints) on the branch's exact tip passed. A push alone may
-   not start it on a ticket branch, so start one with
-   `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger).
+   which `--ci-workflow` prints) on the branch's exact tip (workflow.runs_on_tip(),
+   which needs gh 2.40.0 or later for `gh run list --commit`) passed. A push alone
+   may not start it on a ticket branch, so `scripts/ci-run` pushes, starts one with
+   `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger)
+   and waits for it.
    With --local-green (GitHub Actions unavailable), it instead runs scripts/setup and
    scripts/check on the tip in a throwaway worktree and posts commit status `check` =
-   success on it;
+   success on it; the check's output is also copied to the check log
+   squash-<PREFIX>-<spec#>-<ticket#>-local-green.log (step 5);
 4. brings the spec branch's worktree up to date with origin (creating it if needed)
    and squashes the branch in as one commit, `<ticket title> (#n)` or
    `Review fixes for spec #n`, keeping the branch's Co-Authored-By trailers;
 5. sets that worktree up (workflow.set_up(): scripts/setup, so dependencies the
-   ticket added are installed) and runs its scripts/check on the result;
+   ticket added are installed) and runs its scripts/check on the result. The check's
+   stdout and stderr stream to this command's stdout and are copied as they come to
+   the check log squash-<PREFIX>-<spec#>-<ticket#>-check.log (`review` for the
+   ticket# with --review) in the system temp directory (tempfile.gettempdir(), so
+   TMPDIR moves it), overwritten by the next run of the same squash. When the check
+   fails, the log's last 40 lines go to stderr and the failure names the log, so the
+   evidence survives however this command's output is piped;
 6. pushes the spec branch;
 7. comments the squash commit's SHA on the ticket and closes it (`--review`: comments
    on the spec, which its PR closes); if either fails it stops, exit 1, keeping the
@@ -51,14 +60,17 @@ changing nothing; it exits 1 when .claude/starter.json can't be read or its
 `ci_workflow` isn't a non-empty string.
 """
 
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
 import workflow  # noqa: E402
+from workflow import say, warn  # noqa: E402
 
 USAGE = ("usage: scripts/squash-ticket [--local-green] <ticket#>\n"
          "       scripts/squash-ticket [--local-green] --review <spec#>\n"
@@ -78,10 +90,6 @@ def run(args, cwd, check=True):
 
 def git(cwd, *args, check=True):
     return run(["git", *args], cwd, check).stdout.strip()
-
-
-def say(line):
-    print(line, flush=True)
 
 
 PRINT_CI_WORKFLOW = "--ci-workflow"
@@ -184,17 +192,14 @@ def require_green(main, branch, tip, workflow_ci):
     rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
               f".claude/starter.json to its file name" if workflow_ci.configured else "")
     try:
-        runs = workflow.gh_json(main, "run", "list", "--branch", branch, "--workflow", ci,
-                                "--json", "databaseId,headSha,status,conclusion,url",
-                                "--limit", "20")
+        on_tip = workflow.runs_on_tip(main, branch, tip, ci)
     except RuntimeError as why:
         raise Refused(f"{why}{rename}") from why
-    on_tip = [r for r in runs if r.get("headSha") == tip]
     if not on_tip:
-        raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: push {branch}, start one "
-                      f"with `gh workflow run {ci} --ref {branch}`, wait for it to "
-                      f"pass, then re-run (or use --local-green if Actions is "
-                      f"unavailable){rename}")
+        raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: run `scripts/ci-run` in "
+                      f"{branch}'s worktree (it pushes, runs `gh workflow run {ci} --ref "
+                      f"{branch}` and waits for it), then re-run once it passes (or use "
+                      f"--local-green if Actions is unavailable){rename}")
     newest = on_tip[0]
     where = newest.get("url") or f"run {newest.get('databaseId')}"
     if newest.get("status") != "completed":
@@ -206,10 +211,65 @@ def require_green(main, branch, tip, workflow_ci):
     say(f"CI passed on {branch}'s tip: {where}")
 
 
-def require_local_green(main, branch, tip):
-    if not workflow.check_locally(str(main), tip, say):
+TAIL = 40
+TAIL_BYTES = 64 * 1024
+# the check logs' kinds: the check on the squashed spec tip, and --local-green's
+CHECK_LOG, LOCAL_GREEN_LOG = "check", "local-green"
+
+
+def check_log(spec_branch, ticket, kind):
+    """Where the check's output is kept: kind is CHECK_LOG or LOCAL_GREEN_LOG."""
+    return Path(tempfile.gettempdir()) / f"squash-{spec_branch}-{ticket or 'review'}-{kind}.log"
+
+
+def clear_log(log, fail):
+    """Remove log left by an earlier run, so it is never this run's evidence; a file
+    that can't be removed (another user's, in a shared temp dir) is fail's refusal."""
+    try:
+        log.unlink(missing_ok=True)
+    except OSError as error:
+        raise fail(f"can't remove the old check log {log} ({error}): remove it, or set "
+                   f"TMPDIR to another folder, and re-run")
+
+
+def evidence(log):
+    """Print the log's last TAIL lines to stderr, read from the end of the file itself
+    and split on \\n only (a bare \\r is a progress frame, not a line); return the
+    failure's suffix naming the log."""
+    try:
+        with open(log, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - TAIL_BYTES))
+            data = f.read()
+    except OSError as error:
+        warn(f"(can't read {log}: {error})")
+    else:
+        lines = data.decode("utf-8", errors="replace").split("\n")
+        if size > TAIL_BYTES:
+            lines = lines[1:]  # it starts mid-line
+        if lines and lines[-1] == "":
+            lines.pop()
+        if lines:
+            warn("\n".join(lines[-TAIL:]))
+    return f"; full output: {log}"
+
+
+def require_local_green(main, branch, tip, log):
+    clear_log(log, Refused)
+    try:
+        passed = workflow.check_locally(str(main), tip, say, log=str(log))
+    except workflow.LogFailed as why:
+        raise Refused(f"{why}; scripts/check was stopped on {branch}'s tip "
+                      f"{tip[:12]}") from why
+    except OSError as error:  # tee() opens no log for a check that never started
+        raise Refused(f"scripts/check could not start on {branch}'s tip {tip[:12]}: "
+                      f"{error}") from error
+    if not passed:
+        # tee() creates the log only for a check that ran: setup failing or no
+        # scripts/check at the tip leave none to name
+        full = evidence(log) if log.exists() else ""
         raise Refused(f"scripts/check failed locally on {branch}'s tip {tip[:12]}: fix it "
-                      f"on {branch} and re-run")
+                      f"on {branch} and re-run{full}")
     why = workflow.post_check_status(str(main), tip, "scripts/check passed locally "
                                                      "(squash-ticket --local-green)")
     if why:
@@ -258,7 +318,8 @@ def squash(local_green, review, n):
         require_clean(source_wt, ignored=True)
     tip = git(main, "rev-parse", source)
     if local_green:
-        require_local_green(main, source, tip)
+        require_local_green(main, source, tip,
+                            check_log(spec_branch, ticket, LOCAL_GREEN_LOG))
     else:
         require_green(main, source, tip, ci)
 
@@ -308,16 +369,20 @@ def squash(local_green, review, n):
     sha = git(spec_wt, "rev-parse", "HEAD")
     say(f"committed {subject!r} on {spec_branch} as {sha}")
 
-    if not workflow.set_up(str(spec_wt), say):
+    if not workflow.set_up(str(spec_wt), say, piped=True):
         raise undo("scripts/setup failed on the squash")
     say(f"running scripts/check in {spec_wt}")
+    log = check_log(spec_branch, ticket, CHECK_LOG)
+    clear_log(log, undo)
     try:
-        checked = subprocess.run(workflow.script(spec_wt / "scripts" / "check"),
-                                 cwd=spec_wt).returncode
+        checked = workflow.tee(workflow.script(spec_wt / "scripts" / "check"), spec_wt,
+                               log)
+    except workflow.LogFailed as why:
+        raise undo(f"{why}, so scripts/check was stopped") from why
     except OSError as error:
-        checked = error
+        raise undo(f"scripts/check could not start on the squash: {error}") from error
     if checked != 0:
-        raise undo(f"scripts/check failed on the squash ({checked})")
+        raise undo(f"scripts/check failed on the squash ({checked}){evidence(log)}")
     pushed = run(["git", "push", "--quiet", "origin", spec_branch], spec_wt, check=False)
     if pushed.returncode != 0:
         raise undo(f"pushing {spec_branch} failed: {pushed.stderr.strip()}")
@@ -347,10 +412,10 @@ def squash(local_green, review, n):
         if deleted.returncode == 0:
             say(f"deleted {source} from origin")
         else:
-            print(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but "
-                  f"deleting {source} from origin failed "
-                  f"({deleted.stderr.strip() or deleted.stdout.strip()}); delete it by "
-                  f"hand: git push origin --delete {source}", file=sys.stderr)
+            warn(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but "
+                 f"deleting {source} from origin failed "
+                 f"({deleted.stderr.strip() or deleted.stdout.strip()}); delete it by "
+                 f"hand: git push origin --delete {source}")
 
     if source_wt and here.resolve().is_relative_to(source_wt.resolve()):
         say(f"you are inside {source_wt}, so it is kept; from elsewhere, remove it with: "
@@ -362,24 +427,24 @@ def squash(local_green, review, n):
             git(main, "branch", "--quiet", "-D", source)
             say(f"removed {source}'s worktree and branch")
         except Refused as why:
-            print(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but removing "
-                  f"{source}'s worktree and branch failed ({why}); remove them by hand: "
-                  f"{remove}", file=sys.stderr)
+            warn(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but removing "
+                 f"{source}'s worktree and branch failed ({why}); remove them by hand: "
+                 f"{remove}")
 
 
 def main(argv):
     workflow.clean_git_env()
     parsed = parse(argv)
     if parsed is None:
-        print(USAGE, file=sys.stderr)
+        warn(USAGE)
         return 2
     try:
         if parsed == PRINT_CI_WORKFLOW:
-            print(workflow.ci_workflow(workflow.read_config(str(Path.cwd()))).name)
+            say(workflow.ci_workflow(workflow.read_config(str(Path.cwd()))).name)
         else:
             squash(*parsed)
     except (Refused, RuntimeError, ValueError) as why:
-        print(f"squash-ticket: {why}", file=sys.stderr)
+        warn(f"squash-ticket: {why}")
         return 1
     return 0
 

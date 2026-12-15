@@ -9,7 +9,16 @@ subprocess started the way this OS can (gitsandbox.command).
 assertFails, assertPasses and assertBroken run the step (with `args`, none by
 default) and check its exit (1, 0 and 2); a class may define its own instead.
 Tests of scripts/lib helpers that read git use the same repo, leaving `step`
-unset."""
+unset.
+
+A test module that imports this one puts its own folder on sys.path first, as
+a step puts ../lib on it, so it runs from any working directory: its folder,
+discovery, or `python3 -m unittest scripts.tests.test_x` from the project's
+top (where this folder is not on the path):
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+    from check_d_case import CheckDCase  # noqa: E402
+"""
 import os
 import subprocess
 import sys
@@ -72,7 +81,7 @@ class CheckDCase:
 
     def assertBroken(self, *where, args=()):
         """The step can't run (the exit-code rule: **Exit codes** in the
-        Starter's CLAUDE.md › Layer contract), with no traceback, naming each
+        Starter's docs/agents/layer-contract.md), with no traceback, naming each
         of `where` (the settings file, say)."""
         out = self.run_step(*args)
         self.assertEqual(out.returncode, 2, out.stderr)

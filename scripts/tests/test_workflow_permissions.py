@@ -2,10 +2,13 @@
 write scope sets top-level `permissions: {}` and `persist-credentials: false` on every
 actions/checkout; a workflow that only reads is left alone."""
 import shutil
+import sys
 import textwrap
 import unittest
+from pathlib import Path
 
-from check_d_case import CheckDCase
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase  # noqa: E402
 
 # The shape the rule asks for (issue #38): no top-level scope, a read-only build job
 # whose checkout drops its token, and a publish job that alone may write.

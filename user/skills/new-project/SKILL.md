@@ -4,7 +4,7 @@ description: Create a new project from claude-starter, asking what kind of proje
 disable-model-invocation: true
 ---
 
-Build a project from `~/code/claude-starter` with its `bin/starter` tool. The layer contract and every flag: `~/code/claude-starter/CLAUDE.md` and `bin/starter --help`.
+Build a project from `~/code/claude-starter` with its `bin/starter` tool. The layer contract and every flag: `~/code/claude-starter/docs/agents/layer-contract.md` and `bin/starter --help`.
 
 1. **Ask**, in one AskUserQuestion round, with a recommendation each:
    - **Name** and **directory** (default `~/code/<name>`; it must be empty or absent).

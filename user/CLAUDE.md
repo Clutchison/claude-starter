@@ -5,6 +5,7 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 ## Data and publishing
 
 - Production data is untouchable. Anything that empties, truncates, migrates, seeds or drops data reads its target from its own env var (never the app's `DATABASE_URL`), writes only to a database it created, and refuses a non-local host. When a decision of the user's would put prod data at risk, keep the guard, say so, and propose the safe alternative.
+- A development run of an app that talks to the user's real accounts (calendar, mail, payments) uses a fake and its own data folder by default, reaching the real account only from the packaged or production build.
 - Writes through a connector to the user's own accounts (calendar, drive, mail) go to a named sandbox where one exists, and each write is confirmed with the user first.
 - A new project that ingests third-party content starts with a feasibility check on one real sample: can the content be fetched, and do the site's terms allow it? Scaffold only after that answer.
 - A fresh worktree gets its env from the project's setup: a local-only one (local database and services), never a copy of the main checkout's env file, which can point at production.
@@ -17,12 +18,15 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 
 - Results that must outlive the session go somewhere durable (a ticket comment, a committed file). Subagent reports and scratchpad files get cleared.
 - Before handing the user a step, run its read-only commands yourself and give them only what needs their hands.
+- Every line for the user about another repo, a file or their setup is checked with a read-only command before it reaches them. A reviewer's claim is a lead, not a fact.
+- A step for the user that would write over a file they already have writes to a new path; the old file goes only once the new one is proven.
+- Before handing the user a step that needs a secret, say where that secret's copies live.
 - Settings files: agents cannot write `.claude/settings.json`; hand the user the exact JSON. After any settings edit, confirm the file still parses.
 
 ## Waiting
 
 - A Bash call caps at 10 minutes, so every wait is bounded and repeated: `timeout 580 gh run watch <id> --exit-status`, rerun on exit 124.
-- Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish. A spec run of four tickets costs about 10% of the window; from 80%, tell the user the projected cost before starting it.
+- Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish. Start an implementer only while the used percentage plus 10 stays under 90. Measured costs: a small ticket with its reviews about 2–4% of the window, a large one about 12–15%; the whole-spec review and fix about 10–15%; a retro about 5%. From 80%, tell the user the projected cost before starting a spec run.
 
 ## This machine
 

@@ -56,6 +56,10 @@ _Avoid_: doc reference, doc link, cross-reference
 
 ## Work
 
+**Green stamp**:
+The tree id of the tracked tree a passing `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree.
+_Avoid_: check cache, green marker, pass marker
+
 **Retro**:
 A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.
 _Avoid_: review meeting, post-mortem
@@ -67,3 +71,7 @@ _Avoid_: feature branch, epic branch
 **Spec log**:
 The one comment on a spec issue that the orchestrator keeps current: where the spec stands and what to do next, read first by any session that resumes the spec.
 _Avoid_: progress file, status comment, run log
+
+**Check log**:
+The file in the temp dir where `scripts/squash-ticket` keeps the full output of the `scripts/check` it runs (its name: `squash-ticket`'s docstring), named in its failure. A file on one machine, overwritten by the next run of the same squash; not the **Spec log**, which is a comment on the spec issue.
+_Avoid_: squash log, output log

@@ -29,7 +29,7 @@ main
    git worktree add --no-track -b <PREFIX>-<ticket> .claude/worktrees/<PREFIX>-<ticket> origin/<PREFIX>-<spec>
    ```
 
-   `--no-track` leaves the branch without an upstream; the implementer sets its own on first push. A fresh implementer subagent per ticket follows [`implementer-brief.md`](implementer-brief.md): it builds, merges the spec tip in, gets green, pushes and waits for the push's CI run, and posts its hand-back. The ticket gets no PR.
+   `--no-track` leaves the branch without an upstream; the implementer sets its own on first push. A fresh implementer subagent per ticket follows [`implementer-brief.md`](implementer-brief.md): it builds, merges the spec tip in only as the merge rule under **Starting a spec** in `implementing.md` says, gets green, pushes and waits for the push's CI run, and posts its hand-back. The ticket gets no PR.
 5. **Squash each ticket in**, as the orchestrator, from the main checkout: `scripts/squash-ticket <ticket>`. It refuses unless CI's newest run on the ticket branch's exact tip is a finished pass, squashes the branch into the spec branch as one commit, runs `scripts/setup` then `scripts/check` in the spec worktree, pushes, comments the squash on the ticket and closes it. Read the hand-back first (**Squashing into the spec branch** in `implementing.md`). Update the Spec log after each squash. Each squash can open new frontier tickets: back to step 4.
 6. **Review** once every ticket is in, by ref from the main checkout, then squash the fixes in with `scripts/squash-ticket --review <spec>`: **Review before the PR to `main`** in `implementing.md`.
 7. **PR.** Write the review summary into the PR body, mark it ready, and wait for its CI. Merge only as **Branch rules** say: when the user says so, through `scripts/merge-pr <PR>`.
@@ -45,7 +45,7 @@ The orchestrator keeps where the spec stands in one comment on the spec issue, i
 
 ## Keeping branches current
 
-Merge `main` into the spec branch, and the spec tip into a ticket branch, when they fall behind (never rebase: **Branch rules**). A ticket branch merges the tip once, after its predecessor lands, not each time the tip moves (**Starting a spec** in `implementing.md`).
+Merge `main` into the spec branch when it falls behind (never rebase: **Branch rules**). A ticket branch merges the spec tip only as the merge rule under **Starting a spec** in `implementing.md` says, not each time the tip moves.
 
 ## Fixes after a squash
 

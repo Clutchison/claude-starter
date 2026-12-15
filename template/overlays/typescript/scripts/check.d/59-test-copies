@@ -66,8 +66,9 @@ import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (allowed, fail_settings, git_top, read_settings,  # noqa: E402
-                        read_json_object, read_text, squeeze, tracked)
+from check_step import (allowed, fail_settings, git_top, numbered_lines,  # noqa: E402
+                        read_json_object, read_settings, read_text, squeeze,
+                        tracked)
 from ts_scan import (TEST_FILE, blank, blank_comments, call_end,  # noqa: E402
                      code_only, test_call)
 
@@ -188,11 +189,11 @@ def test_file_imports(paths, texts):
         text = blank_comments(texts[path])
         # Where a match starts in a string, code_only has blanked it: not an import.
         code = code_only(texts[path])
+        lines = dict(numbered_lines(texts[path]))
         for m in MODULE.finditer(text):
             if code[m.start()] != " " and TEST_MODULE.search(m.group(2)):
                 number = text.count("\n", 0, m.start()) + 1
-                line = texts[path].splitlines()[number - 1].strip()
-                hits.append(f"{path}:{number}: {line}")
+                hits.append(f"{path}:{number}: {lines[number].strip()}")
     return hits
 
 

@@ -6,7 +6,9 @@ worktree) and ticket branch XX-21 cut from it with two pushed commits, in its
 worktree. The fake gh says #21's parent is #17."""
 import json
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +18,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox  # noqa: E402
+from gitsandbox import GitSandbox, command  # noqa: E402
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
 TRAILER = "Co-Authored-By: Claude <noreply@example.com>"
@@ -54,7 +56,7 @@ class SquashTicket(unittest.TestCase):
 
     def squash(self, *args, cwd=None):
         return self.s.run([self.s.repo / "scripts" / "squash-ticket", *args],
-                          cwd=cwd or self.s.repo)
+                          cwd=cwd or self.s.repo, env={"TMPDIR": str(self.s.root)})
 
     def origin_tip(self, branch):
         return self.s.git("rev-parse", branch, cwd=self.s.origin)
@@ -117,7 +119,7 @@ class Happy(SquashTicket):
         """#8: --local-green stands in for CI, so the CI-only steps run too."""
         self.s.set_gh(runs=[])
         out = self.s.run([self.s.repo / "scripts" / "squash-ticket", "--local-green", "21"],
-                         env={"CI": ""})
+                         env={"CI": "", "TMPDIR": str(self.s.root)})
         self.assertEqual(out.returncode, 0, out.stderr)
         local = out.stdout.split("posted status")[0]
         self.assertIn("checking with CI=[1]", local)
@@ -129,7 +131,7 @@ class Refusals(SquashTicket):
         for conclusion, sha, status, words in (
                 ("failure", None, "completed", ("ended 'failure'",)),
                 ("", None, "in_progress", ("still running",)),
-                ("success", "0" * 40, "completed", ("no CI run", "gh workflow run"))):
+                ("success", "0" * 40, "completed", ("no CI run", "scripts/ci-run"))):
             with self.subTest(conclusion=conclusion, status=status):
                 self.ci(conclusion, sha, status)
                 before = self.state()
@@ -198,6 +200,164 @@ class Refusals(SquashTicket):
         self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
         self.ci("success")
         self.refused(self.squash("21"), "conflicts in a b.md;")
+
+
+# 20000 numbered lines (over 64 KiB), then a marker on stderr, then exit 1: more than
+# the 40 lines a failure prints, so the printed tail and the full log differ.
+LOUD_CHECK = ("#!/bin/sh\ni=1\nwhile [ $i -le 20000 ]; do echo \"line $i\"; i=$((i+1)); done\n"
+              "echo MARKER-119 >&2\nexit 1\n")
+# An error line, then 100 progress frames joined by bare \r on one line, then a marker.
+PROGRESS_CHECK = ("#!/bin/sh\nprintf 'ERROR-START\\n'\ni=0\n"
+                  "while [ $i -lt 100 ]; do printf '\\rframe %s' $i; i=$((i+1)); done\n"
+                  "printf '\\nMARKER-119\\n'\nexit 1\n")
+
+
+class CheckLog(SquashTicket):
+    """#119: a failed squash keeps scripts/check's output in a log file under the temp
+    dir and names it, however the caller pipes squash-ticket's own output."""
+
+    def loud_check_on(self, wt, branch, text=LOUD_CHECK):
+        (wt / "scripts" / "check").write_text(text)
+        self.s.commit("loud check", cwd=wt)
+        self.s.git("push", "--quiet", "origin", branch, cwd=wt)
+
+    def log(self, name):
+        return self.s.root / name
+
+    def failure_line(self, out):
+        return next(line for line in out.stderr.splitlines()
+                    if line.startswith("squash-ticket: "))
+
+    def test_a_failing_check_on_the_squash_names_a_log_holding_its_output(self):
+        self.loud_check_on(self.spec_wt, "XX-17")
+        out = self.squash("21")
+        self.refused(out, "scripts/check failed on the squash")
+        log = self.log("squash-XX-17-21-check.log")
+        self.assertIn(f"; full output: {log}", self.failure_line(out))
+        self.assertIn("MARKER-119", log.read_text())
+        self.assertIn("line 1\n", log.read_text())
+
+    def test_a_caller_that_cuts_the_output_still_leaves_the_full_log(self):
+        """As #84 and #104 ran it: through `| tail`."""
+        self.loud_check_on(self.spec_wt, "XX-17")
+        argv = shlex.join(command([self.s.repo / "scripts" / "squash-ticket", "21"]))
+        out = self.s.run(["sh", "-c", f"{argv} 2>&1 | tail -n 1"],
+                         env={"TMPDIR": str(self.s.root)})
+        self.assertNotIn("MARKER-119", out.stdout)
+        text = self.log("squash-XX-17-21-check.log").read_text()
+        self.assertIn("line 1\n", text)
+        self.assertIn("MARKER-119", text)
+
+    def test_stderr_before_the_failure_line_is_the_logs_last_40_lines(self):
+        self.loud_check_on(self.spec_wt, "XX-17")
+        out = self.squash("21")
+        lines = out.stderr.splitlines()
+        before = lines[:lines.index(self.failure_line(out))]
+        log = self.log("squash-XX-17-21-check.log").read_text().splitlines()
+        self.assertGreater(len(log), 40)
+        self.assertEqual(before, log[-40:])
+        self.assertEqual(before[-1], "MARKER-119")
+
+    def test_bare_carriage_returns_do_not_push_the_error_out_of_the_tail(self):
+        """#119 review, 5: the tail splits on \\n only, so progress frames count as one."""
+        self.loud_check_on(self.spec_wt, "XX-17", PROGRESS_CHECK)
+        out = self.squash("21")
+        self.refused(out, "scripts/check failed on the squash")
+        self.assertIn("ERROR-START", out.stderr)
+        self.assertIn("MARKER-119", out.stderr)
+
+    def test_a_check_that_cannot_start_names_no_log(self):
+        """#119 review, 4: an earlier run's log is never this failure's evidence."""
+        stale = self.log("squash-XX-17-21-check.log")
+        stale.write_text("stale evidence from an earlier run\n")
+        (self.spec_wt / "scripts" / "check").chmod(0o644)
+        self.s.commit("unrunnable check", cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        base = self.origin_tip("XX-17")
+        out = self.squash("21")
+        self.refused(out, "scripts/check could not start", "reset to")
+        self.assertNotIn("full output", out.stderr)
+        self.assertNotIn("stale evidence", out.stderr)
+        self.assertEqual(self.origin_tip("XX-17"), base)
+
+    def test_a_local_green_check_that_cannot_start_is_refused_naming_no_log(self):
+        """#119 re-review, 1: the twin of the squash's "could not start"."""
+        (self.ticket_wt / "scripts" / "check").chmod(0o644)
+        self.tip = self.s.commit("unrunnable check", cwd=self.ticket_wt)
+        out = self.squash("--local-green", "21")
+        self.refused(out, "scripts/check could not start")
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertNotIn("full output", out.stderr)
+
+    def test_an_old_log_that_cannot_be_removed_is_refused_naming_it(self):
+        """#119 review, 3: a fixed-name file someone else owns in a shared temp dir."""
+        for args, name in ((("21",), "squash-XX-17-21-check.log"),
+                           (("--local-green", "21"), "squash-XX-17-21-local-green.log")):
+            with self.subTest(args=args):
+                log = self.log(name)
+                log.mkdir()
+                (log / "theirs").write_text("x\n")
+                base = self.origin_tip("XX-17")
+                out = self.squash(*args)
+                self.refused(out, str(log))
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertEqual(self.origin_tip("XX-17"), base)
+
+    def test_a_caller_that_stops_reading_still_gets_the_squash_finished(self):
+        """#119 review, 2: stdout's reader is gone before the first line (`| head`);
+        squash-ticket still pushes, comments, closes and cleans up, without a traceback.
+        GitSandbox.run always captures, so this hands the process a pipe with no reader."""
+        before = self.origin_tip("XX-17")
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            out = subprocess.run(command([self.s.repo / "scripts" / "squash-ticket", "21"]),
+                                 cwd=self.s.repo, stdout=write, stderr=subprocess.PIPE,
+                                 env={**self.s.env, "TMPDIR": str(self.s.root)}, text=True,
+                                 timeout=60)
+        finally:
+            os.close(write)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        tip = self.origin_tip("XX-17")
+        self.assertNotEqual(tip, before)
+        self.assertEqual(self.writes(), [
+            ["issue", "comment", "21", "--body", f"Squashed into XX-17 as {tip}."],
+            ["issue", "close", "21", "--reason", "completed"]])
+        self.assertFalse(self.ticket_wt.exists())
+
+    def test_review_names_a_log_for_the_review(self):
+        self.loud_check_on(self.spec_wt, "XX-17")
+        self.review_worktree()
+        out = self.squash("--review", "17")
+        self.refused(out, "scripts/check failed on the squash")
+        log = self.log("squash-XX-17-review-check.log")
+        self.assertIn(f"; full output: {log}", self.failure_line(out))
+        self.assertIn("MARKER-119", log.read_text())
+
+    def test_local_green_names_a_log_holding_the_checks_output(self):
+        self.loud_check_on(self.ticket_wt, "XX-21")
+        out = self.squash("--local-green", "21")
+        self.refused(out, "failed locally")
+        log = self.log("squash-XX-17-21-local-green.log")
+        self.assertIn(f"; full output: {log}", self.failure_line(out))
+        self.assertIn("MARKER-119", log.read_text())
+        lines = out.stderr.splitlines()
+        self.assertEqual(lines[:lines.index(self.failure_line(out))],
+                         log.read_text().splitlines()[-40:])
+
+    def test_a_local_green_setup_failure_names_no_log(self):
+        stale = self.log("squash-XX-17-21-local-green.log")
+        stale.write_text("stale evidence from an earlier run\n")
+        setup = self.ticket_wt / "scripts" / "setup"
+        setup.write_text("#!/bin/sh\necho setup broke\nexit 1\n")
+        setup.chmod(0o755)
+        self.s.commit("break setup", cwd=self.ticket_wt)
+        out = self.squash("--local-green", "21")
+        self.refused(out, "failed locally")
+        self.assertNotIn("full output", out.stderr)
+        self.assertNotIn("stale evidence", out.stderr)
+        self.assertNotIn(str(stale), out.stderr)
 
 
 class CiWorkflow(SquashTicket):
@@ -387,7 +547,8 @@ class Setup(unittest.TestCase):
                         "status": "completed", "conclusion": "success"}])
 
     def squash(self):
-        return self.s.run([self.s.repo / "scripts" / "squash-ticket", "21"])
+        return self.s.run([self.s.repo / "scripts" / "squash-ticket", "21"],
+                          env={"TMPDIR": str(self.s.root)})
 
     def test_a_ticket_that_adds_a_dependency_squashes(self):
         out = self.squash()
@@ -395,6 +556,44 @@ class Setup(unittest.TestCase):
         self.assertIn(f"setup ran in {self.spec_wt}", out.stdout)
         self.assertLess(out.stdout.index("setup ran"), out.stdout.index("checking"))
         self.assertEqual((self.spec_wt / ".installed").read_text(), "a 1\nb 2\n")
+        self.assertEqual(self.s.git("show", "origin/XX-17:deps.txt"), "a 1\nb 2")
+
+    def test_a_reader_that_leaves_while_setup_runs_does_not_stop_it(self):
+        """#119 re-review, 2: `| head -n N` whose last line is setup's first. setup
+        prints a line, waits for the file go, prints again: its output passes through
+        squash-ticket, so the second line is dropped, not a SIGPIPE that kills setup."""
+        go = self.s.root / "go"
+        setup = self.spec_wt / "scripts" / "setup"
+        setup.write_text(SETUP.replace(
+            "#!/bin/sh\n", f"#!/bin/sh\necho setup line 1\n"
+                           f"while [ ! -e '{go}' ]; do sleep 0.05; done\n"
+                           f"echo setup line 2\n", 1))
+        self.s.commit("chatty setup", cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.s.git("merge", "--quiet", "XX-17", cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.s.set_gh(runs=[{"headBranch": "XX-21", "headSha": self.tip,
+                             "status": "completed", "conclusion": "success"}])
+        proc = subprocess.Popen(command([self.s.repo / "scripts" / "squash-ticket", "21"]),
+                                cwd=self.s.repo, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,
+                                env={**self.s.env, "TMPDIR": str(self.s.root)})
+        try:
+            for line in proc.stdout:
+                if line.startswith(b"setup line 1"):
+                    break
+            proc.stdout.close()  # the reader leaves mid-setup
+            go.touch()
+            err = proc.stderr.read().decode()
+            self.assertEqual(proc.wait(timeout=60), 0, err)
+        finally:
+            go.touch()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stderr.close()
+        self.assertNotIn("Traceback", err)
         self.assertEqual(self.s.git("show", "origin/XX-17:deps.txt"), "a 1\nb 2")
 
     def test_a_failing_setup_resets_and_pushes_nothing(self):

@@ -1,4 +1,16 @@
 #!/bin/sh
 # Runs the green check before every commit. Enable once per clone:
 #   git config core.hooksPath .githooks
+#
+# Skips the check when the tree being committed is exactly the tracked tree
+# scripts/check last passed on in this worktree: its green stamp, $(git rev-parse
+# --git-path starter-check-green). The tree comes from the index git hands this hook
+# (GIT_INDEX_FILE: a partial or `--only` commit's own index), never .git/index, so an
+# edit, a newly staged file or a partly staged commit gives another tree id and runs
+# the check.
+stamp=$(git rev-parse --git-path starter-check-green) || exit 1
+if [ -f "$stamp" ] && tree=$(git write-tree 2>/dev/null) && [ "$tree" = "$(cat "$stamp")" ]; then
+	echo "pre-commit: scripts/check passed on this exact tree; skipping"
+	exit 0
+fi
 exec "$(git rev-parse --show-toplevel)/scripts/check"

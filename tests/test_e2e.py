@@ -3,6 +3,7 @@
 Overlays are left out here because their setup installs packages from the network;
 run an overlay build by hand when an overlay changes (see CLAUDE.md, Working here).
 """
+import ast
 import json
 import os
 import re
@@ -54,6 +55,15 @@ def seed_doc_fixture(proj: Path) -> None:
         (proj / name).write_text(text)
 
 
+def step_defaults(step: Path) -> dict:
+    """A check step's built-in settings: its module-level DEFAULTS literal."""
+    for node in ast.parse(step.read_text()).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None)
+                                             for t in node.targets] == ["DEFAULTS"]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{step} has no DEFAULTS")
+
+
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -98,25 +108,24 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((proj / ".claude/regenerable").is_file())
         manifest = json.loads((proj / ".claude/starter.json").read_text())
         self.assertNotIn(".claude/regenerable", manifest["managed"])
-        # #73: 26-doc-pointers' settings are seeded with its defaults (owned, so not managed);
-        # #107: less "prefixes", so the default reads the project's workspaces
+        # #73: 26-doc-pointers' settings file is seeded (owned, so not managed);
+        # #118: empty, so every default, "prefixes" (#107) among them, stays the step's
         settings = json.loads((proj / ".claude/checks/doc-pointers.json").read_text())
-        self.assertEqual(settings, {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
-                                    "allow": [], "heading_exclude": []})
+        self.assertEqual(settings, {})
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
         self.assertIn("==> 24-action-refs", r.stdout)  # #78
-        # #84: 16-python-style runs, with its owned settings seeded with the default
+        # #84: 16-python-style runs, with its owned settings seeded (#118: empty)
         self.assertIn("==> 16-python-style", r.stdout)
         settings = json.loads((proj / ".claude/checks/python-style.json").read_text())
-        self.assertEqual(settings, {"paths": ["scripts"]})
+        self.assertEqual(settings, {})
         self.assertNotIn(".claude/checks/python-style.json", manifest["managed"])
         # #91: the seeded docs reach both doc-reading steps; each planted failure,
         # in a copy of this one build, names the planted file
         self.assertIn("==> 25-glossary-avoid", r.stdout)
-        # #106: 25-glossary-avoid's settings are seeded with the default, the full mode
+        # #106: 25-glossary-avoid's settings are seeded (#118: empty, so the full mode)
         settings = json.loads((proj / ".claude/checks/glossary-avoid.json").read_text())
-        self.assertEqual(settings, {"declared_since": ""})
+        self.assertEqual(settings, {})
         self.assertNotIn(".claude/checks/glossary-avoid.json", manifest["managed"])
         with self.subTest("a dead path in the ADR fails 26-doc-pointers"):
             copy = self.copy_of(proj)
@@ -133,6 +142,18 @@ class EndToEnd(unittest.TestCase):
             with open(copy / "CODING_STANDARDS.md", "a") as f:
                 f.write("\nThe browser tests are `99-gone`.\n")
             self.assert_step_fails_naming(copy, env, "26-doc-pointers", "CODING_STANDARDS.md")
+        # #117: a test module that imports the shared base runs from the project's top
+        # as scripts.tests.<module>, not only from its own folder or by discovery
+        importers = sorted(p.stem for p in (proj / "scripts/tests").glob("test_*.py")
+                           if re.search(r"^\s*(from|import) check_d_case\b", p.read_text(), re.M))
+        self.assertIn("test_check_step", importers)
+        quiet = {**env, "PYTHONDONTWRITEBYTECODE": "1"}
+        for module in importers:
+            with self.subTest(f"scripts.tests.{module} from the top"):
+                r = subprocess.run([sys.executable, "-m", "unittest", f"scripts.tests.{module}"],
+                                   cwd=proj, capture_output=True, text=True, env=quiet,
+                                   timeout=300)
+                self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-3000:])
 
     def copy_of(self, proj: Path) -> Path:
         """A copy of a built project, its git repo included, to plant a failure in."""
@@ -153,16 +174,40 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.access(proj / "scripts/check.d" / step, os.X_OK), step)
         pkg = json.loads((proj / "package.json").read_text())
         self.assertRegex(pkg.get("packageManager", ""), r"^pnpm@\d+\.\d+\.\d+$")
-        # #65: the test-copies step, jscpd, and its owned settings with the defaults
+        # #65: the test-copies step, jscpd, and its owned settings (#118: empty)
         self.assertTrue(os.access(proj / "scripts/check.d/59-test-copies", os.X_OK))
         self.assertIn("jscpd", pkg["devDependencies"])
         settings = json.loads((proj / ".claude/checks/test-copies.json").read_text())
-        self.assertEqual(settings, {"min_tokens": 22, "allow": []})
+        self.assertEqual(settings, {})
         manifest = json.loads((proj / ".claude/starter.json").read_text())
         self.assertNotIn(".claude/checks/test-copies.json", manifest["managed"])
         self.assertIn("scripts/check.d/59-test-copies", manifest["managed"])
         allow = json.loads((proj / ".claude/settings.json").read_text())["permissions"]["allow"]
         self.assertIn("Bash(pnpm exec jscpd:*)", allow)
+
+    def test_no_seeded_settings_key_freezes_its_steps_default(self):
+        # #118: a seed sets only keys that differ from the step's DEFAULTS, so a
+        # changed default reaches every project whose file doesn't set that key.
+        # One build per layer and overlay that can carry a seed; built only.
+        builds = {"core": [], "code": ["--code"], "full": ["--process", "full"],
+                  "python": ["--overlay", "python"], "typescript": ["--overlay", "typescript"]}
+        code_seeds = {"doc-pointers.json", "glossary-avoid.json", "python-style.json"}
+        found, frozen = {}, []
+        for build, args in builds.items():
+            proj = self.tmp / build
+            self.starter("new", str(proj), "--project", "demo", "--prefix", "DM", *args)
+            found[build] = set()
+            for seed in (proj / ".claude/checks").glob("*.json"):
+                found[build].add(seed.name)
+                step, = (proj / "scripts/check.d").glob(f"[0-9][0-9]-{seed.stem}")
+                defaults = step_defaults(step)
+                for key, value in json.loads(seed.read_text()).items():
+                    if key in defaults and value == defaults[key]:
+                        frozen.append((build, seed.name, key))
+        self.assertEqual(found, {"core": set(), "code": code_seeds, "full": code_seeds,
+                                 "python": code_seeds,
+                                 "typescript": code_seeds | {"test-copies.json"}})
+        self.assertEqual(sorted(frozen), [])
 
     def test_core_only_project_is_docs_and_skills(self):
         proj = self.new()

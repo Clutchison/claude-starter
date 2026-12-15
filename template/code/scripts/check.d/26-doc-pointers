@@ -147,8 +147,8 @@ from urllib.parse import unquote
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from check_step import (allowed, fail_settings, git_top, managed,  # noqa: E402
-                        read_json_object, read_settings, read_text, squeeze,
-                        tracked)
+                        numbered_lines, read_json_object, read_settings,
+                        read_text, squeeze, tracked)
 
 STEP = "doc-pointers"
 DEFAULTS = {"docs": ["CODING_STANDARDS.md", "GLOSSARY.md", "docs/adr/*.md"],
@@ -219,7 +219,7 @@ def prose(text):
     """Each (line number, line) of text outside fenced code blocks, a fence in
     a blockquote included."""
     fence = None
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in numbered_lines(text):
         bare = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
         if fence:
             if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):

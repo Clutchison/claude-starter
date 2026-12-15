@@ -13,12 +13,14 @@ from io import StringIO
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import subprocess  # noqa: E402
 
 from check_d_case import CheckDCase, remove_tree  # noqa: E402  (remove_tree: gitsandbox's)
 from check_step import (added_lines, allowed, git_paths, managed,  # noqa: E402
-                        python_files, read_settings, read_text, squeeze, tracked)
+                        numbered_lines, python_files, read_settings, read_text,
+                        squeeze, tracked)
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -158,6 +160,25 @@ class ReadText(unittest.TestCase):
         with redirect_stderr(err), self.assertRaises(SystemExit):
             read_text(self.root / "latin.md", name="docs/latin.md")
         self.assertTrue(err.getvalue().startswith("docs/latin.md: not UTF-8"), err.getvalue())
+
+
+class NumberedLines(unittest.TestCase):
+    # #115: str.splitlines() also splits on these, so every later line's number
+    # ran past git's (`git grep -n`) and an editor's.
+    def test_only_a_newline_ends_a_line_as_git_numbers_them(self):
+        text = ("form\ffeed\n" "lone\rcr\n" "vt\x0bx\n" "fs\x1cx\n" "gs\x1dx\n"
+                "rs\x1ex\n" "nel\x85x\n" "ls\u2028x\n" "ps\u2029x\n" "seventh\n")
+        self.assertEqual(list(numbered_lines(text)), [
+            (1, "form\ffeed"), (2, "lone\rcr"), (3, "vt\x0bx"), (4, "fs\x1cx"),
+            (5, "gs\x1dx"), (6, "rs\x1ex"), (7, "nel\x85x"), (8, "ls\u2028x"),
+            (9, "ps\u2029x"), (10, "seventh")])
+
+    def test_a_crlf_ending_loses_its_cr_and_a_last_line_needs_no_newline(self):
+        self.assertEqual(list(numbered_lines("one\r\ntwo\r\n\nfour\r")),
+                         [(1, "one"), (2, "two"), (3, ""), (4, "four")])
+
+    def test_no_text_is_no_lines(self):
+        self.assertEqual(list(numbered_lines("")), [])
 
 
 class ModuleDocstring(unittest.TestCase):

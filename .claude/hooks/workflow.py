@@ -1,8 +1,9 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
 Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
-scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it
-encodes are the Branch rules in docs/agents/issue-tracker.md:
+scripts/apply-ruleset, scripts/squash-ticket, scripts/ci-run and scripts/spec-log
+import it from this directory. Rules it encodes are the Branch rules in
+docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -19,11 +20,22 @@ web UI, and scripts/merge-pr runs it once its PR has merged.
 set_up() is the one way a script sets up a worktree it is about to check or leave
 checked out (scripts/setup, as CI runs it before scripts/check).
 
-gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
-gh_json() parses that output as JSON.
+tee() runs a command and copies its output to a log file as it streams, so a caller
+that cuts the script's own output (`| tail`) still finds all of it in the log.
+mute() points a stream whose reader went away (`| head`) at the null device, so a
+script finishes its steps instead of stopping at its next line of output; say() and
+warn() print a script's lines through it (scripts/merge-pr, scripts/squash-ticket,
+scripts/ci-run).
+
+gh_out() runs a gh command and returns its output, raising RuntimeError when it fails
+(GhTimeout, a RuntimeError, when it runs past its timeout); gh_json() parses that
+output as JSON. Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr,
+scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
 from the .claude/starter.json read_config() reads (refusing one it can't read).
+runs_on_tip() lists that workflow's runs on a branch's exact tip, newest first:
+scripts/squash-ticket requires one green, and scripts/ci-run starts and waits on one.
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
 
@@ -39,12 +51,14 @@ since a non-empty .claude/worktrees/ holds real work.
 
 import json
 import os
+import queue
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import NamedTuple, Optional
 
@@ -123,19 +137,45 @@ def git(cwd, *args, timeout=None):
     return run(["git", *args], cwd, timeout)
 
 
-def gh_out(cwd, *args):
+class GhTimeout(RuntimeError):
+    """A gh call stopped at its timeout: it gave no answer, so what it asked for may
+    still have happened."""
+
+
+class Deadline:
+    """A wait's bound, seconds from now."""
+
+    def __init__(self, seconds):
+        self.end = time.monotonic() + seconds
+
+    def left(self):
+        """Seconds until the bound; zero once it has passed, never less."""
+        return max(0.0, self.end - time.monotonic())
+
+    def expired(self):
+        """Whether the bound has passed."""
+        return self.left() == 0
+
+    def sleep(self, seconds):
+        """Sleep seconds, but never past the bound."""
+        time.sleep(min(seconds, self.left()))
+
+
+def gh_out(cwd, *args, timeout=None):
     """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
-    on failure."""
-    code, out, err = run(["gh", *args], cwd, encoding="utf-8")
+    on failure, GhTimeout when it runs past timeout seconds (None: no limit)."""
+    code, out, err = run(["gh", *args], cwd, timeout=timeout, encoding="utf-8")
+    if code is None:
+        raise GhTimeout(f"`gh {' '.join(args)}` stopped at the {timeout:.0f}s deadline")
     if code != 0:
         raise RuntimeError(f"`gh {' '.join(args)}` failed: {err.strip()}")
     return out
 
 
-def gh_json(cwd, *args):
-    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure, and
-    ValueError when the output is not JSON."""
-    return json.loads(gh_out(cwd, *args))
+def gh_json(cwd, *args, timeout=None):
+    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure or at
+    the timeout (gh_out(): GhTimeout), and ValueError when the output is not JSON."""
+    return json.loads(gh_out(cwd, *args, timeout=timeout))
 
 
 def git_out(cwd, *args):
@@ -246,6 +286,34 @@ def ci_workflow(found):
     return CiWorkflow(CI_WORKFLOW, False)
 
 
+GH_RUN_LIST_COMMIT = "2.40.0"  # the first gh with `run list --commit` (cli/cli#8350)
+
+
+class GhTooOld(RuntimeError):
+    """This gh lacks a flag the call needs; trying again can't help."""
+
+
+def runs_on_tip(cwd, branch, sha, ci, timeout=None):
+    """The runs of workflow ci (a file name, ci_workflow()'s) on branch whose headSha
+    is sha, newest first, as gh lists them: {databaseId, headSha, status, conclusion,
+    url}. Right after a dispatch the newest run on the branch can be an older commit's,
+    so a caller keys on the exact tip; gh is asked for that commit's runs (--commit), so
+    newer runs on the branch never push them past --limit (gh GH_RUN_LIST_COMMIT or
+    later; an older gh raises GhTooOld naming it). Raise RuntimeError when gh fails
+    (GhTimeout past timeout seconds), ValueError when it prints no JSON."""
+    try:
+        runs = gh_json(cwd, "run", "list", "--branch", branch, "--commit", sha,
+                       "--workflow", ci, "--json",
+                       "databaseId,headSha,status,conclusion,url", "--limit", "20",
+                       timeout=timeout)
+    except RuntimeError as e:
+        if "unknown flag: --commit" in str(e):
+            raise GhTooOld(f"this gh has no `run list --commit`, which needs gh "
+                               f"{GH_RUN_LIST_COMMIT} or later: upgrade gh") from e
+        raise
+    return [r for r in runs if r.get("headSha") == sha]
+
+
 TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")
 _LABEL_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*$")
 
@@ -278,7 +346,7 @@ class Failed(NamedTuple):
 def look_up(directory, wanted, seconds):
     """{name: gh's JSON answer, or Failed} for each {name: gh argv} in wanted, all run
     at once in directory and sharing one deadline of seconds."""
-    deadline = time.monotonic() + seconds
+    deadline = Deadline(seconds)
     procs = {}
     for name, argv in wanted.items():
         try:
@@ -294,7 +362,7 @@ def look_up(directory, wanted, seconds):
             answers[name] = proc
             continue
         try:
-            out, err = proc.communicate(timeout=max(0, deadline - time.monotonic()))
+            out, err = proc.communicate(timeout=deadline.left())
         except subprocess.TimeoutExpired:
             # kill the whole group: a child of gh holding the pipes would keep us waiting
             kill_tree(proc)
@@ -593,11 +661,7 @@ def catch_up(here, seconds):
     then prune finished <prefix>-* worktrees under .claude/worktrees. The fetch and the
     GitHub lookups share seconds. Returns one line per step: main, then each worktree.
     Never changes a ref other than main and the pruned branches."""
-    started = time.monotonic()
-
-    def left():
-        return max(0.0, seconds - (time.monotonic() - started))
-
+    deadline = Deadline(seconds)
     main = main_checkout(here)
     settings = config(here)
     prefix = settings.get("prefix")
@@ -613,7 +677,7 @@ def catch_up(here, seconds):
     issues = settings.get("tracker") != "local"
     wanted = {(branch, name): argv for _, branch in trees
               for name, argv in lookups(prefix, branch, issues).items()}
-    answers = look_up(main, wanted, left()) if wanted else {}
+    answers = look_up(main, wanted, deadline.left()) if wanted else {}
     for path, branch in trees:
         mine = {name: a for (b, name), a in answers.items() if b == branch}
         try:
@@ -631,16 +695,22 @@ def catch_up(here, seconds):
 
 # --- setting up and checking a worktree --------------------------------------------
 
-def set_up(tree, say=print, env=None):
+def set_up(tree, say=print, env=None, piped=False):
     """Run tree's scripts/setup in tree, as CI does before scripts/check; return
     whether it passed (True when tree has none). Its output goes to this process's.
-    env, when given, replaces this process's environment for it."""
+    env, when given, replaces this process's environment for it. piped: its output
+    passes through this process (tee() with no log), so a reader of this process's
+    stdout that goes away mid-setup (`| head`) mutes it instead of killing setup with
+    SIGPIPE."""
     exe = os.path.join(tree, "scripts", "setup")
     if not os.path.exists(exe):
         return True
     say(f"running scripts/setup in {tree}")
     try:
-        code = subprocess.run(script(exe), cwd=tree, env=env).returncode
+        if piped:
+            code = tee(script(exe), tree, None, env)
+        else:
+            code = subprocess.run(script(exe), cwd=tree, env=env).returncode
     except OSError as e:
         say(f"scripts/setup could not start in {tree}: {one_line(e)}")
         return False
@@ -649,11 +719,159 @@ def set_up(tree, say=print, env=None):
     return code == 0
 
 
-def check_locally(main, sha, say=print):
+class LogFailed(Exception):
+    """tee() could not write its log; the command it ran is stopped."""
+
+
+def mute(stream):
+    """Point stream (sys.stdout or sys.stderr) at the null device: its reader is gone
+    (BrokenPipeError), so later writes, this process's and its children's, go nowhere
+    instead of failing."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, stream.fileno())
+    finally:
+        os.close(null)
+
+
+def say(line):
+    """A line of progress on stdout; once its reader is gone (`| head`), none."""
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        mute(sys.stdout)
+
+
+def warn(text):
+    """text on stderr; once its reader is gone, nowhere."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except BrokenPipeError:
+        mute(sys.stderr)
+
+
+def _echo(chunk):
+    try:
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        mute(sys.stdout)  # the caller stopped reading; the log still gets it all
+
+
+# Seconds tee() waits for more output once its command has exited: a child it left
+# running with the command's stdout (a daemon started with `&`) would hold the pipe open
+# forever. Output already read by then is always kept.
+TEE_DRAIN = 1.0
+
+
+def _pump(pipe, chunks, stop):
+    """Put each chunk read from pipe on chunks until stop is set (later chunks are read
+    and dropped, so a writer never blocks on a full pipe), then None at end of file or
+    on a read error, then close pipe. Runs in tee()'s reader thread, which alone owns
+    pipe."""
+    with pipe:
+        try:
+            for chunk in iter(lambda: os.read(pipe.fileno(), 65536), b""):
+                if not stop.is_set():
+                    chunks.put(chunk)
+        except OSError:
+            pass
+        chunks.put(None)
+
+
+def tee(argv, cwd, log, env=None):
+    """Run argv in cwd and return its exit code. Its stdout and stderr, combined, stream
+    to this process's stdout and, unless log is None, are copied as they come to the
+    file log, truncated first: a caller that cuts this process's output (`| tail`)
+    never cuts the log, and one that stops reading it (`| head`) never stops the
+    command. Reading stops at the end of the output, or TEE_DRAIN seconds after argv
+    exits while a child it left running still holds its stdout: what was read by then
+    is all copied, however slow this process's reader; the child keeps running, and
+    what it writes later goes nowhere. The log is opened only once argv
+    has started, so it exists only for a command that ran. Raises OSError when argv
+    can't start, and LogFailed when the log can't be written, after killing argv and
+    everything it started (so too on any other exception, Ctrl-C included): nothing
+    keeps running in a tree the caller then resets or removes. argv runs in its own
+    session (start_new_session), with stdin from the null device, so a terminal's
+    Ctrl-C reaches it only as kill_tree()'s SIGKILL: its own INT or TERM traps don't
+    run."""
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        mute(sys.stdout)
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    chunks, stop = queue.Queue(), threading.Event()
+    reader = threading.Thread(target=_pump, args=(proc.stdout, chunks, stop), daemon=True)
+    reader.start()
+    try:
+        try:
+            # unbuffered: nothing left to flush on close
+            copy = open(os.devnull if log is None else log, "wb", buffering=0)
+        except OSError as e:
+            raise LogFailed(f"can't write the log {log}: {e}") from e
+        with copy:
+            for chunk in _chunks(proc, chunks, stop):
+                try:
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[copy.write(view):]
+                except OSError as e:
+                    raise LogFailed(f"writing the log {log} failed: {e}") from e
+                _echo(chunk)
+    except BaseException:
+        try:
+            kill_tree(proc)
+        except OSError:
+            pass  # it and everything it started have already exited
+        proc.wait()
+        raise
+    return proc.wait()
+
+
+def _chunks(proc, chunks, stop):
+    """tee()'s output chunks from its reader thread's queue, until end of file. Once
+    proc has exited, waiting for more is bounded by TEE_DRAIN: then stop is set and
+    what is already queued is yielded, never dropped."""
+    until = None
+    while True:
+        if until is None and proc.poll() is not None:
+            until = time.monotonic() + TEE_DRAIN
+        wait = 0.1 if until is None else until - time.monotonic()
+        try:
+            chunk = chunks.get(timeout=wait) if wait > 0 else chunks.get_nowait()
+        except queue.Empty:
+            if wait > 0:
+                continue
+            stop.set()
+            yield from _queued(chunks)
+            return
+        if chunk is None:
+            return
+        yield chunk
+
+
+def _queued(chunks):
+    """The chunks already on the queue, up to end of file."""
+    while True:
+        try:
+            chunk = chunks.get_nowait()
+        except queue.Empty:
+            return
+        if chunk is None:
+            return
+        yield chunk
+
+
+def check_locally(main, sha, say=print, log=None):
     """Set up (set_up()) then run scripts/check on commit sha, in a throwaway worktree;
     return whether both passed. Their output goes to this process's. Both run with
     CI=1, as in CI, so scripts/check runs the CI-only steps (scripts/check.d/ci/) too:
-    a local green stands in for CI's and must not check less."""
+    a local green stands in for CI's and must not check less. With log, a path, the
+    check's output is also copied there (tee()); the file is written only once the
+    check starts, never when setup fails or sha has no scripts/check. With log, setup's
+    output is piped too (set_up(piped=True)), so the caller's stdout may close early."""
     env = {**os.environ, "CI": "1"}
     tmp = tempfile.mkdtemp(prefix="local-green-")
     path = os.path.join(tmp, "tree")
@@ -663,11 +881,15 @@ def check_locally(main, sha, say=print):
         if not os.path.exists(exe):
             say(f"local green: {sha[:12]} has no scripts/check")
             return False
-        if not set_up(path, say, env):  # it says why
+        if not set_up(path, say, env, piped=log is not None):  # it says why
             return False
         say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
             "so its CI-only steps (scripts/check.d/ci/) run too")
-        if subprocess.run(script(exe), cwd=path, env=env).returncode != 0:
+        if log is None:
+            code = subprocess.run(script(exe), cwd=path, env=env).returncode
+        else:
+            code = tee(script(exe), path, log, env)
+        if code != 0:
             say(f"local green: scripts/check failed on {sha[:12]}")
             return False
         return True

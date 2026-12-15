@@ -9,9 +9,10 @@
 update --check builds into a throwaway copy of the root, writes nothing to the root,
 and exits 1 naming each path that update would create, change or remove.
 
-The layer contract lives in claude-starter/CLAUDE.md; this file is its only
-implementation. Managed files are overwritten on every update; owned files
-(from _seed/) are written once and never touched again (ADR 0002).
+The layer contract lives in claude-starter's docs/agents/layer-contract.md;
+this file is its only implementation. Managed files are overwritten on every
+update; owned files (from _seed/) are written once and never touched again
+(ADR 0002).
 """
 from __future__ import annotations
 

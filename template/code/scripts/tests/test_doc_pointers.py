@@ -2,11 +2,13 @@
 names only: the step leaves this file out of its search, but a real name here
 would still read as a pointer."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_d_case import CheckDCase
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase  # noqa: E402
 
 SETTINGS = ".claude/checks/doc-pointers.json"
 
@@ -34,6 +36,12 @@ class DocPointers(DocPointersCase, unittest.TestCase):
         self.write("CODING_STANDARDS.md",
                    "# Standards\n\nSee `src/app/gone.ts` for it.\n")
         self.assertFails("CODING_STANDARDS.md:3:", "src/app/gone.ts")
+
+    # #115: a form feed ends no line for git, so the pointer is on git's line 3.
+    def test_a_dead_path_after_a_form_feed_is_on_the_line_git_numbers(self):
+        self.write("CODING_STANDARDS.md",
+                   "# Standards\n\fPage two.\nSee `src/app/gone.ts` for it.\n")
+        self.assertFails("CODING_STANDARDS.md:3: `src/app/gone.ts`")
 
     def test_a_live_path_or_folder_passes(self):
         self.write("src/app/here.ts", "export const here = 1;\n")

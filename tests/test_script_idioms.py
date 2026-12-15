@@ -1,7 +1,9 @@
 """scripts/check.d/85-script-idioms, run in a throwaway git repo: a managed step
 that reads text itself fails the helper rule, a git call that passes
 --porcelain, --name-only or ls-files without -z fails the -z rule anywhere
-under template/ or bin/, and an allowed line passes."""
+under template/ or bin/, a step's .splitlines(), a test module's git init, a
+workflow.config( outside the hooks and a git call that prints a patch fail
+(#126), and an allowed line passes."""
 import json
 import sys
 import unittest
@@ -14,6 +16,7 @@ STEP = "template/code/scripts/check.d/30-fixture"
 OVERLAY_STEP = "template/overlays/python/scripts/check.d/50-fixture"
 HOOK = "template/code/.claude/hooks/fixture.py"
 BIN = "bin/fixture"
+TEST = "template/code/scripts/tests/test_fixture.py"
 
 
 def script(body):
@@ -124,6 +127,226 @@ class ScriptIdioms(CheckDCase, unittest.TestCase):
         self.write(HOOK, script("out = subprocess.run(['git', 'status', '--porcelain', '.'])"))
         out = self.assertFails(f"{HOOK}:5:")
         self.assertNotIn(BIN, out.stderr)
+
+    def allow(self, value):
+        self.write(".claude/checks/script-idioms.json", json.dumps(
+            {"allow": [{"value": value, "reason": "a fixture's reason"}]}))
+
+    # The numbering rule (#126): a check step numbers lines through numbered_lines.
+    def test_splitlines_in_a_managed_step_fails_naming_numbered_lines(self):
+        for rel in (STEP, OVERLAY_STEP):
+            with self.subTest(rel=rel):
+                self.assertFailsWith(rel, "lines = text.splitlines()",
+                                     ".splitlines()", "check_step.numbered_lines")
+                self.git("rm", "-q", "--cached", rel)
+
+    def test_an_allowed_splitlines_passes(self):
+        self.allow("lines = text.splitlines()")
+        self.write(STEP, script("lines = text.splitlines()"))
+        self.assertPasses()
+
+    def test_splitlines_outside_a_step_passes(self):
+        for rel in ("template/code/scripts/lib/fixture.py", BIN, HOOK):
+            self.write(rel, script("lines = text.splitlines()"))
+        self.assertPasses()
+
+    # The sandbox rule (#126): a test module builds its repo through the shared bases.
+    def test_a_test_module_running_git_init_fails_naming_the_shared_bases(self):
+        for body in ("subprocess.run(['git', 'init', '-q', root])",
+                     'self.s.git("init", "--quiet", cwd=fresh)'):
+            with self.subTest(body=body):
+                self.assertFailsWith(TEST, body, "git init", "CheckDCase", "GitSandbox")
+                self.git("rm", "-q", "--cached", TEST)
+
+    def test_an_allowed_git_init_passes(self):
+        self.allow("subprocess.run(['git', 'init', '-q', root])")
+        self.write(TEST, script("subprocess.run(['git', 'init', '-q', root])"))
+        self.assertPasses()
+
+    def test_git_init_outside_a_test_module_passes(self):
+        for rel in ("template/code/scripts/tests/check_d_case.py",
+                    "template/code/.claude/hooks/tests/gitsandbox.py", BIN):
+            self.write(rel, script("subprocess.run(['git', 'init', '-q', root])"))
+        self.write(TEST, script("name = 'initial'"))
+        self.assertPasses()
+
+    # The config rule (#126): outside the hooks, a missing starter.json raises.
+    def test_workflow_config_outside_the_hooks_fails_naming_read_config(self):
+        for rel in (BIN, STEP, "template/full/scripts/squash-fixture"):
+            with self.subTest(rel=rel):
+                self.assertFailsWith(rel, "settings = workflow.config(root)",
+                                     "workflow.config(", "workflow.read_config")
+                self.git("rm", "-q", "--cached", rel)
+
+    def test_an_allowed_workflow_config_passes(self):
+        self.allow("settings = workflow.config(root)")
+        self.write(BIN, script("settings = workflow.config(root)"))
+        self.assertPasses()
+
+    def test_workflow_config_in_a_hook_passes(self):
+        self.write(HOOK, script("settings = workflow.config(root)"))
+        self.write("template/code/.claude/hooks/tests/test_fixture.py",
+                   script("settings = workflow.config(root)"))
+        self.write(BIN, script("settings = workflow.read_config(root)"))
+        self.assertPasses()
+
+    # The patch rule (#126): patch text is read through check_step.added_lines.
+    def test_a_git_call_that_prints_a_patch_fails_naming_added_lines(self):
+        for body in ("out = subprocess.run(['git', 'diff', 'main'])",
+                     "out = git(root, 'diff', '--cached')",
+                     "out = subprocess.run(['git', 'log', '-p', 'main..'])",
+                     "out = self.s.git('log', '--patch')",
+                     "out = git(root, 'diff', '-U0', 'main')",
+                     "out = git(root, 'log', '--unified=3')",
+                     "out = subprocess.run(['git', 'show', 'HEAD'])",
+                     "out = self.s.git('show', sha, '--format=%H')"):
+            for rel in (BIN, STEP, TEST):
+                with self.subTest(body=body, rel=rel):
+                    self.assertFailsWith(rel, body, "patch", "check_step.added_lines")
+                    self.git("rm", "-q", "--cached", rel)
+
+    def test_an_allowed_patch_read_passes(self):
+        self.allow("out = git(root, 'diff', '-U0', 'main')")
+        self.write(BIN, script("out = git(root, 'diff', '-U0', 'main')"))
+        self.assertPasses()
+
+    def test_git_calls_that_print_no_patch_pass(self):
+        self.write(BIN, script(
+            "a = subprocess.run(['git', 'diff', '--name-only', '-z', 'main'])\n"
+            "b = git(root, 'diff', '--name-status', '-z')\n"
+            "c = subprocess.run(['git', 'diff', '--quiet', '--exit-code'])\n"
+            "d = git(root, 'diff', '--stat')\n"
+            "e = git(root, 'log', '--format=%H %s', 'main..')\n"
+            "f = self.s.git('show', 'HEAD:a.txt')\n"
+            "g = self.s.git('show', f'{rev}:{path}')\n"
+            "h = git(root, 'show', '--no-patch', '--format=%B', sha)\n"
+            "i = git(root, 'show', '-s', sha)\n"
+            "j = subprocess.run(['mkdir', '-p', 'diff'])"))
+        self.assertPasses()
+
+    # Review of #126, 5: every spelling of a splitlines call.
+    def test_splitlines_with_arguments_or_through_str_fails(self):
+        for body in ("lines = text.splitlines(keepends=True)",
+                     "lines = str.splitlines(text)"):
+            with self.subTest(body=body):
+                self.assertFailsWith(STEP, body, ".splitlines()")
+                self.git("rm", "-q", "--cached", STEP)
+
+    # Review of #126, 7: only a git init is the sandbox rule's.
+    def test_an_init_that_is_not_git_s_passes_in_a_test_module(self):
+        self.write(TEST, script("subprocess.run([STARTER, 'init', root])\n"
+                                "name = 'init'"))
+        self.assertPasses()
+
+    def test_a_git_init_after_global_options_fails(self):
+        self.assertFailsWith(TEST, "subprocess.run(['git', '-C', 'x', 'init', '-q'])",
+                             "git init")
+
+    # Review of #126, 4: config imported by name from workflow.
+    def test_config_imported_from_workflow_fails_outside_the_hooks(self):
+        self.assertFailsWith(BIN, "from workflow import config", "workflow.config(")
+        self.git("rm", "-q", "--cached", BIN)
+        self.write(BIN, script("from workflow import main_checkout, config\n"
+                               "settings = config(root)"))
+        out = self.assertFails(f"{BIN}:5:", f"{BIN}:6:", "workflow.read_config")
+        self.git("rm", "-q", "--cached", BIN)
+        self.write(BIN, script("from workflow import read_config\nsettings = read_config(root)"))
+        self.write(HOOK, script("from workflow import config\nsettings = config(root)"))
+        self.assertPasses()
+
+    # Review of #126, 1-3: the patch rule reads the git argv's strings only.
+    def test_a_colon_that_is_not_the_shown_object_still_fails(self):
+        for body in ("out = subprocess.run(['git', 'show', '--pretty=format:%H', rev])",
+                     "subprocess.run(['git', 'show', rev]); print('note: x')"):
+            with self.subTest(body=body):
+                self.assertFailsWith(BIN, body, "check_step.added_lines")
+                self.git("rm", "-q", "--cached", BIN)
+
+    def test_exit_code_or_a_flag_outside_the_argv_does_not_suppress_the_patch(self):
+        for body in ("rc = subprocess.run(['git', 'diff', '--exit-code'])",
+                     "out = subprocess.run(['git', 'diff'], env={'X': '-s'})"):
+            with self.subTest(body=body):
+                self.assertFailsWith(BIN, body, "check_step.added_lines")
+                self.git("rm", "-q", "--cached", BIN)
+
+    def test_stash_show_passes_and_its_p_fails(self):
+        self.write(BIN, script("out = git(root, 'stash', 'show')"))
+        self.assertPasses()
+        self.assertFailsWith(BIN, "out = git(root, 'stash', 'show', '-p')",
+                             "check_step.added_lines")
+
+    def test_a_global_option_s_variable_value_is_not_the_subcommand(self):
+        self.assertFailsWith(BIN, "out = subprocess.run(['git', '-C', str(root), 'diff'])",
+                             "check_step.added_lines")
+        self.git("rm", "-q", "--cached", BIN)
+        self.assertFailsWith(TEST, "subprocess.run(['git', '-C', path, 'init'])", "git init")
+
+    # Review of #126, 8: the forms the four rules don't read (85's docstring).
+    def test_forms_the_rules_do_not_read_pass(self):
+        self.write(BIN, script(
+            "a = _git(root, 'diff')\n"
+            "b = run_git('show', 'HEAD')\n"
+            "g = git_out(main, 'diff')\n"
+            "c = subprocess.run('git diff HEAD', shell=True)\n"
+            "cmd = ['diff', 'HEAD']\n"
+            "d = git(root, *cmd)\n"
+            "e = git(root, 'format-patch', '-1', '--stdout')\n"
+            "import workflow as wf\n"
+            "f = wf.config(root)"))
+        self.write(TEST, script("subprocess.run('git init -q'.split())\n"
+                                "subprocess.run([*inner, 'init', '-q'])"))
+        self.assertPasses()
+
+    # Re-review of #126, 1: every global option that takes a separate value.
+    def test_a_global_option_s_value_is_not_the_subcommand(self):
+        for option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            with self.subTest(option=option):
+                self.assertFailsWith(BIN, f"out = subprocess.run(['git', '{option}', 'v', 'diff'])",
+                                     "check_step.added_lines")
+                self.git("rm", "-q", "--cached", BIN)
+
+    # Re-review of #126, 2: the patch spellings, and -p only where it means patch.
+    def test_each_patch_spelling_fails(self):
+        for command in ("log", "diff-tree", "diff-index", "diff-files"):
+            for spelling in ("-p", "-u", "--patch", "-U0", "--unified=3", "--cc",
+                             "--patch-with-stat", "--patch-with-raw"):
+                with self.subTest(command=command, spelling=spelling):
+                    self.assertFailsWith(
+                        BIN, f"out = subprocess.run(['git', '{command}', '{spelling}'])",
+                        "check_step.added_lines")
+                    self.git("rm", "-q", "--cached", BIN)
+
+    def test_p_and_u_outside_a_patch_command_pass(self):
+        self.write(BIN, script("a = git(root, 'fetch', '-p')\n"
+                               "b = git(root, 'grep', '-p', 'def')\n"
+                               "c = subprocess.run(['git', 'add', '-p'])\n"
+                               "d = git(root, 'stash', '-u')\n"
+                               "e = git(root, 'stash', 'push', '-u')\n"
+                               "f = git(root, 'diff-tree', '-r', '--no-commit-id', sha)"))
+        self.assertPasses()
+
+    def test_raw_and_check_diffs_print_no_patch(self):
+        self.write(BIN, script("a = git(root, 'diff', '--raw')\n"
+                               "b = git(root, 'diff', '--check')\n"
+                               "c = git(root, 'show', '--raw', sha)"))
+        self.assertPasses()
+
+    # Re-review of #126, 3: more forms the rules don't read (85's docstring).
+    def test_a_literal_path_as_a_wrappers_first_argument_passes(self):
+        self.write(BIN, script("out = git('.', 'diff')"))
+        self.assertPasses()
+
+    def test_a_concatenated_argv_passes(self):
+        self.write(BIN, script("out = subprocess.run(['git'] + ['diff'])"))
+        self.assertPasses()
+
+    def test_a_relative_import_of_config_passes(self):
+        self.write(BIN, script("from .workflow import config\nsettings = config(root)"))
+        self.assertPasses()
+
+    def test_splitlines_passed_uncalled_passes(self):
+        self.write(STEP, script("lines = list(map(str.splitlines, texts))"))
+        self.assertPasses()
 
     def test_malformed_settings_exit_2(self):
         self.write(BIN, script("print('ok')"))

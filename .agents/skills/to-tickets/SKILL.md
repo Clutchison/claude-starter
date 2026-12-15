@@ -64,7 +64,7 @@ Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock
 
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 
-Do NOT close or modify any parent issue.
+Do NOT close or modify any parent issue, with one exception: when the project's rules ask for it (**Planning a spec** in `docs/agents/implementing.md`), a slicing decision that changes what the spec says goes into the spec body as "(changed in #n: …)".
 
 <local-ticket-template>
 

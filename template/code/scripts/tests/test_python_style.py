@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_d_case import CheckDCase, remove_tree
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
+from check_d_case import CheckDCase, remove_tree  # noqa: E402
 
 # What the fake uvx does: append its arguments to `calls` as one JSON line,
 # print `output` and exit `code` (from `reply.json`, as ruff reports), or, when

@@ -36,7 +36,6 @@ import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -57,7 +56,7 @@ class StillWaiting(Stop):
 
 
 def say(line):
-    print(f"merge-pr: {line}", flush=True)
+    workflow.say(f"merge-pr: {line}")
 
 
 def read_pr(here, n, timeout=60):
@@ -143,17 +142,16 @@ class Merger:
         interval, limit = self.opts.interval, self.opts.timeout
         say(f"PR #{self.n}: waiting for it to merge, checking every {interval:g}s for up "
             f"to {limit:g}s")
-        deadline = time.monotonic() + limit
+        deadline = workflow.Deadline(limit)
         failed = None
         while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            if deadline.expired():
                 why = (f"PR #{self.n} has not merged within {limit:g}s (--timeout): main "
                        "not fast-forwarded, nothing pruned; run merge-pr again to keep "
                        "waiting")
                 raise StillWaiting(why + (f"; the last read failed: {failed}" if failed else ""))
             try:
-                pr = read_pr(self.here, self.n, timeout=max(1, left))
+                pr = read_pr(self.here, self.n, timeout=max(1, deadline.left()))
                 failed = None
             except Stop as e:
                 failed = str(e)
@@ -172,7 +170,7 @@ class Merger:
                 if status == "BEHIND":
                     pr = self.update(pr)
                     self.local_green(pr.get("headRefOid") or "")
-            time.sleep(max(0, min(interval, deadline - time.monotonic())))
+            deadline.sleep(interval)
 
     def finish(self):
         if self.opts.no_wait:
@@ -218,10 +216,10 @@ def main(argv):
     try:
         return Merger(opts, os.getcwd()).merge()
     except StillWaiting as why:
-        print(f"merge-pr: {why}", file=sys.stderr)
+        workflow.warn(f"merge-pr: {why}")
         return 3
     except (Stop, RuntimeError) as why:
-        print(f"merge-pr: {why}", file=sys.stderr)
+        workflow.warn(f"merge-pr: {why}")
         return 1
 
 

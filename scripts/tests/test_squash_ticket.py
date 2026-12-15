@@ -18,7 +18,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox, command  # noqa: E402
+from gitsandbox import FAST_GH, GhTimedOut, GitSandbox, command  # noqa: E402
 import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
@@ -524,20 +524,10 @@ class Labels(SquashTicket):
 
 # #138: every gh call has a timeout. STARTER_GH_TIMEOUT=1 replaces each bound, so a
 # fake gh that hangs (60 s) is stopped at about 1 s.
-FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
-
-
-class GhTimeouts(SquashTicket):
+class GhTimeouts(GhTimedOut, SquashTicket):
     def setUp(self):
         super().setUp()
         self.install_triage_labels()
-
-    def timed_out(self, out, call):
-        self.assertEqual(out.returncode, 1, out.stderr)
-        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
-        self.assertIn("stopped at the 1s deadline", out.stderr)
-        self.assertNotIn("Traceback", out.stderr)
-        self.assertLess(out.seconds, 30)
 
     def test_each_read_that_times_out_is_refused_changing_nothing(self):
         for prefix in ("issue view", "label list", "pr list", "run list"):
@@ -545,14 +535,14 @@ class GhTimeouts(SquashTicket):
                 self.s.set_gh(hang=[prefix])
                 self.s.clear_gh_calls()
                 before = self.state()
-                out = self.squash("21", env=FAST)
+                out = self.squash("21", env=FAST_GH)
                 self.timed_out(out, prefix)
                 self.assertEqual(self.writes(), [])
                 self.assertEqual(self.state(), before)
 
     def test_a_comment_that_times_out_is_maybe_made_and_nothing_is_closed(self):
         self.s.set_gh(hang=["issue comment"])
-        out = self.squash("21", env=FAST)
+        out = self.squash("21", env=FAST_GH)
         self.timed_out(out, "issue comment 21")
         self.assertIn("may have been made: look at #21", out.stderr)
         self.assertNotIn(["issue", "close", "21", "--reason", "completed"], self.writes())
@@ -565,7 +555,7 @@ class GhTimeouts(SquashTicket):
     @unittest.skipIf(sys.platform == "win32", "pastes the commands into sh")
     def test_a_maybe_made_comment_names_the_pending_close_and_each_command_runs(self):
         self.s.set_gh(land_then_hang={"issue comment": 1})
-        out = self.squash("21", env=FAST)
+        out = self.squash("21", env=FAST_GH)
         self.timed_out(out, "issue comment 21")
         tip = self.origin_tip("XX-17")
         comment = ["gh", "issue", "comment", "21", "--body",
@@ -591,7 +581,7 @@ class GhTimeouts(SquashTicket):
 
     def test_a_close_that_times_out_is_maybe_made(self):
         self.s.set_gh(hang=["issue close"])
-        out = self.squash("21", env=FAST)
+        out = self.squash("21", env=FAST_GH)
         self.timed_out(out, "issue close 21")
         self.assertIn("may have been made: look at #21", out.stderr)
 

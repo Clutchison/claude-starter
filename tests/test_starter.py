@@ -1,7 +1,5 @@
 """bin/starter against a miniature template, so these tests pin the layer contract; and the
 real template's python seed against the managed Python it must exclude from ruff."""
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -12,12 +10,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "tests"))
+from gitsandbox import load_script  # noqa: E402  (a script with no .py suffix as a module)
+
 HERE = Path(__file__).resolve().parent
 STARTER_BIN = HERE.parent / "bin" / "starter"
-loader = importlib.machinery.SourceFileLoader("starter", str(STARTER_BIN))
-spec = importlib.util.spec_from_loader("starter", loader)
-starter = importlib.util.module_from_spec(spec)
-loader.exec_module(starter)
+starter = load_script(STARTER_BIN)
 
 
 def write(p: Path, text: str, mode: int | None = None) -> None:

@@ -4,8 +4,6 @@ file through USAGE_GATE_STATUS_FILE, fixes its clock through USAGE_GATE_NOW, and
 temporary folder, never the real ~/.claude. Expected output follows the PreToolUse contract the
 hook's docstring cites."""
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -16,6 +14,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "tests"))
+from gitsandbox import load_script  # noqa: E402  (a script with no .py suffix as a module)
 
 USER = Path(__file__).resolve().parent.parent / "user"
 HOOK = USER / "hooks" / "usage-gate"
@@ -107,14 +108,15 @@ class UsageGateTest(unittest.TestCase):
         self.assertIn("USAGE_GATE_NOW", out["additionalContext"])
 
     def test_the_messages_follow_the_thresholds(self):
-        hook = load_hook()
+        hook = load_script(HOOK)
         hook.DENY_AT, hook.WARN_AT = 70, 60
         for pct, field, band in ((75, "permissionDecisionReason", "70% or more"),
                                  (65, "additionalContext", "60% or more")):
             with self.subTest(pct=pct):
                 self.write_usage(pct)
                 out = io.StringIO()
-                with patch_env(self.env()), contextlib.redirect_stdout(out), \
+                with mock.patch.dict(os.environ, self.env(), clear=True), \
+                        contextlib.redirect_stdout(out), \
                         mock.patch("sys.stdin", io.StringIO(json.dumps(CALL))):
                     self.assertEqual(hook.main(), 0)
                 self.assertIn(band, json.loads(out.getvalue())["hookSpecificOutput"][field])
@@ -168,28 +170,6 @@ class UsageGateTest(unittest.TestCase):
                     window["resets_at"] = resets_at
                 self.status.write_text(json.dumps({"rate_limits": {"five_hour": window}}))
                 self.assert_unread_usage_allows()
-
-
-def load_hook():
-    """The hook as a module, with no __pycache__ beside it (user/install links every file)."""
-    sys.dont_write_bytecode = True
-    loader = importlib.machinery.SourceFileLoader("usage_gate", str(HOOK))
-    spec = importlib.util.spec_from_loader("usage_gate", loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-@contextlib.contextmanager
-def patch_env(env):
-    saved = dict(os.environ)
-    os.environ.clear()
-    os.environ.update(env)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
 
 
 class InstallTest(unittest.TestCase):

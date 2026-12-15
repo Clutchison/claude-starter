@@ -117,7 +117,7 @@ _Judgement._ A failure that can pass is an HTTP 5xx, a 429 or rate limit, or a n
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name
 
-_Hard._ This covers docs, comments, docstrings and hand-backs. An Enforced line names the test or step that fails, and only for the forms it reads. A sentence about an exit code or a timeout is checked by running that path. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999; Clutchison/claude-starter#116.
+_Hard._ This covers docs, comments, docstrings and hand-backs. A claim that a rule is enforced names the test or step that fails, and only for the forms it reads. A sentence about an exit code or a timeout is checked by running that path. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999; Clutchison/claude-starter#116.
 
 ### A doc that mentions a script's behaviour (exits, file names, conditions) points at its docstring and never restates it
 

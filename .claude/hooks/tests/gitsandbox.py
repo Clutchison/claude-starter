@@ -72,11 +72,25 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 
 Any other call (`issue close`, `pr merge`, `api --method POST ...`) succeeds silently;
 assert on it through `gh_calls()`.
+
+Shared test helpers
+-------------------
+- `FAST_GH`: the env that sets `workflow.GH_TIMEOUT_SETTING` to 1, so a script's every
+  gh call is bounded at about 1 s; a run passes it with `run(..., env=FAST_GH)`.
+- `GhTimedOut`: a mixin whose `timed_out(out, call)` asserts a script stopped at that
+  1 s bound on the gh call `call` (a prefix such as "pr view"): exit 1, the call quoted,
+  no traceback, in under half of `gh_delay`, the fake's delay (60, its `hang`; a test
+  that slows gh with `slow` sets it to that delay).
+- `load_script(path)`: a script with no `.py` suffix loaded as a module, writing no
+  `__pycache__` beside it.
 """
 
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -383,6 +397,37 @@ if fail_after:
     code = 1
 sys.exit(code)
 '''
+
+
+FAST_GH = {workflow.GH_TIMEOUT_SETTING: "1"}
+
+
+class GhTimedOut:
+    """Mixin for a unittest.TestCase that runs a script with env=FAST_GH."""
+
+    gh_delay = 60  # seconds the fake gh stalls: its `hang` sleep, or the test's `slow`
+
+    def timed_out(self, out, call):
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
+        self.assertIn("stopped at the 1s deadline", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertLess(out.seconds, self.gh_delay / 2)
+
+
+def load_script(path):
+    """The script at path (no .py suffix) as a module, named after its file; its main()
+    runs only as a script. It writes no __pycache__ beside the script."""
+    path = Path(path)
+    loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,
+                                                                             loader))
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
 
 
 def command(argv):

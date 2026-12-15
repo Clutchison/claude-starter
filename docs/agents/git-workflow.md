@@ -49,7 +49,7 @@ id=$(gh run list --branch <branch> --limit 1 --json databaseId -q '.[0].database
 timeout 580 gh run watch "$id" --exit-status > <file> 2>&1   # with run_in_background
 ```
 
-While it exits 124 (timed out), run `timeout 580 gh run watch <id> --exit-status` again with the run id the first line printed: each Bash call is a new shell, so `$id` is empty there. Done when it exits 0 and `gh run view "$id" --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: it waits up to 9 minutes and exits 3 while the PR is still open, so rerun it on 3.
+While it exits 124 (timed out), run `timeout 580 gh run watch <id> --exit-status` again with the run id the first line printed: each Bash call is a new shell, so `$id` is empty there. Done when it exits 0 and `gh run view <id> --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: its docstring says how long it waits and which exit means run it again.
 
 Run a merge as its own command, never chained with a comment or another write (`gh pr comment … && scripts/merge-pr …`): auto mode's classifier blocks the combined command.
 

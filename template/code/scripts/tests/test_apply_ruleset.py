@@ -1,6 +1,5 @@
 """scripts/apply-ruleset, run against a fake gh: it publishes only with --yes."""
 import json
-import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -10,22 +9,28 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox, source  # noqa: E402
+from gitsandbox import FAST_GH, GhTimedOut, GitSandbox, source  # noqa: E402
 import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 
-class ApplyRuleset(unittest.TestCase):
+class ApplyRulesetCase(unittest.TestCase):
     def setUp(self):
         self.s = GitSandbox()
         self.addCleanup(self.s.close)
         self.s.install("scripts/apply-ruleset", ".github/ruleset.json",
                        ".claude/hooks/workflow.py", "docs/agents/triage-labels.md")
 
-    def apply(self, *args):
-        return self.s.run([self.s.repo / "scripts" / "apply-ruleset", *args])
+    def apply(self, *args, env=None):
+        return self.s.run([self.s.repo / "scripts" / "apply-ruleset", *args], env=env)
 
     def writes(self):
         return [c for c in self.s.gh_calls() if c[0] == "api" and "--method" in c]
+
+    def labels_created(self):
+        return [c for c in self.s.gh_calls() if c[:2] == ["label", "create"]]
+
+
+class ApplyRuleset(ApplyRulesetCase):
 
     def test_without_yes_it_says_what_it_would_do_and_changes_nothing(self):
         out = self.apply()
@@ -52,9 +57,6 @@ class ApplyRuleset(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.writes()[1][:4],
                          ["api", "--method", "PUT", "repos/example/repo/rulesets/42"])
-
-    def labels_created(self):
-        return [c for c in self.s.gh_calls() if c[:2] == ["label", "create"]]
 
     def test_with_yes_it_creates_every_label_the_triage_doc_names(self):
         # #9: the labels docs/agents/triage-labels.md tells agents to use
@@ -90,23 +92,9 @@ class ApplyRuleset(unittest.TestCase):
 
 # #138: every gh call has a timeout. STARTER_GH_TIMEOUT=1 replaces each bound, so a
 # fake gh that hangs (60 s) is stopped at about 1 s.
-FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
-
-
-class GhTimeouts(unittest.TestCase):
-    setUp = ApplyRuleset.setUp
-    writes = ApplyRuleset.writes
-    labels_created = ApplyRuleset.labels_created
-
-    def apply(self, *args, env=FAST):
-        return self.s.run([self.s.repo / "scripts" / "apply-ruleset", *args], env=env)
-
-    def timed_out(self, out, call):
-        self.assertEqual(out.returncode, 1, out.stderr)
-        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
-        self.assertIn("stopped at the 1s deadline", out.stderr)
-        self.assertNotIn("Traceback", out.stderr)
-        self.assertLess(out.seconds, 30)
+class GhTimeouts(GhTimedOut, ApplyRulesetCase):
+    def apply(self, *args, env=FAST_GH):
+        return super().apply(*args, env=env)
 
     def test_a_read_that_times_out_exits_1_writing_nothing(self):
         for prefix in ("repo view", "api repos/example/repo/rulesets"):

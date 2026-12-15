@@ -11,7 +11,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox  # noqa: E402
+from gitsandbox import FAST_GH, GitSandbox  # noqa: E402
 import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
@@ -149,9 +149,6 @@ class RetriedReads(MergePr):
 # Review of #138, 1: each single gh call's bound is a named constant that
 # STARTER_GH_TIMEOUT replaces; a fake gh that hangs (60 s) is stopped at about 1 s, and
 # merge-pr exits as it does on any failed call.
-FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
-
-
 class GhTimeouts(MergePr):
     def stopped(self, out, *words):
         self.assertEqual(out.returncode, 1, out.stderr)
@@ -164,26 +161,38 @@ class GhTimeouts(MergePr):
     def test_a_first_read_that_times_out_exits_1(self):
         self.pr()
         self.s.set_gh(hang=["pr view"])
-        self.stopped(self.merge(env=FAST), "reading PR #5 failed: timed out")
+        self.stopped(self.merge(env=FAST_GH), "reading PR #5 failed: timed out")
         self.assertEqual(self.calls("pr", "merge"), [])
 
     def test_a_merge_call_that_times_out_exits_1(self):
         self.pr()
         self.s.set_gh(hang=["pr merge"])
-        self.stopped(self.merge(env=FAST), "`gh pr merge 5 --squash --auto` failed: timed out")
+        self.stopped(self.merge(env=FAST_GH), "`gh pr merge 5 --squash --auto` failed: timed out")
 
-    # Re-review of #138, 1: inside the wait every gh call is bounded by what is left of
-    # --timeout as well as by its constant, so merge-pr ends near --timeout; a call cut
-    # short fails as itself (exit 1), never as "still waiting" (third review, 1).
-    def test_an_update_in_the_wait_is_cut_at_the_wait_and_fails_as_itself(self):
+    # Spec #134 review, item 1 (the user's decision): inside the wait only the retried
+    # PR reads are capped by what is left of --timeout; the update and the read after it
+    # keep their own bounds, so a healthy PR behind main near the wait's end never exits 1.
+    def test_a_healthy_pr_behind_main_at_the_end_of_the_wait_never_exits_1(self):
+        self.pr(statuses=["CLEAN", "BEHIND", "CLEAN"])
+        self.s.set_gh(slow={"pr view": 0.9})
+        out = self.merge("--timeout", "1")
+        self.assertIn(out.returncode, (0, 3), out.stderr)
+        self.assertEqual(len(self.calls("pr", "update-branch", "5")), 1)
+        self.assertNotIn("failed", out.stderr)
+
+    # A hanging update in the wait runs to its own bound (STARTER_GH_TIMEOUT, here 3 s),
+    # past what is left of --timeout (1 s), and fails as itself (exit 1), never as
+    # "still waiting" (third review of #138, 1).
+    def test_an_update_in_the_wait_keeps_its_own_bound_and_fails_as_itself(self):
         self.pr(statuses=["CLEAN", "BEHIND", "CLEAN"])
         self.s.set_gh(hang=["pr update-branch"])
-        out = self.merge("--timeout", "1", env={workflow.GH_TIMEOUT_SETTING: "20"})
+        out = self.merge("--timeout", "1", env={workflow.GH_TIMEOUT_SETTING: "3"})
         self.assertEqual(out.returncode, 1, out.stderr)
         self.assertIn("`gh pr update-branch 5` failed: timed out", out.stderr)
         self.assertNotIn("has not merged within", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
-        self.assertLess(out.seconds, 8)
+        self.assertGreaterEqual(out.seconds, 3)
+        self.assertLess(out.seconds, 10)
 
     # Third review of #138, 1: a real failure after the wait's end is that failure.
     def test_a_check_failing_after_the_wait_ends_is_refused_not_still_waiting(self):
@@ -210,7 +219,7 @@ class GhTimeouts(MergePr):
             "fi\n"
             f"exec {wrapper} \"$@\"\n")
         (self.s.bin / "gh").chmod(0o755)
-        out = self.merge("--timeout", "5", env=FAST)
+        out = self.merge("--timeout", "5", env=FAST_GH)
         self.assertEqual(out.returncode, 3, out.stderr)
         self.assertGreaterEqual(
             out.stdout.count("reading PR #5 failed: timed out; trying again"), 2)
@@ -219,7 +228,7 @@ class GhTimeouts(MergePr):
     def test_a_status_post_that_times_out_exits_1_without_merging(self):
         self.pr(states=["OPEN", "MERGED"])
         self.s.set_gh(hang=["api --method POST"])
-        self.stopped(self.merge("--local-green", env=FAST),
+        self.stopped(self.merge("--local-green", env=FAST_GH),
                      "posting status check on", "gh api timed out")
         self.assertEqual(self.calls("pr", "merge"), [])
 

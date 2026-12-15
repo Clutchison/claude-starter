@@ -6,7 +6,7 @@ What every project on this machine gets, outside any repo: `CLAUDE.md` (→ `~/.
 
 ## The usage-gate hook
 
-`hooks/usage-gate` is a `PreToolUse` hook on the `Agent` tool: it denies a subagent at 90% or more of the five-hour usage window while that window is open. From 80% it adds a note telling the agent to report the projected cost to the user before its next batch; the note reaches the agent with the tool's result, after the subagent has started, so it is a reminder, not a gate. From 80% the control is the rule in `CLAUDE.md` › Waiting. Its docstring has the rest. It reads `~/.claude/statusline-input.json`, so the status line must be writing that file.
+`hooks/usage-gate` is the Usage gate's `PreToolUse` hook on the `Agent` tool. Its docstring says what it denies, when it only adds a note, and which file it reads; the status line must be writing that file.
 
 To install it:
 

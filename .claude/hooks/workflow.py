@@ -934,14 +934,14 @@ def check_locally(main, sha, say=print, log=None):
         git(main, "worktree", "prune")
 
 
-def post_check_status(main, sha, why, timeout=None):
-    """Post commit status `check` = success on sha; return None, or why it failed.
-    timeout: the caller's bound for the call (a wait's), else gh_timeout(GH_WRITE)."""
+def post_check_status(main, sha, why):
+    """Post commit status `check` = success on sha, bounded by gh_timeout(GH_WRITE);
+    return None, or why it failed."""
     code, out, err = run(["gh", "api", "--method", "POST",
                           f"repos/{{owner}}/{{repo}}/statuses/{sha}",
                           "-f", "state=success", "-f", f"context={CHECK_CONTEXT}",
                           "-f", f"description={why}"], main,
-                         timeout=timeout or gh_timeout(GH_WRITE))
+                         timeout=gh_timeout(GH_WRITE))
     if code != 0:
         return one_line(err or out) or "gh api timed out"
     return None

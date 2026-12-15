@@ -508,9 +508,9 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
-### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed
-- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed.
-- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69).
+### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed, with at most 3 rechecks before the user decides
+- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed. Unbounded rechecks made `/to-tickets` runs take a long time, and a criterion that keeps failing needs the user's decision, not another rewording.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69); recheck cap: observed in `/to-tickets` runs (claude-starter #129).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
 
 ### A ticket that widens what a check fails on lists every new failure, found by running the rule

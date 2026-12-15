@@ -43,10 +43,11 @@ Each CI_RUN_* setting is read once, from the environment, and must be a number o
 seconds within its range (LISTING_GRACE, DISPATCH_GRACE and FIRST_POLL below); the
 defaults are for real use, the short values for tests.
 
-The push and every gh call run inside --timeout (default 540 s; at most 580, under the
-10-minute cap on one Bash call; at least the listing grace, a poll and DISPATCH_FLOOR,
-plus 1 s, which is 10 s by default, so a run with nothing listed still has time to
-dispatch). Exit status: 0 the run on HEAD passed; 1 it ended any
+Run it in the background, as Waiting on CI in docs/agents/git-workflow.md says. The
+push and every gh call run inside --timeout (default 540 s; at most 580, so one run
+stays a bounded wait that a rerun on 124 continues; at least the listing grace, a poll
+and DISPATCH_FLOOR, plus 1 s, which is 10 s by default, so a run with nothing listed
+still has time to dispatch). Exit status: 0 the run on HEAD passed; 1 it ended any
 other way (its conclusion, its URL and the `gh run rerun <id>` that retries a flake are
 printed; a ci-run started after that rerun waits on the new attempt), or a refusal
 above, including no run listed after a second dispatch; 124 the timeout ran out
@@ -180,7 +181,7 @@ def parse(argv, settings):
     if not least <= value <= MAX_TIMEOUT:
         raise Usage(f"--timeout must be at least {least} (the listing grace, a poll and "
                     f"the {DISPATCH_FLOOR:g} s a dispatch needs, plus 1 s) and at most "
-                    f"{MAX_TIMEOUT} (under the 10-minute cap on one Bash call), not "
+                    f"{MAX_TIMEOUT} (one bounded wait; rerun on 124), not "
                     f"{value}\n{USAGE}")
     return value
 

@@ -168,7 +168,7 @@ class Deadline(CiRun):
         # recorded, so a rerun waits for it (DispatchOnce shows a record stops a resend)
         self.assertTrue(self.record().is_file())
 
-    def test_a_timeout_above_the_bash_cap_is_refused(self):
+    def test_a_timeout_above_the_maximum_is_refused(self):
         for value in ("581", "600", "9999"):
             with self.subTest(value=value):
                 out = self.ci_run("--timeout", value)

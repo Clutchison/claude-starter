@@ -28,8 +28,9 @@ In order it:
    what to run by hand; the PR stays merged.
 
 It is safe to run again after a timeout or an interrupted run: every step is
-idempotent. A Bash tool call is capped at 10 minutes, so the default wait (540s) fits
-in one call: on exit 3, run it again. Exit: 0 merged (or auto-merge on, --no-wait),
+idempotent. Run it in the background, as Waiting on CI in docs/agents/git-workflow.md
+says; the default wait (540s) bounds one run, so a PR still open ends it with exit 3:
+run it again. Exit: 0 merged (or auto-merge on, --no-wait),
 1 refused or failed, 2 usage, 3 still waiting.
 """
 import argparse

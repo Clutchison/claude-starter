@@ -25,8 +25,9 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 
 ## Waiting
 
-- A Bash call caps at 10 minutes, so every wait is bounded and repeated: `timeout 580 gh run watch <id> --exit-status`, rerun on exit 124.
+- A foreground Bash call moves to the background after 180 s, so a gate that can take longer runs with `run_in_background`, its output in a file, and you act on its completion notice, never polling. Each wait is still bounded and repeated: `timeout 580 gh run watch <id> --exit-status`, rerun on exit 124.
 - Usage gate: before starting a new batch of subagents or a new spec run, read `rate_limits.five_hour.used_percentage` from `~/.claude/statusline-input.json`. At 90% or more, start nothing new; running work may finish. Start an implementer only while the used percentage plus 10 stays under 90. Measured costs: a small ticket with its reviews about 2–4% of the window, a large one about 12–15%; the whole-spec review and fix about 10–15%; a retro about 5%. From 80%, tell the user the projected cost before starting a spec run.
+- Paused at the usage gate with nothing running: start a background `sleep` that ends 60 s after `rate_limits.five_hour.resets_at` (epoch seconds, same file): `s=$(( resets_at + 60 - $(date +%s) )); sleep $(( s > 0 ? s : 0 ))`; tell the user the time it will resume, and when it fires read the Spec log and pick up from it.
 
 ## This machine
 

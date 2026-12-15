@@ -515,7 +515,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### An implementer starts and waits on CI through `scripts/ci-run`, and never polls the harness's task output files
 - **Why:** In claude-starter #107 a `;` chain, which runs each command whatever the one before it did, started CI on a stale commit. Implementers who waited by polling the harness's task output files left orphan loops running. One script that pushes first, refuses to dispatch after a failed push, and bounds its own wait removes both.
 - **Origin:** claude-starter spec #104 retro (spec #116, #121).
-- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); `docs/agents/implementer-brief.md` step 10 (the no-polling sentence: doc only).
+- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
 
 ### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
@@ -589,7 +589,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
 - **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
-- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: full `docs/agents/implementing.md` › Squashing into the spec branch (#127), doc only.
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: code `docs/agents/git-workflow.md` › Waiting on CI (#127; moved there by spec #134, #135), which full `implementing.md` › Squashing into the spec branch points to; doc only.
 
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
@@ -747,9 +747,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** user `new-project` skill step 2; user `CLAUDE.md`.
 
 ### Every wait is bounded: `timeout 580 gh run watch --exit-status`, rerun on 124
-- **Why:** A Bash call caps at 10 minutes.
-- **Origin:** poker-coach `docs/agents/implementer-brief.md`.
-- **Enforced:** code `merge-pr`, full `squash-ticket` (bounded internally); user `CLAUDE.md`.
+- **Why:** A wait with no bound never ends when the watched run hangs. The bound was first set by a 10-minute cap on one Bash call; the harness now moves a call to the background at 180 s instead (next entry), and the bound stays so a stuck wait ends in 124 and a rerun.
+- **Origin:** poker-coach `docs/agents/implementer-brief.md`; reason restated by spec #134 (#135).
+- **Enforced:** code `merge-pr`, full `ci-run` (each bounds its own wait); code `docs/agents/git-workflow.md` › Waiting on CI; user `CLAUDE.md` › Waiting.
+
+### A gate that can take longer than 180 s runs in the background, its output in a file, and the agent acts on the completion notice; a gate it started is never polled
+- **Why:** The rules described a 10-minute foreground Bash cap, but the harness moves a foreground call to the background after 180 s. Around that gap, spec #116's agents wrote 172 polling loops (`until grep`, `pgrep`, `tail --pid`, `sleep` loops), spending tokens and minutes on every pass; one matched its own command line and never ended.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** code `docs/agents/git-workflow.md` › Waiting on CI (the one home; full `implementer-brief.md` steps 9 and 10 point to it); user `CLAUDE.md` › Waiting keeps one sentence. Doc only.
 
 ### Before any wait longer than 5 minutes, the orchestrator says what it is waiting on and when it expects the wait to end
 - **Why:** The user asked three times whether a spec run had stalled. Each time it was in a long, unannounced wait.
@@ -769,6 +774,16 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
 - **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
 - **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+
+### A run paused at the usage gate resumes on its own at the window's reset plus 60 s, from the Spec log
+- **Why:** In spec #116 nothing resumed the run when the five-hour window reset after its pause at the gate, so it sat idle for 1 h 36 m until the user noticed and typed "continue". A background `sleep` until `resets_at` (in the same status file as the used percentage) wakes the agent without polling.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+
+### Before a spec's first batch, the orchestrator adds up its cost and starts only what fits
+- **Why:** Spec #116 started six implementers at 74% usage with no usage read, and its twelve tickets could never fit in the window. The gate checks each start, not whether the whole run fits, so the run stalled halfway.
+- **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
+- **Enforced:** full `docs/agents/implementing.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.

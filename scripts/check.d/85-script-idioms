@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Python scripts keep the Layer contract's idioms (CLAUDE.md): a managed step
-reads and numbers lines through scripts/lib's helpers, git paths are read with
--z, a test module builds its repo through the shared bases, workflow.config(
-stays in the hooks, and patch text is read only by check_step.added_lines.
+"""Python scripts keep the Layer contract's idioms
+(docs/agents/layer-contract.md): a managed step reads and numbers lines through
+scripts/lib's helpers, git paths are read with -z, a test module builds its
+repo through the shared bases, workflow.config( stays in the hooks, and patch
+text is read only by check_step.added_lines.
 
 The files: the tracked Python files (check_step.python_files) under template/
 and bin/, except any under a .agents/ folder (the pristine vendored skills). Each is read as UTF-8
@@ -343,7 +344,7 @@ def main():
             for problem in problems:
                 hits.append(f"{path}:{number}: {problem}\n    {line}")
     if hits:
-        print("Scripts must keep the Layer contract's idioms (CLAUDE.md › Layer contract);"
+        print("Scripts must keep the Layer contract's idioms (docs/agents/layer-contract.md);"
               f" fix the line, or allow it with a reason in {settings.path}:",
               file=sys.stderr)
         print("\n".join(hits), file=sys.stderr)

@@ -8,7 +8,7 @@ Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, an
 
 - Names: `GLOSSARY.md` terms, never those under _Avoid_.
 - Decisions: the ADRs in `docs/adr/`.
-- Check steps and scripts: the Layer contract in `CLAUDE.md` (exit codes, shared helpers, git paths with `-z`; `85-script-idioms` fails the mechanical part).
+- Check steps and scripts: the Layer contract in `docs/agents/layer-contract.md` (exit codes, shared helpers, git paths with `-z`; `85-script-idioms` fails the mechanical part).
 
 ## Tests
 

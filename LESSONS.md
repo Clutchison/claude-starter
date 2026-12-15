@@ -249,19 +249,19 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 
 ### Read paths from git with `-z`, and text through `check_step.read_text`
 - **Why:** Git quotes a path holding a space, a quote or a non-ASCII byte in its plain output, and a parser that splits on whitespace cuts one in two: `squash-ticket` named a conflict in `a b.md` as `a, b.md`, and `git()`'s `.strip()` cut the first letter off a modified file's name. Steps decoded text five different ways, and five tickets of spec #76 ended in a traceback on a file that wasn't UTF-8 or a byte-order mark that hid a heading.
-- **How:** a step or script reads git's paths as CLAUDE.md › Layer contract says (**Git paths with `-z`**), each decoded with `surrogateescape` (`workflow.git_paths` and `workflow.status` where a hook or a script beside the hooks reads them), and reads text with `check_step.read_text` (`utf-8-sig`; a file it can't read or decode exits 2 naming it). A hooks module, which can't import `scripts/lib`, decodes the same way and exits 2 itself (`actions_yaml.read`).
+- **How:** a step or script reads git's paths as `docs/agents/layer-contract.md` says (**Git paths with `-z`**), each decoded with `surrogateescape` (`workflow.git_paths` and `workflow.status` where a hook or a script beside the hooks reads them), and reads text with `check_step.read_text` (`utf-8-sig`; a file it can't read or decode exits 2 naming it). A hooks module, which can't import `scripts/lib`, decodes the same way and exits 2 itself (`actions_yaml.read`).
 - **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #89.
 - **Enforced:** `85-script-idioms` (this repo's step: a git call passing `--porcelain`, `--name-only`, `--name-status`, `ls-files` or `status -s`/`--short` without `-z` fails anywhere under `template/` and `bin/`, a managed step's own text read fails), tested in `tests/test_script_idioms.py`; the helpers' tests in code `scripts/tests/test_check_step.py`, and each caller's non-UTF-8 test.
 
 ### A check step exits 0 to pass, 1 on findings, 2 when it can't run, naming the file; never a traceback
 - **Why:** in spec #76 a step ended in a traceback instead of exiting 2 five times (#63, #65, #67, #73, #75), and the contract was written only in docstrings. A traceback reads as a bug in the step, not as the file the user must fix, and an exit of 1 there reads as a finding.
 - **Origin:** retro of spec #76 (#63, #65, #67, #73, #75); spec #88, #90.
-- **Enforced:** CLAUDE.md › Layer contract (**Exit codes**); each step's tests through `CheckDCase.assertBroken` (exit 2, no `Traceback`, the file named), whose docstring points at the Layer contract; `85-script-idioms` fails a managed step that reads text itself, the commonest source of the traceback.
+- **Enforced:** `docs/agents/layer-contract.md` (**Exit codes**); each step's tests through `CheckDCase.assertBroken` (exit 2, no `Traceback`, the file named), whose docstring points at the Layer contract; `85-script-idioms` fails a managed step that reads text itself, the commonest source of the traceback.
 
 ### A Python check step reads through `check_step`; a missing helper is added there, never written inside the step
 - **Why:** in spec #76, helpers that `check_step` and `CheckDCase` had, or should have had, were rebuilt inside steps: the allow-list whitespace squeeze four times, `git ls-files` three times, and `assertBroken` kept local, each copy found only at review. One public helper in `scripts/lib/check_step.py`, tested once, gives every step the same behaviour, and `CheckDCase` gives every step's tests the same scaffold.
 - **Origin:** retro of spec #76; spec #88 (#89 moved today's callers onto the helpers, #90 the check).
-- **Enforced:** `85-script-idioms` (helper rule: in a step under `template/*/scripts/check.d/` or `template/overlays/*/scripts/check.d/`, a bare `open(` without a binary mode, `.read_text(`, `json.load(` or `json.loads(`, `ls-files` outside `git_paths`/`tracked`, or a `" ".join(` over `.split()` fails; allow list in `.claude/checks/script-idioms.json`), tested in `tests/test_script_idioms.py`; CLAUDE.md › Layer contract (**Shared helpers**), and `CheckDCase` in code `scripts/tests/check_d_case.py`, whose `assertBroken` each step's tests use.
+- **Enforced:** `85-script-idioms` (helper rule: in a step under `template/*/scripts/check.d/` or `template/overlays/*/scripts/check.d/`, a bare `open(` without a binary mode, `.read_text(`, `json.load(` or `json.loads(`, `ls-files` outside `git_paths`/`tracked`, or a `" ".join(` over `.split()` fails; allow list in `.claude/checks/script-idioms.json`), tested in `tests/test_script_idioms.py`; `docs/agents/layer-contract.md` (**Shared helpers**), and `CheckDCase` in code `scripts/tests/check_d_case.py`, whose `assertBroken` each step's tests use.
 
 ### A managed check step's header describes what it covers, not the files it happens to run
 - **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
@@ -284,6 +284,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
 - **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
 - **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`.
+
+### A skill patch's hunks, context lines included, stay off lines another patch of the same skill changes or uses as context
+- **Why:** Patches apply in order, so a hunk whose context overlaps another patch's lines stops applying the moment that patch changes; spec #104's planning had to simulate the patch stack to learn where a new change could go. Listing each patch's `@@` ranges answers it in one command, and extending the patch that owns a region keeps one owner per region.
+- **Origin:** claude-starter spec #104 (its retro); spec #116 (claude-starter#128).
+- **Enforced:** this repo's `CLAUDE.md` › Working here (**Placing a skill patch**, which holds the recipe); `check.d/20-skill-patches` fails a patch that no longer applies, after the fact.
 
 ### A handoff goes where the work lives: the Spec log, else the branch's issue, else the temp directory, said to be not durable
 - **Why:** Upstream `handoff` and `claude-handoff` save only to the temp directory, which breaks the user layer's rule that results outliving a session go somewhere durable (`user/CLAUDE.md` › Hand-offs); the article's end-of-session progress summary is what the next session resumes from. The skills point to the owners (**Spec log**, **Branch rules**, the tracker doc) rather than restating them, and redact before posting, since an issue comment is public to the repo.
@@ -702,6 +707,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Token waste reading files end to end for context.
 - **Origin:** swantisserie `27920fd` (ST-241 retro, #249).
 - **Enforced:** core skill patch `implement`.
+
+### The Layer contract lives in `docs/agents/layer-contract.md`, behind one pointer in `CLAUDE.md`
+- **Why:** `CLAUDE.md` loads into every agent's context on every turn, and the Layer contract (about half the file) bears only on edits to `template/`, `bin/` or `scripts/`. One pointer naming those three paths keeps the always-loaded file small and still reaches every agent that needs the contract.
+- **Origin:** claude-starter spec #104 (its retro); spec #116 (claude-starter#128).
+- **Enforced:** this repo's `CLAUDE.md` › Working here (**Editing `template/`, `bin/` or `scripts/`**). Doc only.
 
 ### When a domain term collides with a document name, rename the document in speech
 - **Example:** say "the project plan", not "the plan", for `PLAN.md`.

@@ -81,7 +81,7 @@ class CheckDCase:
 
     def assertBroken(self, *where, args=()):
         """The step can't run (the exit-code rule: **Exit codes** in the
-        Starter's CLAUDE.md › Layer contract), with no traceback, naming each
+        Starter's docs/agents/layer-contract.md), with no traceback, naming each
         of `where` (the settings file, say)."""
         out = self.run_step(*args)
         self.assertEqual(out.returncode, 2, out.stderr)

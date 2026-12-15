@@ -793,7 +793,12 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 
 ### Usage gate: no new work at ≥90% of the five-hour limit
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
-- **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. Doc only.
+- **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. The usage-gate hook denies the `Agent` tool at 90% or more (next entry).
+
+### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% leaves a reminder to report the projected cost before the next batch, and never blocks when it can't read usage
+- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook can only remind: `additionalContext` reaches the agent with the tool's result, after the subagent has started, so the user `CLAUDE.md` › Waiting rule (tell the user the cost from 80%) stays the control there, and the user chose a reminder over an `ask` (#136).
+- **Origin:** retro of spec #116 → spec #134 (claude-starter#136).
+- **Enforced:** the usage-gate hook (`user/hooks/usage-gate`, linked by `user/install`, registered by the user in `~/.claude/settings.json` as `user/README.md` shows), `tests/test_usage_gate.py`.
 
 ### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%; from 80%, tell the user the projected cost first
 - **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.

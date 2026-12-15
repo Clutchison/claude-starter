@@ -38,6 +38,7 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 user/                      user layer; installed by symlink into ~/.claude (see user/README.md)
   CLAUDE.md                  -> ~/.claude/CLAUDE.md
   skills/new-project/        -> ~/.claude/skills/new-project
+  hooks/usage-gate           -> ~/.claude/hooks/usage-gate (each file linked, never the folder); the usage gate as a PreToolUse hook on the subagent tool (thresholds in its docstring); the user registers it in settings.json (user/README.md)
 template/                  what projects are built from, one dir per layer
   core/                      every project
   code/                      code projects (light process)

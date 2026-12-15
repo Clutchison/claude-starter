@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""The usage gate as a PreToolUse hook on the subagent tool: no subagent starts at DENY_AT (90)
+percent or more of the five-hour usage window while that window is still open.
+
+Registered with the matcher `Agent|Task` (the tool was formerly named Task). The hooks reference
+reads a matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` as a list of exact names,
+so it never matches TaskStop; the hook still checks `tool_name` on stdin itself, and prints
+nothing for any tool but `Agent` or `Task`, or when stdin isn't a JSON object.
+
+For the subagent tool it reads `rate_limits.five_hour.used_percentage` and `resets_at` (Unix
+seconds) from the status file: USAGE_GATE_STATUS_FILE when set (tests point it at a temporary
+file), else ~/.claude/statusline-input.json. Its clock is time.time(), or USAGE_GATE_NOW (Unix
+seconds) when set, which tests use.
+
+- At or after `resets_at`, at any percentage: emits no permissionDecision and notes that the
+  figure is from a window that has reset. Every band below is before `resets_at`.
+- DENY_AT or more: denies the call, naming the percentage and the reset time in UTC.
+- WARN_AT (80) up to DENY_AT: emits no permissionDecision, so the normal permission flow
+  stands, and adds a note telling the agent to report the projected cost to the user before
+  its next batch. additionalContext reaches the agent with the tool's result, so the note
+  arrives after this subagent has started: it is a reminder, not a gate. The control from 80%
+  is the rule in ~/.claude/CLAUDE.md › Waiting; this hook's gate is the DENY_AT deny.
+- Below WARN_AT: prints nothing.
+- A figure it can't trust: emits no permissionDecision and says in additionalContext that it
+  couldn't read usage. That is a missing or unreadable file, one that isn't JSON, a
+  `used_percentage` that is missing, not a number, not finite or negative, a `resets_at` that
+  is missing, not a number or not finite, or a USAGE_GATE_NOW that isn't Unix seconds. A
+  broken status line never blocks work.
+
+It always exits 0 and never ends in a traceback, even when stdout is closed: a deny is
+expressed in its output.
+
+The contract, from the Claude Code hooks reference (https://code.claude.com/docs/en/hooks):
+"Exit 0 means success, and is the intended exit code when you print JSON for structured
+control"; a PreToolUse hook denies with
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+"permissionDecisionReason": ...}}, the reason "shown to Claude"; `additionalContext` is a
+"String added to Claude's context alongside the tool result"; and "Exit code 0 with no output
+means the hook has no decision to report, so the tool call continues through the normal
+permission flow." The docs don't say outright that additionalContext with no
+permissionDecision leaves that flow as it is; they say only that a call "goes ahead unless
+those fields block or deny it"."""
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+DENY_AT = 90
+WARN_AT = 80
+SUBAGENT_TOOLS = ("Agent", "Task")
+DEFAULT_STATUS_FILE = "~/.claude/statusline-input.json"
+
+
+class Unread(Exception):
+    """A figure the gate can't trust; its message says which."""
+
+
+def answer(**fields):
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **fields}}))
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+
+
+def finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def tool_name():
+    try:
+        call = json.load(sys.stdin)
+    except ValueError:
+        return None
+    return call.get("tool_name") if isinstance(call, dict) else None
+
+
+def now():
+    override = os.environ.get("USAGE_GATE_NOW")
+    if override is None:
+        return time.time()
+    try:
+        value = float(override)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise Unread(f"USAGE_GATE_NOW={override!r} is not Unix seconds")
+    return value
+
+
+def five_hour_window(path):
+    """The five-hour window's (used percentage, resets_at); raises Unread for one it can't trust."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            window = json.load(f)["rate_limits"]["five_hour"]
+        pct, resets_at = window["used_percentage"], window.get("resets_at")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise Unread(f"from {path} (rate_limits.five_hour.used_percentage)") from None
+    if not finite(pct) or pct < 0:
+        raise Unread(f"used_percentage {pct!r} in {path} is not a percentage")
+    if not finite(resets_at):
+        raise Unread(f"resets_at {resets_at!r} in {path} is not Unix seconds")
+    return pct, resets_at
+
+
+def utc(seconds):
+    try:
+        return f"{datetime.fromtimestamp(seconds, timezone.utc):%Y-%m-%d %H:%M} UTC"
+    except (OverflowError, OSError, ValueError):
+        return f"{seconds} (Unix seconds)"
+
+
+def main():
+    if tool_name() not in SUBAGENT_TOOLS:
+        return 0
+    path = os.environ.get("USAGE_GATE_STATUS_FILE") or os.path.expanduser(DEFAULT_STATUS_FILE)
+    try:
+        pct, resets_at = five_hour_window(path)
+        clock = now()
+    except Unread as e:
+        answer(additionalContext=f"Usage gate: couldn't read usage: {e}; the call is not gated.")
+        return 0
+    if resets_at <= clock:
+        answer(additionalContext=(
+            f"Usage gate: the status file says {pct}%, but that figure is from a window that has "
+            f"reset (at {utc(resets_at)}); the call is not gated."))
+    elif pct >= DENY_AT:
+        answer(permissionDecision="deny", permissionDecisionReason=(
+            f"Usage gate: the five-hour window is at {pct}% ({DENY_AT}% or more); start no new "
+            f"subagent. It resets at {utc(resets_at)}."))
+    elif pct >= WARN_AT:
+        answer(additionalContext=(
+            f"Usage gate: the five-hour window is at {pct}% ({WARN_AT}% or more). This subagent "
+            "has already started; before the next batch, report the projected cost to the user "
+            "(the measured costs are in ~/.claude/CLAUDE.md › Waiting)."))
+    return 0
+
+
+def last_resort(error):
+    """Any failure ends here: a note if stdout still works, else silence; never a traceback."""
+    try:
+        answer(additionalContext=f"Usage gate: couldn't read usage ({type(error).__name__}).")
+    except Exception:
+        pass
+    try:  # a closed stdout would fail again at interpreter exit, so point it at devnull
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        last_resort(e)
+    sys.exit(0)

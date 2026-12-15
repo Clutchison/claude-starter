@@ -631,6 +631,36 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of claude-starter spec #104 (spec #116, #127).
 - **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
 
+### A ticket that starts a process, reads a pipe, waits against a deadline, calls an outside service or writes a cache that lets a later gate skip names its failure paths as criteria
+- **Why:** In claude-starter spec #116 the three tickets that built process and timing code (`tee` in squash-ticket, the green stamp, `scripts/ci-run`) took about five hours and three or four review rounds each, while the prose tickets took about 40 minutes. Every Correctness finding in those rounds was one of a small set of failure paths no ticket had named: a child holding the pipe, a closed reader, Ctrl-C, a deadline, an outside call's failure, a second run, an input the cache key left out.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+
+### Each fix-list item states the invariant its fix must keep, and the fixer tests it
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Review before the PR to `main`. Doc only.
+
+### When a ticket's second re-review finds a new bug in its own fixes, the orchestrator asks the user before a third round
+- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+
+### Before a review finding changes a spec decision, check the new rule against every reader of the state it touches
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the green stamp's rule changed in review (#120): some steps read only tracked files and others read the disk, so with an untracked file present a commit could skip a check that would fail. A rule checked only against the finding in hand leaves the next reader to the next round.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
+
+### A Correctness review of process, timing or outside-call code runs its scenarios, on the session's model
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer near the usage gate would miss the bugs that cost the most rounds.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
+
+### A lesson that needs a new script with process or timing behaviour goes in a spec of its own
+- **Why:** In claude-starter spec #116 the prose tickets were done in about 40 minutes, while its three process and timing tickets took about five hours and three or four review rounds each; in one spec, the hard code held up the rules that could land at once.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
+- **Enforced:** full `docs/agents/implementing.md` › Retro. Doc only.
+
 ### Before a ticket is squashed, each comment it turned down or deferred is filed as its own issue
 - **Why:** A finding left only on a ticket is lost when the ticket closes: #73's kebab-case rule was declined there and lost when #73 closed, until spec #76's retro filed it again as #87.
 - **Origin:** spec #76's retro, #73 → #87 (claude-starter#93).

@@ -4,6 +4,7 @@ The sandbox repo holds spec-log and the hooks' workflow.py. Issue #54 is a spec 
 `spec`); #59 is a ticket under it. Expected values come from the ticket that added the
 script (claude-starter #59): the marker line `<!-- spec-log -->`, the `gh` calls it
 names, and the message "no Spec log on #<spec>"."""
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
 from gitsandbox import GitSandbox  # noqa: E402
+import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 MARKER = "<!-- spec-log -->"
 URL = "https://github.com/example/repo/issues/54#issuecomment-"
@@ -195,6 +197,74 @@ class FailedWrites(SpecLog):
         self.assertNotEqual(out.returncode, 0)
         self.assertEqual(len([c for c in self.writes() if c[:2] == ["issue", "comment"]]), 2)
         self.assertEqual(self.comments(), [])
+
+
+# #138: every gh call has a timeout. STARTER_GH_TIMEOUT=1 replaces each bound, so a
+# fake gh that hangs (60 s) is stopped at about 1 s.
+FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
+READ = "api repos/{owner}/{repo}/issues/54"
+
+
+class GhTimeouts(SpecLog):
+    def timed_out(self, out, call):
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
+        self.assertIn("stopped at the 1s deadline", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertLess(out.seconds, 30)
+
+    def test_a_read_that_times_out_exits_1_writing_nothing(self):
+        self.issues(comments=[comment(7, f"{MARKER}\nold")])
+        for prefix in (READ, f"{READ}/comments"):
+            for args in ((), ("--body-file",)):
+                with self.subTest(prefix=prefix, args=args):
+                    self.s.set_gh(hang=[prefix])
+                    out = (self.write("new", env=FAST) if args
+                           else self.spec_log("54", env=FAST))
+                    self.timed_out(out, prefix)
+                    self.assertEqual(self.writes(), [])
+
+    def test_a_replace_that_times_out_is_maybe_made_and_safe_to_run_again(self):
+        self.issues(comments=[comment(7, f"{MARKER}\nold")])
+        self.s.set_gh(hang=["api -X PATCH"])
+        out = self.write("new", env=FAST)
+        self.timed_out(out, "api -X PATCH")
+        self.assertIn("may have been replaced", out.stderr)
+
+    def test_a_create_that_landed_then_timed_out_is_looked_up_not_posted_again(self):
+        self.s.set_gh(land_then_hang={"issue comment": 1})
+        out = self.write("## Spec log\n", env=FAST)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("stopped at the 1s deadline", out.stderr)
+        self.assertIn("but the Spec log was created", out.stderr)
+        calls = [c[:2] for c in self.s.gh_calls()]
+        create = calls.index(["issue", "comment"])
+        self.assertEqual(calls.count(["issue", "comment"]), 1)
+        self.assertEqual(calls[create + 1][0], "api")  # the look after the timeout
+        self.assertEqual([c["body"] for c in self.comments()], [f"{MARKER}\n## Spec log\n"])
+        self.assertIn(f"{URL}1000", out.stdout)
+
+    def test_a_create_that_keeps_timing_out_looks_before_its_one_retry(self):
+        self.s.set_gh(hang=["issue comment"])
+        out = self.write("## Spec log\n", env=FAST)
+        self.timed_out(out, "issue comment 54")
+        calls = [c[:2] for c in self.s.gh_calls()]
+        creates = [i for i, c in enumerate(calls) if c == ["issue", "comment"]]
+        self.assertEqual(len(creates), 2)
+        self.assertEqual(calls[creates[0] + 1][0], "api")
+        self.assertEqual(calls[creates[1] + 1:][:1], [calls[creates[0] + 1]])
+        self.assertEqual(self.comments(), [])
+
+    def test_a_bad_setting_exits_2_naming_it_and_only_when_gh_runs(self):
+        out = self.write("x", env={workflow.GH_TIMEOUT_SETTING: "0"})
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("STARTER_GH_TIMEOUT", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(self.s.gh_calls(), [])
+        missing = str(self.s.root / "missing.md")  # refused before any gh call
+        out = self.spec_log("54", "--body-file", missing, env={workflow.GH_TIMEOUT_SETTING: "0"})
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("missing.md", out.stderr)
 
 
 class Pages(SpecLog):

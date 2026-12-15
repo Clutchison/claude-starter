@@ -2,8 +2,8 @@
 """Python scripts keep the Layer contract's idioms
 (docs/agents/layer-contract.md): a managed step reads and numbers lines through
 scripts/lib's helpers, git paths are read with -z, a test module builds its
-repo through the shared bases, workflow.config( stays in the hooks, and patch
-text is read only by check_step.added_lines.
+repo through the shared bases, workflow.config( stays in the hooks, patch
+text is read only by check_step.added_lines, and every gh call has a timeout.
 
 The files: the tracked Python files (check_step.python_files) under template/
 and bin/, except any under a .agents/ folder (the pristine vendored skills). Each is read as UTF-8
@@ -46,6 +46,31 @@ squeezed; it exits 1.
   (--exit-code alone still prints the diff), unless, for show, the first
   non-option argument after it is a string holding a ":" (a <rev>:<path>
   blob read). check_step.added_lines is the one reader of patch text.
+
+- The timeout rule, in every file: a gh call whose text, quoted strings left
+  out, has no `timeout`, or has timeout=None. A gh call is a gh_out(,
+  gh_json( or runs_on_tip( call, or a call of a runner in RUNNERS (run(,
+  Popen(, check_output(, call(, check_call(: subprocess's, or workflow.run)
+  whose first argument is a list literal whose first item is the string
+  "gh" or a path ending /gh. A name inside a string ("gh_out(") is no call,
+  and a def header's parameters (def gh_out(cwd, timeout=None):) are never
+  read; a one-line def's body is. A single call takes its bound from
+  workflow.gh_timeout(), a call in a wait what is left of its Deadline
+  (Outside services in CODING_STANDARDS.md). Forms it doesn't read (a test
+  pins each):
+  - an argv built elsewhere: passed by name (call = ["gh", ...];
+    run(call, ...)), spread in ([*base, "pr"]) or passed by keyword
+    (args=[...]): passes unread;
+  - a gh call in a def header's default value (def v(h, x=gh_out(h, "x")):
+    ...): passes unread, since a header's parameters are never read;
+  - gh through a shell string (run("gh pr view", shell=True)), os.system()
+    or another wrapper (merge-pr's and apply-ruleset's gh()): passes unread;
+  - a timeout passed positionally (run(["gh", ...], here, 300)): fails, so
+    pass it as timeout=;
+  - text that merely holds "timeout" passes by that text alone: a
+    positional variable (run(["gh", ...], here, timeout)), any
+    name holding it (no_timeout_here), or timeout= a variable that holds
+    None.
 
 A git call, for the sandbox and patch rules, is a git( call (self.git(,
 self.s.git() or a list or call holding a "git" string; its argv is the
@@ -307,6 +332,51 @@ def patch_findings(line):
         yield "git prints a patch: read added lines with check_step.added_lines"
 
 
+# The timeout rule: a gh call whose text passes no timeout, or timeout=None, so
+# a silent gh hangs the script. gh_out(, gh_json( and runs_on_tip( call gh; a
+# runner (RUNNERS) does when its first argument is a list literal starting with
+# "gh" or a path ending /gh. A def header declares parameters, never makes a call.
+RUNNERS = ("run", "Popen", "check_output", "call", "check_call")
+GH_CALL = re.compile(r"\b(?:gh_out|gh_json|runs_on_tip)\(|\b(" + "|".join(RUNNERS) + r")\(")
+NO_TIMEOUT = re.compile(r"\btimeout\s*=\s*None\b")
+DEF = re.compile(r"^(async )?def ")
+
+
+def runs_gh(call):
+    """Whether call (a runner's arguments) starts with a list literal whose first
+    item is the string "gh", or a path ending /gh."""
+    first = top_level_arguments(call)[0].strip()
+    if not first.startswith("["):
+        return False
+    item = STRING_LITERAL.fullmatch(top_level_arguments(arguments(first, 1))[0].strip())
+    return bool(item) and item.group(2).rsplit("/", 1)[-1] == "gh"
+
+
+def def_body(line):
+    """line without a def header (its name, parameters and annotation, up to the
+    colon outside brackets): a one-line def keeps its body. Any other line whole."""
+    if not DEF.match(line):
+        return line
+    return next((line[i + 1:] for i, ch, depth in unquoted(line)
+                 if ch == ":" and depth == 0), "")
+
+
+def timeout_findings(line):
+    line = def_body(line)
+    outside = {i for i, _, _ in unquoted(line)}
+    for m in GH_CALL.finditer(line):
+        if m.start() not in outside:
+            continue
+        call = arguments(line, m.end())
+        if m.group(1) and not runs_gh(call):
+            continue
+        code = "".join(ch for _, ch, _ in unquoted(call))
+        if "timeout" not in code or NO_TIMEOUT.search(code):
+            yield ("gh call with no timeout: pass timeout= (a single call: workflow."
+                   "gh_timeout(workflow.GH_READ, GH_WRITE or GH_MERGE); a call in a wait: "
+                   "what is left of its Deadline), so a silent gh can't hang the script")
+
+
 def main():
     root = git_top()
     if root is None:
@@ -332,6 +402,7 @@ def main():
             if not in_hooks:
                 problems += config_findings(line, imports_config)
             problems += patch_findings(line)
+            problems += timeout_findings(line)
             for problem in problems:
                 hits.append(f"{path}:{number}: {problem}\n    {line}")
     if hits:

@@ -109,6 +109,10 @@ _Judgement._ A timeout or an unreadable reply after the request was sent leaves 
 
 _Judgement._ When the deadline passes, the caller gets the same fixed reason every time. A test with fake timers shows the call still waiting just before the deadline and answered with that reason at it. Why: a call with no deadline hangs whatever waits on it, for as long as the service stays silent; a deadline tested on one side only can be off by a tick. Origin: Clutchison/bean-gpt#84.
 
+### A wait retries only a failure that can pass on a second try, and ends at once on any other, naming the service's message
+
+_Judgement._ A failure that can pass is an HTTP 5xx, a 429 or rate limit, or a network error; an auth error, any other 4xx or a missing resource can't. Why: a wait that retries every failure turns a permanent one into an endless "still waiting", and the message that said what to fix is never shown. Origin: Clutchison/claude-starter#116.
+
 ## Docs
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name

@@ -19,6 +19,7 @@ sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
 from gitsandbox import GitSandbox, command  # noqa: E402
+import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
 TRAILER = "Co-Authored-By: Claude <noreply@example.com>"
@@ -54,9 +55,19 @@ class SquashTicket(unittest.TestCase):
                              "status": "completed", "conclusion": "success"}])
         return review, sha
 
-    def squash(self, *args, cwd=None):
+    def install_triage_labels(self):
+        """Put docs/agents/triage-labels.md on main and in the ticket, so the squash
+        lists the tracker's labels; the ticket's new tip has green CI."""
+        self.s.install("docs/agents/triage-labels.md")
+        self.s.git("merge", "--quiet", "main", cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+
+    def squash(self, *args, cwd=None, env=None):
         return self.s.run([self.s.repo / "scripts" / "squash-ticket", *args],
-                          cwd=cwd or self.s.repo, env={"TMPDIR": str(self.s.root)})
+                          cwd=cwd or self.s.repo,
+                          env={"TMPDIR": str(self.s.root), **(env or {})})
 
     def origin_tip(self, branch):
         return self.s.git("rev-parse", branch, cwd=self.s.origin)
@@ -496,11 +507,7 @@ class Labels(SquashTicket):
 
     def setUp(self):
         super().setUp()
-        self.s.install("docs/agents/triage-labels.md")
-        self.s.git("merge", "--quiet", "main", cwd=self.ticket_wt)
-        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
-        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
-        self.ci("success")
+        self.install_triage_labels()
 
     def test_refuses_early_naming_the_missing_labels_and_the_fix(self):
         self.s.set_gh(labels=["ready-for-agent", "ready-for-human", "wontfix", "spec"])
@@ -513,6 +520,94 @@ class Labels(SquashTicket):
     def test_squashes_when_every_label_exists(self):
         out = self.squash("21")
         self.assertEqual(out.returncode, 0, out.stderr)
+
+
+# #138: every gh call has a timeout. STARTER_GH_TIMEOUT=1 replaces each bound, so a
+# fake gh that hangs (60 s) is stopped at about 1 s.
+FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
+
+
+class GhTimeouts(SquashTicket):
+    def setUp(self):
+        super().setUp()
+        self.install_triage_labels()
+
+    def timed_out(self, out, call):
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
+        self.assertIn("stopped at the 1s deadline", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertLess(out.seconds, 30)
+
+    def test_each_read_that_times_out_is_refused_changing_nothing(self):
+        for prefix in ("issue view", "label list", "pr list", "run list"):
+            with self.subTest(prefix=prefix):
+                self.s.set_gh(hang=[prefix])
+                self.s.clear_gh_calls()
+                before = self.state()
+                out = self.squash("21", env=FAST)
+                self.timed_out(out, prefix)
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.state(), before)
+
+    def test_a_comment_that_times_out_is_maybe_made_and_nothing_is_closed(self):
+        self.s.set_gh(hang=["issue comment"])
+        out = self.squash("21", env=FAST)
+        self.timed_out(out, "issue comment 21")
+        self.assertIn("may have been made: look at #21", out.stderr)
+        self.assertNotIn(["issue", "close", "21", "--reason", "completed"], self.writes())
+        self.assertEqual(self.origin_tip("XX-17"),
+                         self.s.git("rev-parse", "XX-17", cwd=self.spec_wt))
+
+    # Review of #138, 3 and 4: a comment that landed but timed out leaves the close
+    # pending; the refusal names every pending write, quoted to run as pasted, and
+    # reruns none of them itself.
+    @unittest.skipIf(sys.platform == "win32", "pastes the commands into sh")
+    def test_a_maybe_made_comment_names_the_pending_close_and_each_command_runs(self):
+        self.s.set_gh(land_then_hang={"issue comment": 1})
+        out = self.squash("21", env=FAST)
+        self.timed_out(out, "issue comment 21")
+        tip = self.origin_tip("XX-17")
+        comment = ["gh", "issue", "comment", "21", "--body",
+                   f"Squashed into XX-17 as {tip}."]
+        close = ["gh", "issue", "close", "21", "--reason", "completed"]
+        cleanup = ["git", "push", "origin", "--delete", "XX-21"]
+        for argv in (comment, close, cleanup):
+            self.assertIn(f"`{shlex.join(argv)}", out.stderr)
+        self.assertEqual([c[:2] for c in self.writes()], [["issue", "comment"]])
+        self.s.clear_gh_calls()
+        for argv in (comment, close):
+            pasted = self.s.run(["sh", "-c", shlex.join(argv)])
+            self.assertEqual(pasted.returncode, 0, pasted.stderr)
+        self.assertEqual(self.writes(), [comment[1:], close[1:]])
+
+    def test_a_failed_comment_names_the_close_too(self):
+        self.s.set_gh(fail=["issue comment"])
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"`{shlex.join(['gh', 'issue', 'close', '21', '--reason', 'completed'])}`",
+                      out.stderr)
+        self.assertNotIn("may have been made", out.stderr)
+
+    def test_a_close_that_times_out_is_maybe_made(self):
+        self.s.set_gh(hang=["issue close"])
+        out = self.squash("21", env=FAST)
+        self.timed_out(out, "issue close 21")
+        self.assertIn("may have been made: look at #21", out.stderr)
+
+    def test_a_bad_setting_exits_2_naming_it(self):
+        for value in ("soon", "0.5", "nan", "inf", ""):
+            with self.subTest(value=value):
+                out = self.squash("21", env={workflow.GH_TIMEOUT_SETTING: value})
+                self.assertEqual(out.returncode, 2, out.stderr)
+                self.assertIn("STARTER_GH_TIMEOUT", out.stderr)
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertEqual(self.writes(), [])
+
+    def test_a_bad_setting_is_never_read_without_a_gh_call(self):
+        out = self.squash("--ci-workflow", env={workflow.GH_TIMEOUT_SETTING: "soon"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "check.yml")
 
 
 # scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails

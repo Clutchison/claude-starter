@@ -47,6 +47,10 @@
     {
       "value": "self.sb.git(\"init\", \"--quiet\", \"--initial-branch=main\", str(src))",
       "reason": "test_check builds a second repo to add as a submodule; GitSandbox builds one repo"
+    },
+    {
+      "value": "procs[name] = subprocess.Popen([\"gh\", *argv], cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors=\"replace\", start_new_session=True)",
+      "reason": "workflow.look_up starts its gh lookups at once and bounds them together by a Deadline: each communicate(timeout=deadline.left()) below kills the group at the bound (gh_out passes timeout= for single calls)"
     }
   ]
 }

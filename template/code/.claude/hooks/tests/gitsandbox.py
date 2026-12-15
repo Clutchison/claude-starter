@@ -66,7 +66,9 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
   write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
   0; `hang`: prefixes that sleep 60s (in a child) first; `slow`: {prefix: seconds}
-  sleeps that long, then answers.
+  sleeps that long, then answers; `land_then_hang`: {prefix: n} does the next n such
+  calls, then sleeps 60s (in a child) before exiting, as a `gh` write that landed but
+  whose answer never came.
 
 Any other call (`issue close`, `pr merge`, `api --method POST ...`) succeeds silently;
 assert on it through `gh_calls()`.
@@ -166,6 +168,11 @@ landed = state.get("land_then_fail", {})
 fail_after = matches([p for p, n in landed.items() if n > 0])
 if fail_after:
     landed[fail_after] -= 1
+    save()
+hanging = state.get("land_then_hang", {})
+hang_after = matches([p for p, n in hanging.items() if n > 0])
+if hang_after:
+    hanging[hang_after] -= 1
     save()
 
 
@@ -369,6 +376,8 @@ def main():
 
 
 code = main()
+if hang_after:
+    subprocess.Popen(["sleep", "60"]).wait()
 if fail_after:
     print("gh: fake failure after the call landed", file=sys.stderr)
     code = 1

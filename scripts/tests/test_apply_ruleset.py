@@ -1,5 +1,6 @@
 """scripts/apply-ruleset, run against a fake gh: it publishes only with --yes."""
 import json
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
 from gitsandbox import GitSandbox, source  # noqa: E402
+import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 
 class ApplyRuleset(unittest.TestCase):
@@ -84,6 +86,56 @@ class ApplyRuleset(unittest.TestCase):
     def test_bad_arguments_change_nothing(self):
         self.assertEqual(self.apply("--force").returncode, 2)
         self.assertEqual(self.s.gh_calls(), [])
+
+
+# #138: every gh call has a timeout. STARTER_GH_TIMEOUT=1 replaces each bound, so a
+# fake gh that hangs (60 s) is stopped at about 1 s.
+FAST = {workflow.GH_TIMEOUT_SETTING: "1"}
+
+
+class GhTimeouts(unittest.TestCase):
+    setUp = ApplyRuleset.setUp
+    writes = ApplyRuleset.writes
+    labels_created = ApplyRuleset.labels_created
+
+    def apply(self, *args, env=FAST):
+        return self.s.run([self.s.repo / "scripts" / "apply-ruleset", *args], env=env)
+
+    def timed_out(self, out, call):
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"`{shlex.join(['gh', *call.split()])}", out.stderr)
+        self.assertIn("stopped at the 1s deadline", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertLess(out.seconds, 30)
+
+    def test_a_read_that_times_out_exits_1_writing_nothing(self):
+        for prefix in ("repo view", "api repos/example/repo/rulesets"):
+            with self.subTest(prefix=prefix):
+                self.s.set_gh(hang=[prefix])
+                self.s.clear_gh_calls()
+                self.timed_out(self.apply("--yes"), prefix)
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.labels_created(), [])
+
+    def test_a_write_that_times_out_is_maybe_made_and_names_the_rerun(self):
+        for prefix in ("api --method PATCH", "api --method POST", "label create"):
+            with self.subTest(prefix=prefix):
+                self.s.set_gh(hang=[prefix])
+                out = self.apply("--yes")
+                self.timed_out(out, prefix)
+                self.assertIn("may have been made", out.stderr)
+                self.assertIn("re-run scripts/apply-ruleset --yes", out.stderr)
+
+    def test_a_bad_setting_exits_2_naming_it_only_when_gh_runs(self):
+        out = self.apply("--yes", env={workflow.GH_TIMEOUT_SETTING: "fast"})
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("STARTER_GH_TIMEOUT", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(self.s.gh_calls(), [])
+        (self.s.repo / ".github" / "ruleset.json").unlink()  # refused before any gh call
+        out = self.apply("--yes", env={workflow.GH_TIMEOUT_SETTING: "fast"})
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("ruleset.json", out.stderr)
 
 
 class RulesetFile(unittest.TestCase):

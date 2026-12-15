@@ -44,16 +44,21 @@ or any worktree. In order it:
 6. pushes the spec branch;
 7. comments the squash commit's SHA on the ticket and closes it (`--review`: comments
    on the spec, which its PR closes); if either fails it stops, exit 1, keeping the
-   branch everywhere and printing what to run by hand;
+   branch everywhere and printing every write still to run by hand, quoted to run as
+   pasted (one that timed out may have been made: look before running it);
 8. deletes the squashed branch from origin (it is now finished);
 9. removes the squashed branch's worktree and local branch (unless you are inside it:
    then it prints the commands).
+
+Every gh call is bounded by workflow.gh_timeout() (STARTER_GH_TIMEOUT replaces each
+bound); a gh call that times out is a failure of its step, and a comment or close that
+times out is named as maybe made, to look at before running it by hand.
 
 Steps 8 and 9 are best-effort: a failure is a warning, exit status stays 0. A conflict,
 a failed commit, a failed setup, a red check or a failed push resets the spec branch to
 where it was,
 so the fix goes on the ticket branch and the command is simply run again. Exit status:
-0 done, 1 refused or failed, 2 usage.
+0 done, 1 refused or failed, 2 usage or a bad STARTER_GH_TIMEOUT.
 
 `--ci-workflow` prints the workflow step 3 waits on and exits 0, calling no gh and
 changing nothing; it exits 1 when .claude/starter.json can't be read or its
@@ -61,6 +66,7 @@ changing nothing; it exits 1 when .claude/starter.json can't be read or its
 """
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -148,7 +154,8 @@ class Target(NamedTuple):
 
 
 def target(main, prefix, review, n):
-    issue = workflow.gh_json(main, "issue", "view", str(n), "--json", "number,title,parent")
+    issue = workflow.gh_json(main, "issue", "view", str(n), "--json", "number,title,parent",
+                             timeout=workflow.gh_timeout(workflow.GH_READ))
     parent = issue.get("parent")
     if review:
         if parent:
@@ -167,7 +174,8 @@ def require_labels(main):
     wanted = workflow.triage_labels(str(main))
     if not wanted:
         return
-    listed = workflow.gh_json(main, "label", "list", "--json", "name", "--limit", "1000")
+    listed = workflow.gh_json(main, "label", "list", "--json", "name", "--limit", "1000",
+                              timeout=workflow.gh_timeout(workflow.GH_READ))
     have = {label["name"] for label in listed}
     missing = [name for name, _ in wanted if name not in have]
     if missing:
@@ -178,10 +186,30 @@ def require_labels(main):
 
 def require_spec_open(main, spec_branch):
     merged = workflow.gh_json(main, "pr", "list", "--head", spec_branch, "--state", "merged",
-                              "--json", "number,url")
+                              "--json", "number,url",
+                              timeout=workflow.gh_timeout(workflow.GH_READ))
     if merged:
         raise Refused(f"{spec_branch}'s PR #{merged[0]['number']} has merged, so a commit on "
                       f"it would never reach main: open a new issue and branch instead")
+
+
+class Write(NamedTuple):
+    """A gh write after the push: the issue it writes to and gh's arguments."""
+    issue: int
+    args: tuple
+
+
+def pending(why, writes):
+    """What a failure of writes[0] leaves to run by hand: every write in writes,
+    quoted to run as pasted. One that timed out (why a GhTimeout) may have been
+    made, so it is to be looked at first and run only if it wasn't."""
+    commands = [f"`{shlex.join(['gh', *write.args])}`" for write in writes]
+    if isinstance(why, workflow.GhTimeout):
+        first = (f", so it may have been made: look at #{writes[0].issue}, and run "
+                 f"{commands[0]} only if it wasn't")
+    else:
+        first = f"; run {commands[0]} by hand"
+    return first + "".join(f"; then {command}" for command in commands[1:])
 
 
 def require_green(main, branch, tip, workflow_ci):
@@ -192,7 +220,8 @@ def require_green(main, branch, tip, workflow_ci):
     rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
               f".claude/starter.json to its file name" if workflow_ci.configured else "")
     try:
-        on_tip = workflow.runs_on_tip(main, branch, tip, ci)
+        on_tip = workflow.runs_on_tip(main, branch, tip, ci,
+                                      timeout=workflow.gh_timeout(workflow.GH_READ))
     except RuntimeError as why:
         raise Refused(f"{why}{rename}") from why
     if not on_tip:
@@ -391,17 +420,20 @@ def squash(local_green, review, n):
     issue = ticket or spec
     body = (f"Squashed into {spec_branch} as {sha}." if ticket
             else f"Review fixes squashed into {spec_branch} as {sha}.")
-    calls = [["gh", "issue", "comment", str(issue), "--body", body]]
+    writes = [Write(issue, ("issue", "comment", str(issue), "--body", body))]
     if ticket:
-        calls.append(["gh", "issue", "close", str(ticket), "--reason", "completed"])
-    failed = next((call for call in calls if run(call, main, check=False).returncode != 0),
-                  None)
-    remove = (f"git worktree remove {source_wt} && " if source_wt else "") + \
-        f"git branch -D {source}"
-    if failed:
-        raise Refused(f"{spec_branch} is pushed with {sha}, but `{' '.join(failed)}` "
-                      f"failed; run it by hand, then finish the cleanup: "
-                      f"git push origin --delete {source} && {remove}")
+        writes.append(Write(ticket, ("issue", "close", str(ticket), "--reason", "completed")))
+    remove = (f"{shlex.join(['git', 'worktree', 'remove', str(source_wt)])} && "
+              if source_wt else "") + shlex.join(["git", "branch", "-D", source])
+    cleanup = f"{shlex.join(['git', 'push', 'origin', '--delete', source])} && {remove}"
+    for at, write in enumerate(writes):
+        try:
+            workflow.gh_out(main, *write.args,
+                            timeout=workflow.gh_timeout(workflow.GH_WRITE))
+        except RuntimeError as why:
+            raise Refused(f"{spec_branch} is pushed with {sha}, but {why}"
+                          f"{pending(why, writes[at:])}; then finish the cleanup: "
+                          f"`{cleanup}`") from why
     say(f"commented {sha[:12]} on #{issue}" + (f" and closed #{ticket}" if ticket else ""))
 
     listed = run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{source}"], main,

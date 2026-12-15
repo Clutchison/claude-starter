@@ -46,6 +46,20 @@ _Judgement._ The docstring names each form left out (a submodule in a diff, a bl
 
 _Judgement._ Why: a setting validated up front refuses a run that never reads it, so a bad value blocks a path it can't affect. Origin: Clutchison/claude-starter#104, whole-spec review item 3.
 
+## Outside services
+
+### A write whose answer was lost is maybe made: look before saying it failed, and before writing it again
+
+_Hard._ A timeout or an unreadable reply after the request was sent leaves the write maybe made: read the service's state before reporting a failure or sending the write again. When the script can't look, its failure says the write may have been made and what to look at. `scripts/spec-log`'s create is the model: after a failed comment it lists the comments before its one retry. Why: a maybe-made write treated as failed duplicates the record when it is sent again, or loses it when the caller undoes what it thinks never happened. Origin: Clutchison/bean-gpt#84.
+
+### Every call to an outside service has a deadline in a named constant, answered with a fixed reason
+
+_Hard._ Every `gh` call passes a timeout. Outside a wait it is `workflow.gh_timeout(workflow.GH_READ)` (or `GH_WRITE`, or `GH_MERGE` for `scripts/merge-pr`'s merge and update calls), and with `gh_out` its timeout raises `workflow.GhTimeout`, naming the call and the deadline. Inside a wait a call never outlasts the wait's `workflow.Deadline`: `scripts/merge-pr`'s wait gives each call the smaller of its `gh_timeout()` bound and what is left (`Merger.bound()`; a call it cuts short fails as itself, never as still waiting), and `look_up()` and `scripts/ci-run` give it what is left. A test sets `workflow.GH_TIMEOUT_SETTING` (`STARTER_GH_TIMEOUT`) to 1 with a fake `gh` that never answers in time (`gitsandbox.py`'s `hang`, or `slow` where the script kills only `gh` and not its children) and shows the script's refusal, not a traceback. `85-script-idioms` fails a `gh` call with no timeout. Why: a call with no deadline hangs whatever waits on it, for as long as the service stays silent. Origin: Clutchison/bean-gpt#84; Clutchison/claude-starter#116, whose `gh` calls missed the deadline in every round of #121.
+
+### A wait retries only a failure that can pass on a second try (an HTTP 5xx, a 429 or rate limit, a network error); any other failure ends the wait at once, naming the service's message
+
+_Hard._ `scripts/ci-run`'s `can_pass` is the model. Why: a wait that retried every failure turned a permanent one (an auth error, an unknown workflow) into an endless "still waiting". Origin: Clutchison/claude-starter#116, whole-spec item 2 and its regression 2a.
+
 ## Docs
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name

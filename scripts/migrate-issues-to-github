@@ -14,10 +14,19 @@ ready-for-agent, ready-for-human) becomes a label. Each file created is marked w
 `Migrated: <url>` line as soon as it is created, so a re-run after a failure doesn't
 create it again (it only retries the close). The tracker is switched
 only once every file has migrated; then run `starter update` to swap the tracker docs.
-Exit: 0 done (or dry run), 1 failed, 2 usage.
+
+Every gh call, each a write, is bounded by GH_WRITE (STARTER_GH_TIMEOUT replaces each bound, as
+in the code layer's workflow.gh_timeout(), which a core-only project doesn't have). An
+issue create that times out may have made the issue, so the failure names the file to
+mark with its `Migrated: <url>` line if it did. A label create that times out is passed
+over like one that fails.
+Exit: 0 done (or dry run), 1 failed, 2 usage or a bad STARTER_GH_TIMEOUT.
 """
 import json
+import math
+import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +34,12 @@ from pathlib import Path
 CLOSED = {"resolved": "completed", "done": "completed", "closed": "completed",
           "wontfix": "not planned"}
 LABELS = {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human"}
+# A gh write's bound, in seconds, as workflow.py's (this script is in the core layer,
+# which has no workflow.py); the code layer's test_migrate_issues_to_github fails when
+# this copy and workflow.py's differ.
+GH_WRITE = 120
+GH_TIMEOUT_SETTING = "STARTER_GH_TIMEOUT"
+GH_TIMEOUT_FLOOR = 1.0
 
 
 class Failed(Exception):
@@ -65,10 +80,38 @@ def read(path):
     return title, (status or "").lower(), "\n".join(body).strip(), migrated
 
 
+def gh_timeout(seconds):
+    """seconds, or STARTER_GH_TIMEOUT's value when it is set; read only when a gh call
+    is about to run. A value that isn't a finite number of at least GH_TIMEOUT_FLOOR
+    seconds exits 2 naming the setting."""
+    value = os.environ.get(GH_TIMEOUT_SETTING)
+    if value is None:
+        return seconds
+    try:
+        override = float(value)
+    except ValueError:
+        override = math.nan
+    if not (math.isfinite(override) and override >= GH_TIMEOUT_FLOOR):
+        print(f"{GH_TIMEOUT_SETTING}={value!r} is not a number of seconds of at least "
+              f"{GH_TIMEOUT_FLOOR:g}: unset it, or set it to one", file=sys.stderr)
+        sys.exit(2)
+    return override
+
+
+class GhTimeout(Failed):
+    """A gh call stopped at its timeout: what it asked for may still have happened."""
+
+
 def gh(top, *args):
-    out = subprocess.run(["gh", *args], cwd=top, capture_output=True, text=True)
+    timeout = gh_timeout(GH_WRITE)
+    try:
+        out = subprocess.run(["gh", *args], cwd=top, capture_output=True, text=True,
+                             timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise GhTimeout(f"`{shlex.join(['gh', *args[:3]])} ...` stopped at the "
+                        f"{timeout:.0f}s deadline") from None
     if out.returncode != 0:
-        raise Failed(f"`gh {' '.join(args[:3])} ...` failed: {out.stderr.strip()}")
+        raise Failed(f"`{shlex.join(['gh', *args[:3]])} ...` failed: {out.stderr.strip()}")
     return out.stdout.strip()
 
 
@@ -112,11 +155,18 @@ def main(argv):
             args = ["issue", "create", "--title", title, "--body", full]
             if label:
                 if label not in labels_made:
-                    subprocess.run(["gh", "label", "create", label], cwd=top,
-                                   capture_output=True)  # fails if it exists: fine
+                    try:
+                        gh(top, "label", "create", label)
+                    except Failed:  # it exists, or it timed out: the create says so
+                        pass
                     labels_made.add(label)
                 args += ["--label", label]
-            url = gh(top, *args).splitlines()[-1]
+            try:
+                url = gh(top, *args).splitlines()[-1]
+            except GhTimeout as why:
+                raise Failed(f"{why}, so issue {title!r} may have been created: look for "
+                             f"it on GitHub, and if it is there add a line `Migrated: "
+                             f"<url>` to {rel} before re-running") from why
             with path.open("a") as f:  # before closing: a re-run must not create it again
                 f.write(f"\nMigrated: {url}\n")
             print(f"    -> {url}")

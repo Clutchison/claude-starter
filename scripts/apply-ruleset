@@ -9,11 +9,14 @@ It sets the repo's merge settings (squash only, auto-merge on, delete branch on 
 with `gh api --method PATCH repos/<owner>/<repo>`, then creates the ruleset named in
 ruleset.json, or updates the one of that name, then creates (or updates, `gh label
 create --force`) every label in a table of docs/agents/triage-labels.md, so a bug filed
-with `--label needs-triage` gets its label. Exit: 0 done (or dry run), 1 failed.
+with `--label needs-triage` gets its label. Every gh call is bounded by
+workflow.gh_timeout() (STARTER_GH_TIMEOUT replaces each bound); a write that times out
+may have been made, and re-running reads GitHub before writing again. Exit: 0 done (or
+dry run), 1 failed, 2 usage or a bad STARTER_GH_TIMEOUT.
 """
 import json
-import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,12 +38,19 @@ class Failed(Exception):
     pass
 
 
-def gh(*args, stdin=None):
-    out = subprocess.run(["gh", *args], cwd=ROOT, input=stdin, capture_output=True,
-                         text=True)
-    if out.returncode != 0:
-        raise Failed(f"`gh {' '.join(args)}` failed: {out.stderr.strip()}")
-    return out.stdout
+def gh(*args, write=False):
+    """gh's output; Failed naming the call when it fails or times out (a write that
+    times out may have been made)."""
+    try:
+        return workflow.gh_out(ROOT, *args, timeout=workflow.gh_timeout(
+            workflow.GH_WRITE if write else workflow.GH_READ))
+    except workflow.GhTimeout as why:
+        if write:
+            raise Failed(f"{why}, so it may have been made: re-run scripts/apply-ruleset "
+                         "--yes, which reads GitHub before writing") from why
+        raise Failed(str(why)) from why
+    except RuntimeError as why:
+        raise Failed(str(why)) from why
 
 
 def main(argv):
@@ -74,12 +84,15 @@ def main(argv):
             print("Nothing changed. Re-run with --yes to apply.")
             return 0
         gh("api", "--method", "PATCH", f"repos/{repo}",
-           *(arg for s in settings for arg in ("-F", s)))
+           *(arg for s in settings for arg in ("-F", s)), write=True)
         print("  done: repo settings")
-        gh("api", "--method", plan[1], plan[2], "--input", "-", stdin=json.dumps(ruleset))
+        with tempfile.TemporaryDirectory(prefix="apply-ruleset-") as tmp:
+            body = Path(tmp) / "ruleset.json"
+            body.write_text(json.dumps(ruleset), encoding="utf-8")
+            gh("api", "--method", plan[1], plan[2], "--input", str(body), write=True)
         print(f"  done: {plan[0]}")
         for name, meaning in labels:
-            gh("label", "create", name, "--force", "--description", meaning)
+            gh("label", "create", name, "--force", "--description", meaning, write=True)
         print(f"  done: {len(labels)} labels")
     except (Failed, OSError, ValueError, KeyError) as why:
         print(f"apply-ruleset: {why}", file=sys.stderr)

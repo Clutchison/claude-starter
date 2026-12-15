@@ -29,8 +29,10 @@ scripts/ci-run).
 
 gh_out() runs a gh command and returns its output, raising RuntimeError when it fails
 (GhTimeout, a RuntimeError, when it runs past its timeout); gh_json() parses that
-output as JSON. Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr,
-scripts/ci-run).
+output as JSON; each names the call quoted, to run as pasted. gh_timeout() gives a
+single gh call its timeout: GH_READ, GH_WRITE or GH_MERGE, or for every call the
+STARTER_GH_TIMEOUT setting, which tests set to wait about 1 s.
+Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr, scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
 from the .claude/starter.json read_config() reads (refusing one it can't read).
@@ -50,9 +52,11 @@ since a non-empty .claude/worktrees/ holds real work.
 """
 
 import json
+import math
 import os
 import queue
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -161,14 +165,45 @@ class Deadline:
         time.sleep(min(seconds, self.left()))
 
 
+# A single gh call's bounds, in seconds: a read, a write (longer, since a write that
+# times out is maybe made: CODING_STANDARDS.md, Outside services), and scripts/merge-pr's
+# calls that wait on GitHub's own work (`pr merge`, `pr update-branch`).
+GH_READ = 60
+GH_WRITE = 120
+GH_MERGE = 300
+# Set, its value replaces every bound above, so a test waits seconds, not minutes.
+GH_TIMEOUT_SETTING = "STARTER_GH_TIMEOUT"
+GH_TIMEOUT_FLOOR = 1.0
+
+
+def gh_timeout(seconds):
+    """The timeout for a gh call bounded by seconds (GH_READ, GH_WRITE or GH_MERGE): seconds, or
+    STARTER_GH_TIMEOUT's value when it is set. Read when a gh call is about to run, so
+    a script that calls no gh never reads it; a value that isn't a finite number of at
+    least GH_TIMEOUT_FLOOR seconds exits 2 naming the setting."""
+    value = os.environ.get(GH_TIMEOUT_SETTING)
+    if value is None:
+        return seconds
+    try:
+        override = float(value)
+    except ValueError:
+        override = math.nan
+    if not (math.isfinite(override) and override >= GH_TIMEOUT_FLOOR):
+        print(f"{GH_TIMEOUT_SETTING}={value!r} is not a number of seconds of at least "
+              f"{GH_TIMEOUT_FLOOR:g}: unset it, or set it to one", file=sys.stderr)
+        sys.exit(2)
+    return override
+
+
 def gh_out(cwd, *args, timeout=None):
     """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
     on failure, GhTimeout when it runs past timeout seconds (None: no limit)."""
     code, out, err = run(["gh", *args], cwd, timeout=timeout, encoding="utf-8")
     if code is None:
-        raise GhTimeout(f"`gh {' '.join(args)}` stopped at the {timeout:.0f}s deadline")
+        raise GhTimeout(f"`{shlex.join(['gh', *args])}` stopped at the {timeout:.0f}s "
+                        "deadline")
     if code != 0:
-        raise RuntimeError(f"`gh {' '.join(args)}` failed: {err.strip()}")
+        raise RuntimeError(f"`{shlex.join(['gh', *args])}` failed: {err.strip()}")
     return out
 
 
@@ -899,12 +934,14 @@ def check_locally(main, sha, say=print, log=None):
         git(main, "worktree", "prune")
 
 
-def post_check_status(main, sha, why):
-    """Post commit status `check` = success on sha; return None, or why it failed."""
+def post_check_status(main, sha, why, timeout=None):
+    """Post commit status `check` = success on sha; return None, or why it failed.
+    timeout: the caller's bound for the call (a wait's), else gh_timeout(GH_WRITE)."""
     code, out, err = run(["gh", "api", "--method", "POST",
                           f"repos/{{owner}}/{{repo}}/statuses/{sha}",
                           "-f", "state=success", "-f", f"context={CHECK_CONTEXT}",
-                          "-f", f"description={why}"], main, timeout=60)
+                          "-f", f"description={why}"], main,
+                         timeout=timeout or gh_timeout(GH_WRITE))
     if code != 0:
         return one_line(err or out) or "gh api timed out"
     return None

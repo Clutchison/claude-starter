@@ -14,8 +14,14 @@ marked comments the newest is used, with one warning naming the others.
 
 It refuses an issue without the `spec` label, so a Spec log never lands on a ticket. An
 update replaces the Spec log in place and touches no other comment. A create that `gh`
-reports failed may still have landed, so the comments are listed again before the one
-retry, and a second marked comment is never posted.
+reports failed may still have landed, so the comments are listed once more before the
+one retry, which runs only when that look finds no Spec log. A create that lands only
+after that look can still leave two marked comments; the next run warns about them.
+
+Every gh call is bounded by workflow.gh_timeout() (STARTER_GH_TIMEOUT replaces each
+bound). A create that times out is treated as one gh reported failed; an update that
+times out may have landed, and running it again replaces it in place. Exit: 0 done,
+1 refused or failed, 2 usage or a bad STARTER_GH_TIMEOUT.
 """
 
 import sys
@@ -50,7 +56,8 @@ def after_marker(body):
 
 
 def require_spec(cwd, n):
-    issue = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{n}")
+    issue = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{n}",
+                             timeout=workflow.gh_timeout(workflow.GH_READ))
     if LABEL not in [label["name"] for label in issue.get("labels", [])]:
         raise Refused(f"#{n} has no `{LABEL}` label, so it is not a spec; a Spec log goes "
                       "only on a spec issue")
@@ -60,7 +67,8 @@ def spec_logs(cwd, spec):
     """The Spec log comments on spec, oldest first. `--paginate --slurp` prints an array
     of pages (and cannot be combined with --jq), so the pages are joined here."""
     pages = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{spec}/comments",
-                             "--paginate", "--slurp")
+                             "--paginate", "--slurp",
+                             timeout=workflow.gh_timeout(workflow.GH_READ))
     return [c for page in pages for c in page if is_spec_log(c.get("body"))]
 
 
@@ -90,14 +98,20 @@ def write(cwd, spec, text):
         found = spec_logs(cwd, spec)
         warn_if_several(found)
         if found:
-            return workflow.gh_json(
-                cwd, "api", "-X", "PATCH",
-                f"repos/{{owner}}/{{repo}}/issues/comments/{found[-1]['id']}",
-                "-F", f"body=@{body}")["html_url"]
+            try:
+                return workflow.gh_json(
+                    cwd, "api", "-X", "PATCH",
+                    f"repos/{{owner}}/{{repo}}/issues/comments/{found[-1]['id']}",
+                    "-F", f"body=@{body}",
+                    timeout=workflow.gh_timeout(workflow.GH_WRITE))["html_url"]
+            except workflow.GhTimeout as why:
+                raise Refused(f"{why}, so the Spec log may have been replaced: run this "
+                              "again, which replaces it in place") from why
         for attempt in (1, 2):
             try:
                 return workflow.gh_out(cwd, "issue", "comment", str(spec), "--body-file",
-                                       str(body)).strip()
+                                       str(body),
+                                       timeout=workflow.gh_timeout(workflow.GH_WRITE)).strip()
             except RuntimeError as why:
                 landed = spec_logs(cwd, spec)
                 if landed:

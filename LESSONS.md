@@ -354,6 +354,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 33).
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); enforced by the Standards reviewer. Doc only.
 
+### A wait retries only a failure that can pass on a second try; any other ends it at once, naming the service's message
+- **Why:** In claude-starter spec #116 a wait retried every failed listing, so a permanent failure (an auth error, an unknown workflow) became an endless "still waiting"; its fix then let a failure through that could pass (regression 2a).
+- **Origin:** retro of claude-starter spec #116, whole-spec item 2 and regression 2a; spec #134 (#138). The model is `scripts/ci-run`'s `can_pass`.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); this repo's `CODING_STANDARDS.md` › Outside services (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### Every `gh` call has a timeout: outside a wait from `workflow.gh_timeout()`, which `STARTER_GH_TIMEOUT` shortens for tests; inside a wait, never more than what is left of its `Deadline`
+- **Why:** In claude-starter spec #116 `gh` calls with no timeout were found in every review round of #121; a silent `gh` hangs the script that waits on it.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#138).
+- **Enforced:** this repo's `85-script-idioms` (tests: `tests/test_script_idioms.py`) fails, under `template/` and `bin/`, a `gh` call whose text has no `timeout` or has `timeout=None`; which calls it reads, and the forms it doesn't, are in its docstring's timeout rule. `STARTER_GH_TIMEOUT`'s floor: the scripts' tests (`test_squash_ticket`, `test_spec_log`, `test_apply_ruleset`, `test_migrate_issues_to_github`).
+
 ### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
 - **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).

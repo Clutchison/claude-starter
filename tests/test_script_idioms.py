@@ -3,7 +3,7 @@ that reads text itself fails the helper rule, a git call that passes
 --porcelain, --name-only or ls-files without -z fails the -z rule anywhere
 under template/ or bin/, a step's .splitlines(), a test module's git init, a
 workflow.config( outside the hooks and a git call that prints a patch fail
-(#126), and an allowed line passes."""
+(#126), a gh call with no timeout fails (#138), and an allowed line passes."""
 import json
 import sys
 import unittest
@@ -347,6 +347,79 @@ class ScriptIdioms(CheckDCase, unittest.TestCase):
     def test_splitlines_passed_uncalled_passes(self):
         self.write(STEP, script("lines = list(map(str.splitlines, texts))"))
         self.assertPasses()
+
+    # The timeout rule (#138): a gh call with no timeout can hang the script.
+    def test_each_gh_call_without_a_timeout_fails_naming_the_rule(self):
+        for body in ("issue = workflow.gh_json(main, 'issue', 'view', '7')",
+                     "out = gh_out(here, 'issue', 'comment', '7', '--body', 'x')",
+                     "runs = workflow.runs_on_tip(main, branch, tip, ci)",
+                     "code, out, err = run(['gh', 'pr', 'view'], here)",
+                     "out = subprocess.run(['gh', *args], cwd=ROOT, capture_output=True)",
+                     "proc = subprocess.Popen(\n    ['gh', 'api', path],\n    cwd=here)",
+                     "out = subprocess.run(['gh', 'label', 'create', '--timeout'])",
+                     # review of #138, 5: a None timeout, more runners, gh by its path
+                     "out = gh_out(here, 'pr', 'view', timeout=None)",
+                     "code, out, err = run(['gh', 'pr', 'view'], here, timeout = None)",
+                     "out = subprocess.check_output(['gh', 'pr', 'view'])",
+                     "code = subprocess.call(['gh', 'pr', 'view'])",
+                     "subprocess.check_call(['gh', 'pr', 'view'])",
+                     "out = subprocess.run(['/usr/bin/gh', 'pr', 'view'])"):
+            for rel in (HOOK, BIN, STEP):
+                with self.subTest(body=body, rel=rel):
+                    self.assertFailsWith(rel, body, "gh call with no timeout")
+                    self.git("rm", "-q", "--cached", rel)
+
+    # Re-review of #138, 2 and 3: a def's own parameters are skipped, never its body,
+    # and the failure names every bound the rule accepts.
+    def test_a_gh_call_in_a_one_line_def_body_fails_naming_each_bound(self):
+        for body in ("def view(here): return gh_out(here, 'pr', 'view')",
+                     "def view(here, timeout=None): return gh_out(here, 'pr', 'view')",
+                     "async def view(here) -> dict: return gh_json(here, 'pr', 'view')"):
+            with self.subTest(body=body):
+                self.assertFailsWith(BIN, body, "gh call with no timeout", "GH_READ",
+                                     "GH_WRITE", "GH_MERGE", "Deadline")
+                self.git("rm", "-q", "--cached", BIN)
+
+    def test_a_gh_call_with_a_timeout_passes(self):
+        self.write(BIN, script(
+            "a = workflow.gh_json(main, 'issue', 'view', '7', timeout=60)\n"
+            "b = gh_out(here, 'issue', 'comment',\n"
+            "           timeout=workflow.gh_timeout(workflow.GH_WRITE))\n"
+            "c = runs_on_tip(main, branch, tip, ci, timeout=30)\n"
+            "d = run(['gh', 'pr', 'view'], here, timeout=300)\n"
+            "e = subprocess.run(['gh', *args], cwd=ROOT, timeout=seconds)"))
+        self.assertPasses()
+
+    def test_other_commands_and_names_in_strings_pass(self):
+        self.write(BIN, script("a = subprocess.run(['git', 'status'])\n"
+                               "b = run(['ghq', 'list'])\n"
+                               "c = print('call gh_out(here) with a timeout')\n"
+                               "def gh_out(cwd, *args, timeout=None):\n    pass"))
+        self.assertPasses()
+
+    def test_an_allowed_gh_call_passes(self):
+        self.allow("proc = subprocess.Popen(['gh', *argv], cwd=directory)")
+        self.write(HOOK, script("proc = subprocess.Popen(['gh', *argv], cwd=directory)"))
+        self.assertPasses()
+
+    # 85's docstring: forms the timeout rule doesn't read, each pinned. An unread call
+    # passes, and so does text that merely holds "timeout"; a positional number fails.
+    def test_forms_the_timeout_rule_does_not_read(self):
+        self.write(BIN, script("call = ['gh', 'issue', 'close', '7']\n"
+                               "a = run(call, main, check=False)\n"
+                               "b = subprocess.run([*base, 'pr', 'view'])\n"
+                               "c = subprocess.run(args=['gh', 'pr', 'view'])\n"
+                               "d = subprocess.run('gh pr view', shell=True)\n"
+                               "e = os.system('gh pr view')\n"
+                               "f = gh(here, 'pr', 'merge', '5')\n"
+                               "g = run(['gh', 'pr', 'view'], here, merge_timeout)\n"
+                               "h = gh_out(here, 'pr', 'view', no_timeout_here)\n"
+                               "limit = None\n"
+                               "i = gh_out(here, 'pr', 'view', timeout=limit)\n"
+                               "def v(h, x=gh_out(h, 'x')): pass"))
+        self.assertPasses()
+        self.assertFailsWith(BIN, "b = run(['gh', *args], here, 300)",
+                             "gh call with no timeout")
 
     def test_malformed_settings_exit_2(self):
         self.write(BIN, script("print('ok')"))

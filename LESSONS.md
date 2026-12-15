@@ -732,6 +732,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`; poker-coach `implementer-brief.md`.
 - **Enforced:** code `catch_up.py` keeps unmerged worktrees; names: doc only.
 
+### The orchestrator arms a `Monitor` heartbeat on each implementer before waiting on it, and never waits on its report alone
+- **Why:** In Clutchison/bean-gpt spec #112, the implementer of Clutchison/bean-gpt#116 committed and stopped before pushing to ask a question. The harness held its report though nothing ran, nothing watched the branch, and about 11.5 hours passed until the user asked. One message resumed it.
+- **Origin:** triage of Clutchison/bean-gpt#121, item 1 (claude-starter#146) → spec #151.
+- **Enforced:** full `docs/agents/implementing.md` › Building a ticket. Doc only.
+
 ### Post a decision comment and run a merge as separate commands
 - **Why:** Auto mode blocked `gh pr merge` when combined with a comment in one command.
 - **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.

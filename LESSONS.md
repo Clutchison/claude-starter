@@ -128,6 +128,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
 - **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
 
+### A name a docstring or `LESSONS.md` introduces gets its glossary entry in the same change; a code name never reuses a glossary term for another thing
+- **Why:** In claude-starter spec #116 a term with no glossary entry (**Green stamp**) was a hard finding, and a code name (`class Spec`) clashed with a glossary term.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 36).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Where else standards live (the Names pointer); core `docs/agents/domain.md` › Writing (a term goes into `GLOSSARY.md` in the same change); enforced by the Standards reviewer. Doc only.
+
 ### A project too noisy for the glossary _Avoid_ check runs its warn-only mode for newly declared names instead of skipping it
 - **Why:** On a real repo the full check is so noisy that swantisserie listed it in `skip_checks`, and _Avoid_ names then reached review. Reporting only the names a branch declares (classes, functions, consts, types, test titles) keeps the signal; it stays advisory because on swantisserie's #999 diff even those gave 38 hits, mostly false.
 - **How:** `25-glossary-avoid --declared-since <ref>`, or `"declared_since": "<ref>"` in the owned, seeded `.claude/checks/glossary-avoid.json` (with the step taken out of `skip_checks`, which otherwise never runs it), reads only the lines added since the ref's merge-base with HEAD (`check_step.added_lines`) and always exits 0. CI's shallow checkout can't resolve the ref, so there it warns and exits 0; the mode works locally and in the pre-commit hook.
@@ -184,10 +189,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** claude-starter spec #104; spec #116 (#117).
 - **Enforced:** code `scripts/tests/check_d_case.py`'s docstring gives the two lines; `tests/test_e2e.py` `test_full_process_project_passes_its_own_check` runs every module under the built project's `scripts/tests/` that imports `check_d_case` (found by reading the files) as `scripts.tests.<module>` from the top and asserts exit 0.
 
-### A check step numbers lines through `check_step.numbered_lines`, never `splitlines()`
+### A check step numbers lines through `check_step.numbered_lines`, never `splitlines()` or `split("\n")`
 - **Why:** `str.splitlines()` also ends a line at a form feed, a lone `\r`, `\x0b`, `\x1c`–`\x1e`, `\x85`, U+2028 and U+2029, so after one of them every finding named a line past the one `git grep -n` and an editor show, and `59-test-copies` quoted the wrong line beside a right number (#115). `numbered_lines` numbers lines as git does, splitting only on `\n`; the `\r` of a `\r\n` is dropped from the text (git keeps it).
-- **Origin:** claude-starter spec #104 (#115); spec #116 (#125).
-- **Enforced:** code `scripts/lib/check_step.py` `numbered_lines`, tested in `scripts/tests/test_check_step.py` (`NumberedLines`: literal numbers for each of those characters, `\r\n` and a missing final newline); its users `check.d/25-glossary-avoid` (full mode), `check.d/26-doc-pointers` (`prose()`) and the typescript overlay's `check.d/59-test-copies` each have a test with a form feed above the finding (`test_glossary_avoid.py`, `test_doc_pointers.py`, `test_pnpm_checks.py`); enforced by `85-script-idioms`, which fails a `.splitlines()` in a managed check step and names `numbered_lines` (test `tests/test_script_idioms.py`; the two reads that number no lines are allowed in `.claude/checks/script-idioms.json`).
+- **Why `split("\n")` too:** a step that splits on `"\n"` and numbers the pieces itself keeps a copy of `numbered_lines` (the `\r` of a `\r\n` stays in its text), which the `.splitlines()` rule didn't catch.
+- **Origin:** claude-starter spec #104 (#115); spec #116 (#125); retro of spec #116, spec #134 (#140).
+- **Enforced:** code `scripts/lib/check_step.py` `numbered_lines`, tested in `scripts/tests/test_check_step.py` (`NumberedLines`: literal numbers for each of those characters, `\r\n` and a missing final newline); its users `check.d/25-glossary-avoid` (full mode), `check.d/26-doc-pointers` (`prose()`) and the typescript overlay's `check.d/59-test-copies` each have a test with a form feed above the finding (`test_glossary_avoid.py`, `test_doc_pointers.py`, `test_pnpm_checks.py`); enforced by `85-script-idioms`, which fails a `.splitlines()`, and a `.split(`, `.rsplit(` or `re.split(` on the string `"\n"`, in a managed check step and names `numbered_lines` (test `tests/test_script_idioms.py`; the forms of the split it doesn't read are in its docstring's numbering rule; the reads and the split that number no lines are allowed in `.claude/checks/script-idioms.json`).
 
 ### Test modules build repos through the shared bases, only the hooks call `workflow.config(`, and only `check_step.added_lines` reads patch text
 - **Why:** Each was found in more than one review round of spec #104: test fixtures that ran their own `git init` and copied what `CheckDCase` and `GitSandbox` already build; a config reader that returned `{}` on any error and hid the real cause (`workflow.config`; `workflow.read_config` raises and names it); and patch parsing that broke under the user's git config (colour, external diff, textconv), which `added_lines` turns off.
@@ -283,7 +289,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A vendored skill that contradicts our process gets a pointer patch, not a restatement
 - **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
 - **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
-- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`.
+- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`. The rule itself: core `docs/agents/domain.md` › Writing (spec #134, #140), which this repo's `CODING_STANDARDS.md` › Where else standards live points to; doc only.
 
 ### A skill patch's hunks, context lines included, stay off lines another patch of the same skill changes or uses as context
 - **Why:** Patches apply in order, so a hunk whose context overlaps another patch's lines stops applying the moment that patch changes; spec #104's planning had to simulate the patch stack to learn where a new change could go. Listing each patch's `@@` ranges answers it in one command, and extending the patch that owns a region keeps one owner per region.
@@ -324,10 +330,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 6 (the hand-back names the break, step 11). Doc only.
 
-### A test-only option on production code throws on input it cannot honour exactly
-- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes.
-- **Origin:** over-notes spec #21, ticket #22; claude-starter #21.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._). Doc only.
+### A test-only option on production code throws on input it cannot honour exactly; a timing setting tests shorten has a floor, and a test of timing code injects its intervals and clock
+- **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes. In claude-starter spec #116, `CI_RUN_DISPATCH_GRACE=0` dispatched twice, and the suite slept 111 s for 3.5 s of CPU because its tests ran the real intervals.
+- **Origin:** over-notes spec #21, ticket #22; claude-starter #21; retro of claude-starter spec #116 (#121), spec #134 (#140, stories 32 and 33).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); this repo's `CODING_STANDARDS.md` › Tests; enforced by the Standards reviewer. Doc only.
 
 ### A list the page loads is `null` until loaded; `[]` means empty
 - **Why:** over-notes' Category list started as `[]`; a click before it loaded read "no Categories" and cleared the Player's Category (the spec's only High finding).
@@ -339,10 +345,15 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
 - **Enforced:** code `coding-standards` skill, _Writing a rule_ › Interface. Doc only.
 
-### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments
-- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it.
-- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110).
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Judgement._; _Audit_ adds it to an existing file). Doc only.
+### A doc says what the code does at that commit, names options by purpose not count, and a rename is followed by a search of docs and comments; an Enforced line names only what fails, and an exit-code or timeout sentence is checked by running that path
+- **Why:** In swantisserie spec #999 docs, comments and hand-backs said more than the code did, three times, and only review caught it. In claude-starter spec #116 such a sentence was a hard finding on nearly every ticket, so the rule is _Hard._: a lesson claimed enforcement its check lacked, and claims like "exits 124 on a timeout" went untested.
+- **Origin:** retro of Clutchison/swantisserie#999; claude-starter spec #104 (#110); retro of claude-starter spec #116, spec #134 (#140, stories 25–27).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Hard._; _Audit_ adds it to an existing file); this repo's `CODING_STANDARDS.md` › Docs (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### A doc that mentions a script's behaviour (exits, file names, conditions) points at its docstring and never restates it
+- **Why:** In claude-starter spec #116 facts about a script's behaviour were written in up to four places, and the copies drifted from the script.
+- **Origin:** retro of claude-starter spec #116 (whole-spec items 7–10); spec #134 (#140, story 28).
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Docs (_Hard._); this repo's `CODING_STANDARDS.md` › Docs (_Hard._); enforced by the Standards reviewer. Doc only.
 
 ### A write whose answer was lost is maybe made: look before saying it failed or writing it again; a test record is named in every failure after the write
 - **Why:** In bean-gpt spec #84 a write whose answer was lost (a timeout, an unreadable reply) was treated as failed or as safe to repeat, in four tickets, two of them High: that duplicates or loses the user's records.
@@ -372,7 +383,22 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### claude-starter keeps its own `CODING_STANDARDS.md`, built from the skeleton, with the rules #104's reviews found
 - **Why:** claude-starter had no `CODING_STANDARDS.md`, so its own implementers never saw the skeleton's Tests and Docs rules, and #104's reviews found the same kinds of mistake in more than one round: a caller re-deriving part of a rule's one home, hand-parsers missing forms of a standard format, a setting validated on a path that never used it, a refusal's fix never tested as worded, a shared test base given a class-state option.
 - **Origin:** retro of claude-starter spec #104 (whole-spec review items 1, 3, 7 and 11; the review of #105); claude-starter spec #116 (#124, stories 36 and 37).
-- **Enforced:** this repo's `CODING_STANDARDS.md` (each rule _Judgement._); enforced by the Standards reviewer; `26-doc-pointers` keeps its pointers live.
+- **Enforced:** this repo's `CODING_STANDARDS.md` (each rule _Judgement._ unless marked _Hard._); enforced by the Standards reviewer; `26-doc-pointers` keeps its pointers live.
+
+### A step that hand-parses a format takes its forms from the format's own reference, and reuses a constant another module keeps
+- **Why:** In claude-starter spec #104 and again in spec #116 the list of forms a hand-written parser doesn't read was never complete.
+- **Origin:** retro of claude-starter spec #104 (whole-spec review item 1); retro of spec #116, spec #134 (#140, story 31).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts (the hand-parsed format rule); enforced by the Standards reviewer. Doc only.
+
+### Before writing a helper in a script or test, search `workflow.py`, `check_step.py`, `gitsandbox.py` and `check_d_case.py`; a second copy moves there
+- **Why:** In claude-starter spec #116 shared helpers were rewritten instead of used.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 29).
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts (_Hard._); enforced by the Standards reviewer. Doc only.
+
+### A function that starts a process ends it on every path, and bounds its read by that process's exit
+- **Why:** In claude-starter spec #116 `tee` needed three fixes for the lifetime of the process it starts: a child left running held the pipe, so a read bounded by its end of file alone never ended. The rule follows `workflow.tee`: it waits for the process, kills the tree on an error or Ctrl-C, and stops reading at the end of the output or a drain after the exit, whichever comes first.
+- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 34). The model is `workflow.tee`.
+- **Enforced:** this repo's `CODING_STANDARDS.md` › Scripts; enforced by the Standards reviewer. Doc only.
 
 ### Read issues and PRs as JSON; the latest comment wins
 - **Why:** Off a TTY, `gh pr view --comments` prints only the comments, not the body.

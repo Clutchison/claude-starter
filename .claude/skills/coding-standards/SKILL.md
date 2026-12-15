@@ -89,7 +89,7 @@ _Hard._ Never call the function under test, or a helper it shares, to compute wh
 
 ### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
 
-_Judgement._ Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too. Origin: Clutchison/claude-starter#21.
+_Judgement._ A timing setting tests shorten has a floor, and the code exits 2 naming the setting below it; a test of timing code injects its intervals and clock, and at most one test runs the real interval. Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too; a timing setting with no floor accepts a value the code can't honour, and a suite that sleeps the real intervals runs for minutes. Origin: Clutchison/claude-starter#21; Clutchison/claude-starter#116.
 
 ### Pin a list that a later ticket will extend exactly in one test; every other test asserts membership
 
@@ -117,7 +117,11 @@ _Judgement._ A failure that can pass is an HTTP 5xx, a 429 or rate limit, or a n
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name
 
-_Judgement._ This covers docs, comments, docstrings and hand-backs. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999.
+_Hard._ This covers docs, comments, docstrings and hand-backs. An Enforced line names the test or step that fails, and only for the forms it reads. A sentence about an exit code or a timeout is checked by running that path. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999; Clutchison/claude-starter#116.
+
+### A doc that mentions a script's behaviour (exits, file names, conditions) points at its docstring and never restates it
+
+_Hard._ Why: a script's behaviour written in a doc as well as in its docstring drifts from it at the next change. Origin: Clutchison/claude-starter#116.
 
 ## UI state
 

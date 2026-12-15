@@ -6,7 +6,8 @@ Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, an
 
 ## Where else standards live
 
-- Names: `GLOSSARY.md` terms, never those under _Avoid_.
+- Names: `GLOSSARY.md` terms, never those under _Avoid_. A name a docstring or `LESSONS.md` introduces gets its `GLOSSARY.md` entry in the same change, and a code name never reuses a glossary term for another thing.
+- One fact, one home: `docs/agents/domain.md` › Writing.
 - Decisions: the ADRs in `docs/adr/`.
 - Check steps and scripts: the Layer contract in `docs/agents/layer-contract.md` (exit codes, shared helpers, git paths with `-z`; `85-script-idioms` fails the mechanical part).
 
@@ -18,7 +19,7 @@ _Hard._ Never call the function under test, or a helper it shares, to compute wh
 
 ### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
 
-_Judgement._ Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too. Origin: Clutchison/claude-starter#21.
+_Judgement._ A timing setting tests shorten has a floor, and the code exits 2 naming the setting below it; a test of timing code injects its intervals and clock, and at most one test runs the real interval. Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too; a timing setting with no floor accepts a value the code can't honour, and a suite that sleeps the real intervals runs for minutes. Origin: Clutchison/claude-starter#21; Clutchison/claude-starter#116, from #121 (`CI_RUN_DISPATCH_GRACE=0` dispatched twice; the suite slept 111 s for 3.5 s of CPU).
 
 ### Pin a list that a later ticket will extend exactly in one test; every other test asserts membership
 
@@ -34,13 +35,21 @@ _Judgement._ `CheckDCase.run_step()` is the model: a step's arguments go in the 
 
 ## Scripts
 
+### Before writing a helper in a script or test, search the shared modules; a second copy moves there
+
+_Hard._ Search `.claude/hooks/workflow.py`, `scripts/lib/check_step.py`, `.claude/hooks/tests/gitsandbox.py` and `scripts/tests/check_d_case.py` first; a helper that already exists elsewhere moves to one of them, and both callers use it. Why: in #116 shared helpers were rewritten instead of used, and a copy drifts from the helper it copies. Origin: Clutchison/claude-starter#116, its retro.
+
 ### A caller of a rule's one home takes every part of the answer from its return value
 
 _Judgement._ When the caller needs a second fact the home already decides, the home returns it too; the caller never re-derives it beside the call. `ci_workflow()` is the model: its docstring says what it answers. Why: a caller that re-derives part of the rule keeps a second copy that drifts from the home. Origin: Clutchison/claude-starter#104, whole-spec review item 7.
 
 ### A step that hand-parses a standard format lists every form it doesn't read, and a test pins each
 
-_Judgement._ The docstring names each form left out (a submodule in a diff, a block scalar in YAML), and a test feeds each one and asserts what the step does with it. Why: a hand-written parser of git's or YAML's output misses forms the format allows, and #104's reviews found such misses in more than one round. Origin: Clutchison/claude-starter#104, whole-spec review item 1.
+_Judgement._ The docstring names each form left out (a submodule in a diff, a block scalar in YAML), and a test feeds each one and asserts what the step does with it. Take the forms from the format's own reference (the command's option list), not from the tree; reuse a constant another module already keeps (`85-script-idioms` takes git's global options from `git_guardrails.GLOBAL_WITH_VALUE`). Why: a hand-written parser of git's or YAML's output misses forms the format allows, and #104's reviews found such misses in more than one round; in #116 the list of forms a parser doesn't read was never complete. Origin: Clutchison/claude-starter#104, whole-spec review item 1; Clutchison/claude-starter#116, its retro.
+
+### A function that starts a process ends it on every path, and bounds its read by that process's exit
+
+_Judgement._ On every path the process has ended before the function returns: it waits for the exit, and on an error or Ctrl-C kills the process tree and waits. It bounds its read by that process's exit plus a drain, never by the pipe's end of file alone, which a child the process left running holds open. `workflow.tee` is the model: its docstring says how long the drain is. Why: in #116 `tee` needed three fixes for the lifetime of the process it starts. Origin: Clutchison/claude-starter#116, its retro.
 
 ### Resolve and validate a setting only on the path that uses it
 
@@ -64,4 +73,8 @@ _Hard._ `scripts/ci-run`'s `can_pass` is the model. Why: a wait that retried eve
 
 ### A doc says what the code does at that commit; it names an interface's options by purpose, never by count; after a rename, search docs and comments for every renamed name
 
-_Judgement._ This covers docs, comments, docstrings and hand-backs. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it. Origin: Clutchison/swantisserie#999.
+_Hard._ This covers docs, comments, docstrings and hand-backs. An Enforced line names the test or step that fails, and only for the forms it reads. A sentence about an exit code or a timeout is checked by running that path. Why: a sentence that says more than the code does, a count that one more option makes false, or an old name left behind reads as true to the next agent, and only review catches it; in #116 such a sentence was a hard finding on nearly every ticket. Origin: Clutchison/swantisserie#999; Clutchison/claude-starter#116, its retro.
+
+### A doc that mentions a script's behaviour (exits, file names, conditions) points at its docstring and never restates it
+
+_Hard._ Why: a script's behaviour written in a doc as well as in its docstring drifts from it at the next change; in #116 such facts were written in up to four places. Origin: Clutchison/claude-starter#116, whole-spec items 7–10.

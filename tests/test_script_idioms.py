@@ -3,7 +3,8 @@ that reads text itself fails the helper rule, a git call that passes
 --porcelain, --name-only or ls-files without -z fails the -z rule anywhere
 under template/ or bin/, a step's .splitlines(), a test module's git init, a
 workflow.config( outside the hooks and a git call that prints a patch fail
-(#126), a gh call with no timeout fails (#138), and an allowed line passes."""
+(#126), a gh call with no timeout fails (#138), a step's .split("\\n") fails
+(#140), and an allowed line passes."""
 import json
 import sys
 import unittest
@@ -148,6 +149,63 @@ class ScriptIdioms(CheckDCase, unittest.TestCase):
     def test_splitlines_outside_a_step_passes(self):
         for rel in ("template/code/scripts/lib/fixture.py", BIN, HOOK):
             self.write(rel, script("lines = text.splitlines()"))
+        self.assertPasses()
+
+    # The numbering rule's split on "\n" (#140): numbered by hand like .splitlines(.
+    def test_split_on_newline_in_a_managed_step_fails_naming_numbered_lines(self):
+        for rel in (STEP, OVERLAY_STEP):
+            for body in ('lines = text.split("\\n")', "lines = text.split('\\n')",
+                         'head = text.split("\\n", 1)[0]', 'lines = re.split("\\n", text)'):
+                with self.subTest(rel=rel, body=body):
+                    self.assertFailsWith(rel, body, '.split("\\n")', "check_step.numbered_lines")
+                    self.git("rm", "-q", "--cached", rel)
+
+    def test_an_allowed_split_on_newline_passes(self):
+        self.allow('lines = text.split("\\n")')
+        self.write(STEP, script('lines = text.split("\\n")'))
+        self.assertPasses()
+
+    # Review of #140, 3: every spelling of a newline split the rule reads.
+    def test_each_newline_split_spelling_fails(self):
+        for body in (r'lines = re.split(r"\n", text)', r"lines = re.split(R'\n', text)",
+                     r'lines = re.split(pattern=r"\n", string=text)',
+                     r'lines = text.split(sep="\n")', r'lines = text.rsplit(sep = "\n")',
+                     r'tail = text.rsplit("\n", 1)', r'lines = text.split( "\n")',
+                     r'lines = text.split ("\n")'):
+            with self.subTest(body=body):
+                self.assertFailsWith(STEP, body, '.split("\\n")', "check_step.numbered_lines")
+                self.git("rm", "-q", "--cached", STEP)
+
+    # 85's docstring: the splits the numbering rule doesn't read, each pinned.
+    def test_split_on_newline_outside_a_step_or_in_unread_forms_passes(self):
+        for rel in ("template/code/scripts/lib/fixture.py", BIN, HOOK):
+            self.write(rel, script('lines = text.split("\\n")'))
+        self.write(STEP, script(r"""sep = "\n"
+a = text.split(sep)
+b = text.split(os.linesep)
+c = str.split(text, "\n")
+d = str.rsplit(text, "\n")
+e = data.split(b"\n")
+f = text.split("\x0a")
+g = text.split("\012")
+h = text.split("\u000a")
+i = text.split("\N{LINE FEED}")
+j = text.split("\r\n")
+k = text.split('''\n''')
+m = text.split(u"\n")
+n = text.split(f"\n")
+o = re.split("\\n", text)
+q = re.split(rb"\n", data)
+r = re.compile(r"\n").split(text)
+s = text.partition("\n")
+t = text.rpartition("\n")
+u = text.split(r"\n")
+w = re.split("[\n]", text)
+x = re.split(string=text, pattern="\n")
+y = text.split(maxsplit=1, sep="\n")
+z = re.split(r"\n+", text)
+zz = text.split("\n\n")
+v = text.split()"""))
         self.assertPasses()
 
     # The sandbox rule (#126): a test module builds its repo through the shared bases.

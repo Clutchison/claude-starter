@@ -28,7 +28,29 @@ squeezed; it exits 1.
 - The numbering rule, in a managed step (as the helper rule): a .splitlines(
   call (text.splitlines(), .splitlines(True), str.splitlines(text)), which
   also ends a line at a form feed and other Unicode line breaks, so line
-  numbers drift from git's. check_step.numbered_lines numbers lines as git does.
+  numbers drift from git's; and a hand-rolled copy of numbered_lines: a
+  .split( or .rsplit( whose first argument is the string "\\n" or '\\n', given
+  by position or as sep= (text.split("\\n"), .rsplit("\\n", 1),
+  .split(sep="\\n"), spaces around the bracket too), or a re.split( whose
+  pattern is that string, raw or not, by position or as pattern=
+  (re.split(r"\\n", text)). check_step.numbered_lines numbers lines as git
+  does. Splits it doesn't read pass (a test pins each):
+  - a separator in a variable or another expression (text.split(sep),
+    text.split(os.linesep));
+  - a split called through str (str.split(text, "\\n"), str.rsplit(...));
+  - a newline spelled any other way: "\\x0a", "\\012", "\\u000a",
+    "\\N{LINE FEED}", "\\r\\n", a triple-quoted, u, f or bytes string
+    ('''\\n''', u"\\n", f"\\n", b"\\n"), and a raw "\\n" outside re.split
+    (text.split(r"\\n") splits on a backslash and an n);
+  - re.split with the regex escape in a plain string (re.split("\\\\n", ...)),
+    a bytes pattern (rb"\\n"), or a compiled pattern (re.compile(...).split(text));
+  - .partition("\\n") and .rpartition("\\n");
+  - a keyword before sep= or pattern= (text.split(maxsplit=1, sep="\\n"),
+    re.split(string=text, pattern="\\n"));
+  - a pattern or separator that is more than the one newline: a character
+    class (re.split("[\\n]", text)), and re.split(r"\\n+", text) and
+    text.split("\\n\\n"), which cut at runs of newlines or blank lines, so
+    their pieces aren't lines to number.
 - The sandbox rule, in a test module (test_*.py): a git call whose subcommand
   is init. The shared bases build the repo: check_d_case.CheckDCase or
   gitsandbox.GitSandbox.
@@ -132,6 +154,13 @@ TEXT_READS = [
     (re.compile(r"""(['"]) \1\.join\(.*\.split\(\)"""), '" ".join( over .split()',
      "check_step.squeeze"),
 ]
+# The numbering rule: lines split by hand, (pattern, the form named). A split's
+# separator is the string "\n" or '\n' (sep= allowed); re.split's may be raw.
+LINE_SPLITS = [
+    (re.compile(r"\.splitlines\("), ".splitlines()"),  # also str.splitlines(text), (True)
+    (re.compile(r"""\.r?split\s*\(\s*(?:sep\s*=\s*)?(['"])\\n\1"""
+                r"""|\bre\.split\s*\(\s*(?:pattern\s*=\s*)?[rR]?(['"])\\n\2"""), '.split("\\n")'),
+]
 # The -z rule: options that make git print paths, quoted unless -z is given.
 Z_FLAGS = ["--porcelain", "--name-only", "--name-status", "ls-files"]
 STATUS_SHORT = re.compile(r"(?<![\w-])(-s|--short)(?![\w-])")  # with git status only
@@ -211,8 +240,9 @@ def helper_findings(line):
             yield f"{does}: use {helper}"
     if "ls-files" in line and not LISTS.search(line):
         yield "git ls-files: use check_step.tracked or git_paths"
-    if ".splitlines(" in line:  # also str.splitlines(text) and .splitlines(True)
-        yield ".splitlines() in a check step: number lines with check_step.numbered_lines"
+    for pattern, form in LINE_SPLITS:
+        if pattern.search(line):
+            yield f"{form} in a check step: number lines with check_step.numbered_lines"
 
 
 def z_findings(line):

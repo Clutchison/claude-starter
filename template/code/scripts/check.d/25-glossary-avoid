@@ -141,10 +141,10 @@ def typescript_names(path, lines):
     if text is None:
         return []
     added = {n for n, _ in lines}
-    code = code_only(text).split("\n")  # as git counts lines, never on \f or \x85
+    code = dict(numbered_lines(code_only(text)))
     found = [(n, title) for n, title in titles_at(text) if n in added]
     for n in added:
-        m = TS_NAME.match(code[n - 1]) if n <= len(code) else None
+        m = TS_NAME.match(code.get(n, ""))
         if m:
             found.append((n, m.group(1)))
     return sorted(found)

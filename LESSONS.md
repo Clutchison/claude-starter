@@ -147,7 +147,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A seeded `.claude/checks/<step>.json` sets only keys that differ from the step's default
 - **Why:** The four seeds repeated their steps' defaults, and a project owns its seed, so `starter update` never rewrites it: a default changed upstream never reached a project, whose file still held the old value. `26-doc-pointers`' `"prefixes"` was left out of its seed for this reason (#107); the rest were not. A seed may be `{}`, so a project still finds where its settings go; each step's docstring lists its keys. A project built before this owns frozen defaults until it deletes every key equal to the step's default (ADR 0006).
 - **Origin:** retro of spec #104 (claude-starter #116, #118).
-- **Enforced:** `tests/test_e2e.py` `test_no_seeded_settings_key_freezes_its_steps_default` (every seeded settings file in a code build and a TypeScript-overlay build, each key against its step's `DEFAULTS`).
+- **Enforced:** `tests/test_e2e.py` `test_no_seeded_settings_key_freezes_its_steps_default` (every seeded settings file in a build of each layer and overlay: core, code, full, python and typescript; each key against its step's `DEFAULTS`).
 
 ### A fresh worktree runs `scripts/setup` before anything else
 - **Why:** Without its own install/build/codegen, tests in a new worktree silently ran the main checkout's stale build.
@@ -354,11 +354,6 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 33).
 - **Enforced:** code `coding-standards` skill, _Skeleton_ › Outside services (_Judgement._); enforced by the Standards reviewer. Doc only.
 
-### A list a later ticket will extend is pinned exactly in one test; every other test asserts membership
-- **Why:** In bean-gpt spec #84 later tickets had to loosen an earlier ticket's exact-list assertions four times, which cost two stopped implementers and four orchestrator decisions.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 34).
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); enforced by the Standards reviewer. Doc only.
-
 ### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
 - **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).
@@ -407,10 +402,10 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
 - **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet); Spec review axis. Doc only.
 
-### When several tickets add to one list, one pins it whole and the rest assert membership; an extending ticket lists the tests it changes
+### A list a later ticket will extend is pinned exactly in one test, and every other test asserts membership; an extending ticket lists the tests it changes
 - **Why:** In bean-gpt spec #84 later tickets had to loosen an earlier ticket's exact-list assertions four times, costing two stopped implementers and four orchestrator decisions.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the reversal bullet). Doc only.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122; #124, story 34).
+- **Enforced:** writing the tickets: full `docs/agents/implementing.md` › Writing tickets (under the reversal bullet). The test itself: code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._), and this repo's `CODING_STANDARDS.md` › Tests; enforced by the Standards reviewer. Doc only.
 
 ### A criterion asks for a screenshot only with a tool that takes one; an undrivable action is a `ready-for-human` step
 - **Why:** In bean-gpt spec #84 one ticket asked for a screenshot with no evidence tool, and another for an import through a native file dialog the drive tool can't work.
@@ -594,7 +589,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
 - **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
-- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to `squash-<PREFIX>-<spec#>-<ticket#>-check.log` (and `-local-green.log` for `--local-green`, through `workflow.tee`) in the temp dir, prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: full `docs/agents/implementing.md` › Squashing into the spec branch (#127), doc only.
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: full `docs/agents/implementing.md` › Squashing into the spec branch (#127), doc only.
 
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.

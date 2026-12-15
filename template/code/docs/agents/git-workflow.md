@@ -23,7 +23,7 @@ Never stack work on a red tip, local or CI: fix it on a new branch first.
 
 ## Green
 
-`scripts/check` is the one definition of green. It runs every step in `scripts/check.d/` in name order; the pre-commit hook and the CI `check` job run the same script. The hook skips it for a commit of exactly the tracked tree it just passed on with no untracked, not-ignored file present (the green stamp; the comment at the top of `scripts/check` says how). A failing check is fixed, not reported as done, and not skipped (`--no-verify` only moves the failure to CI).
+`scripts/check` is the one definition of green. It runs every step in `scripts/check.d/` in name order; the pre-commit hook and the CI `check` job run the same script. The hook skips it for a commit of the tree a pass stamped (the green stamp: when a pass writes one, the comment starting "The green stamp" in `scripts/check`). A failing check is fixed, not reported as done, and not skipped (`--no-verify` only moves the failure to CI).
 
 A heavy suite (browser e2e, real-engine or model tests) goes in `scripts/check.d/ci/` as a CI-only step, named like any other (`90-e2e`), so the pre-commit hook stays fast. `scripts/check` runs those steps after the rest only when `CI` is set, and names each one it skips otherwise. CI sets `CI`, and so does `--local-green`, so both run everything; to run them yourself, `CI=1 scripts/check`. Never guard a step with its own `if [ -z "$CI" ]`: then nothing says it was skipped.
 

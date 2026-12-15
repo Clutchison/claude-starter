@@ -1,8 +1,9 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
 Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
-scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it
-encodes are the Branch rules in docs/agents/issue-tracker.md:
+scripts/apply-ruleset, scripts/squash-ticket, scripts/ci-run and scripts/spec-log
+import it from this directory. Rules it encodes are the Branch rules in
+docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -22,11 +23,14 @@ checked out (scripts/setup, as CI runs it before scripts/check).
 tee() runs a command and copies its output to a log file as it streams, so a caller
 that cuts the script's own output (`| tail`) still finds all of it in the log.
 mute() points a stream whose reader went away (`| head`) at the null device, so a
-script finishes its steps instead of stopping at its next line of output.
+script finishes its steps instead of stopping at its next line of output; say() and
+warn() print a script's lines through it (scripts/merge-pr, scripts/squash-ticket,
+scripts/ci-run).
 
 gh_out() runs a gh command and returns its output, raising RuntimeError when it fails
 (GhTimeout, a RuntimeError, when it runs past its timeout); gh_json() parses that
-output as JSON. Deadline is a wait's bound (scripts/merge-pr, scripts/ci-run).
+output as JSON. Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr,
+scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
 from the .claude/starter.json read_config() reads (refusing one it can't read).
@@ -47,12 +51,14 @@ since a non-empty .claude/worktrees/ holds real work.
 
 import json
 import os
+import queue
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import NamedTuple, Optional
 
@@ -143,12 +149,16 @@ class Deadline:
         self.end = time.monotonic() + seconds
 
     def left(self):
-        """Seconds until the bound; zero or less once it has passed."""
-        return self.end - time.monotonic()
+        """Seconds until the bound; zero once it has passed, never less."""
+        return max(0.0, self.end - time.monotonic())
+
+    def expired(self):
+        """Whether the bound has passed."""
+        return self.left() == 0
 
     def sleep(self, seconds):
         """Sleep seconds, but never past the bound."""
-        time.sleep(max(0, min(seconds, self.left())))
+        time.sleep(min(seconds, self.left()))
 
 
 def gh_out(cwd, *args, timeout=None):
@@ -279,14 +289,18 @@ def ci_workflow(found):
 GH_RUN_LIST_COMMIT = "2.40.0"  # the first gh with `run list --commit` (cli/cli#8350)
 
 
+class GhTooOld(RuntimeError):
+    """This gh lacks a flag the call needs; trying again can't help."""
+
+
 def runs_on_tip(cwd, branch, sha, ci, timeout=None):
     """The runs of workflow ci (a file name, ci_workflow()'s) on branch whose headSha
     is sha, newest first, as gh lists them: {databaseId, headSha, status, conclusion,
     url}. Right after a dispatch the newest run on the branch can be an older commit's,
     so a caller keys on the exact tip; gh is asked for that commit's runs (--commit), so
     newer runs on the branch never push them past --limit (gh GH_RUN_LIST_COMMIT or
-    later; an older gh is refused naming it). Raise RuntimeError when gh
-    fails (GhTimeout past timeout seconds), ValueError when it prints no JSON."""
+    later; an older gh raises GhTooOld naming it). Raise RuntimeError when gh fails
+    (GhTimeout past timeout seconds), ValueError when it prints no JSON."""
     try:
         runs = gh_json(cwd, "run", "list", "--branch", branch, "--commit", sha,
                        "--workflow", ci, "--json",
@@ -294,7 +308,7 @@ def runs_on_tip(cwd, branch, sha, ci, timeout=None):
                        timeout=timeout)
     except RuntimeError as e:
         if "unknown flag: --commit" in str(e):
-            raise RuntimeError(f"this gh has no `run list --commit`, which needs gh "
+            raise GhTooOld(f"this gh has no `run list --commit`, which needs gh "
                                f"{GH_RUN_LIST_COMMIT} or later: upgrade gh") from e
         raise
     return [r for r in runs if r.get("headSha") == sha]
@@ -348,7 +362,7 @@ def look_up(directory, wanted, seconds):
             answers[name] = proc
             continue
         try:
-            out, err = proc.communicate(timeout=max(0, deadline.left()))
+            out, err = proc.communicate(timeout=deadline.left())
         except subprocess.TimeoutExpired:
             # kill the whole group: a child of gh holding the pipes would keep us waiting
             kill_tree(proc)
@@ -648,10 +662,6 @@ def catch_up(here, seconds):
     GitHub lookups share seconds. Returns one line per step: main, then each worktree.
     Never changes a ref other than main and the pruned branches."""
     deadline = Deadline(seconds)
-
-    def left():
-        return max(0.0, deadline.left())
-
     main = main_checkout(here)
     settings = config(here)
     prefix = settings.get("prefix")
@@ -667,7 +677,7 @@ def catch_up(here, seconds):
     issues = settings.get("tracker") != "local"
     wanted = {(branch, name): argv for _, branch in trees
               for name, argv in lookups(prefix, branch, issues).items()}
-    answers = look_up(main, wanted, left()) if wanted else {}
+    answers = look_up(main, wanted, deadline.left()) if wanted else {}
     for path, branch in trees:
         mine = {name: a for (b, name), a in answers.items() if b == branch}
         try:
@@ -724,6 +734,22 @@ def mute(stream):
         os.close(null)
 
 
+def say(line):
+    """A line of progress on stdout; once its reader is gone (`| head`), none."""
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        mute(sys.stdout)
+
+
+def warn(text):
+    """text on stderr; once its reader is gone, nowhere."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except BrokenPipeError:
+        mute(sys.stderr)
+
+
 def _echo(chunk):
     try:
         sys.stdout.buffer.write(chunk)
@@ -732,18 +758,43 @@ def _echo(chunk):
         mute(sys.stdout)  # the caller stopped reading; the log still gets it all
 
 
+# Seconds tee() waits for more output once its command has exited: a child it left
+# running with the command's stdout (a daemon started with `&`) would hold the pipe open
+# forever. Output already read by then is always kept.
+TEE_DRAIN = 1.0
+
+
+def _pump(pipe, chunks, stop):
+    """Put each chunk read from pipe on chunks until stop is set (later chunks are read
+    and dropped, so a writer never blocks on a full pipe), then None at end of file or
+    on a read error, then close pipe. Runs in tee()'s reader thread, which alone owns
+    pipe."""
+    with pipe:
+        try:
+            for chunk in iter(lambda: os.read(pipe.fileno(), 65536), b""):
+                if not stop.is_set():
+                    chunks.put(chunk)
+        except OSError:
+            pass
+        chunks.put(None)
+
+
 def tee(argv, cwd, log, env=None):
     """Run argv in cwd and return its exit code. Its stdout and stderr, combined, stream
     to this process's stdout and, unless log is None, are copied as they come to the
     file log, truncated first: a caller that cuts this process's output (`| tail`)
     never cuts the log, and one that stops reading it (`| head`) never stops the
-    command. The log is opened only once argv has started, so it exists only for a
-    command that ran. Raises OSError when argv can't start, and LogFailed when the log
-    can't be written, after killing argv and everything it started (so too on any
-    other exception, Ctrl-C included): nothing keeps running in a tree the caller then
-    resets or removes. argv runs in its own session (start_new_session), with stdin
-    from the null device, so a terminal's Ctrl-C reaches it only as kill_tree()'s
-    SIGKILL: its own INT or TERM traps don't run."""
+    command. Reading stops at the end of the output, or TEE_DRAIN seconds after argv
+    exits while a child it left running still holds its stdout: what was read by then
+    is all copied, however slow this process's reader; the child keeps running, and
+    what it writes later goes nowhere. The log is opened only once argv
+    has started, so it exists only for a command that ran. Raises OSError when argv
+    can't start, and LogFailed when the log can't be written, after killing argv and
+    everything it started (so too on any other exception, Ctrl-C included): nothing
+    keeps running in a tree the caller then resets or removes. argv runs in its own
+    session (start_new_session), with stdin from the null device, so a terminal's
+    Ctrl-C reaches it only as kill_tree()'s SIGKILL: its own INT or TERM traps don't
+    run."""
     try:
         sys.stdout.flush()
     except BrokenPipeError:
@@ -751,22 +802,24 @@ def tee(argv, cwd, log, env=None):
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             start_new_session=True)
+    chunks, stop = queue.Queue(), threading.Event()
+    reader = threading.Thread(target=_pump, args=(proc.stdout, chunks, stop), daemon=True)
+    reader.start()
     try:
-        with proc.stdout:
-            try:
-                # unbuffered: nothing left to flush on close
-                copy = open(os.devnull if log is None else log, "wb", buffering=0)
-            except OSError as e:
-                raise LogFailed(f"can't write the log {log}: {e}") from e
-            with copy:
-                for chunk in iter(lambda: os.read(proc.stdout.fileno(), 65536), b""):
-                    try:
-                        view = memoryview(chunk)
-                        while view:
-                            view = view[copy.write(view):]
-                    except OSError as e:
-                        raise LogFailed(f"writing the log {log} failed: {e}") from e
-                    _echo(chunk)
+        try:
+            # unbuffered: nothing left to flush on close
+            copy = open(os.devnull if log is None else log, "wb", buffering=0)
+        except OSError as e:
+            raise LogFailed(f"can't write the log {log}: {e}") from e
+        with copy:
+            for chunk in _chunks(proc, chunks, stop):
+                try:
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[copy.write(view):]
+                except OSError as e:
+                    raise LogFailed(f"writing the log {log} failed: {e}") from e
+                _echo(chunk)
     except BaseException:
         try:
             kill_tree(proc)
@@ -775,6 +828,40 @@ def tee(argv, cwd, log, env=None):
         proc.wait()
         raise
     return proc.wait()
+
+
+def _chunks(proc, chunks, stop):
+    """tee()'s output chunks from its reader thread's queue, until end of file. Once
+    proc has exited, waiting for more is bounded by TEE_DRAIN: then stop is set and
+    what is already queued is yielded, never dropped."""
+    until = None
+    while True:
+        if until is None and proc.poll() is not None:
+            until = time.monotonic() + TEE_DRAIN
+        wait = 0.1 if until is None else until - time.monotonic()
+        try:
+            chunk = chunks.get(timeout=wait) if wait > 0 else chunks.get_nowait()
+        except queue.Empty:
+            if wait > 0:
+                continue
+            stop.set()
+            yield from _queued(chunks)
+            return
+        if chunk is None:
+            return
+        yield chunk
+
+
+def _queued(chunks):
+    """The chunks already on the queue, up to end of file."""
+    while True:
+        try:
+            chunk = chunks.get_nowait()
+        except queue.Empty:
+            return
+        if chunk is None:
+            return
+        yield chunk
 
 
 def check_locally(main, sha, say=print, log=None):

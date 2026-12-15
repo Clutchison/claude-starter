@@ -177,6 +177,48 @@ class Deadline(CiRun):
         self.assertEqual(self.s.gh_calls(), [])
 
 
+class FailedListing(CiRun):
+    """A `gh run list` that fails in a way that can pass (an HTTP 5xx, a rate limit, a
+    network error, output that isn't JSON) says nothing about CI, so it is tried again
+    until the deadline (#116 review, 2); one that can't pass (no auth, a 4xx, an
+    unknown workflow) exits 1 at once, naming gh's message (#116 review, 2a)."""
+
+    def test_a_listing_that_fails_then_answers_is_tried_again(self):
+        for stderr in ("HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+                       "API rate limit exceeded for user ID 1.",
+                       "error connecting to api.github.com"):
+            with self.subTest(stderr=stderr):
+                self.s.set_gh(runs=[self.run_on(self.tip, "success", 7)],
+                              fail_times={"run list": 2}, fail_stderr=stderr)
+                out = self.ci_run("--timeout", "30")
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assertEqual(out.stdout.count("trying again"), 2, out.stdout)
+                self.assertEqual(self.dispatches(), [])
+
+    def test_a_listing_that_keeps_failing_exits_124_naming_the_failure(self):
+        self.s.set_gh(fail=["run list"], fail_stderr="HTTP 503: Service Unavailable")
+        out = self.ci_run("--timeout", "5")
+        self.assertEqual(out.returncode, 124, out.stdout + out.stderr)
+        self.assertIn("trying again", out.stdout)
+        self.assertIn("rerun `scripts/ci-run --timeout 5`", out.stderr)
+        self.assertIn("HTTP 503", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_a_listing_that_cannot_pass_exits_1_at_once_naming_it(self):
+        for stderr in ("HTTP 401: Bad credentials (https://api.github.com/graphql)",
+                       "could not find any workflows named check.yml",
+                       "HTTP 404: Not Found (https://api.github.com/repos/x/y)",
+                       "To get started with GitHub CLI, please run:  gh auth login"):
+            with self.subTest(stderr=stderr):
+                self.s.set_gh(fail=["run list"], fail_stderr=stderr)
+                out = self.ci_run("--timeout", "30")
+                self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+                self.assertIn(stderr.split("  ")[0], out.stderr)
+                self.assertNotIn("trying again", out.stdout)
+                self.assertLess(out.seconds, 15)
+                self.assertNotIn("Traceback", out.stderr)
+
+
 class DispatchOnce(CiRun):
     def test_a_rerun_before_the_dispatched_run_is_listed_does_not_dispatch_again(self):
         self.s.set_gh(on_dispatch={"statuses": ["queued"], "conclusion": "",

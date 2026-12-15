@@ -70,6 +70,7 @@ from typing import NamedTuple, Optional
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
 import workflow  # noqa: E402
+from workflow import say, warn  # noqa: E402
 
 USAGE = ("usage: scripts/squash-ticket [--local-green] <ticket#>\n"
          "       scripts/squash-ticket [--local-green] --review <spec#>\n"
@@ -89,22 +90,6 @@ def run(args, cwd, check=True):
 
 def git(cwd, *args, check=True):
     return run(["git", *args], cwd, check).stdout.strip()
-
-
-def say(line):
-    """A line of progress on stdout; once its reader is gone (`| head`), none."""
-    try:
-        print(line, flush=True)
-    except BrokenPipeError:
-        workflow.mute(sys.stdout)
-
-
-def warn(text):
-    """text on stderr; once its reader is gone, nowhere."""
-    try:
-        print(text, file=sys.stderr, flush=True)
-    except BrokenPipeError:
-        workflow.mute(sys.stderr)
 
 
 PRINT_CI_WORKFLOW = "--ci-workflow"
@@ -228,10 +213,12 @@ def require_green(main, branch, tip, workflow_ci):
 
 TAIL = 40
 TAIL_BYTES = 64 * 1024
+# the check logs' kinds: the check on the squashed spec tip, and --local-green's
+CHECK_LOG, LOCAL_GREEN_LOG = "check", "local-green"
 
 
 def check_log(spec_branch, ticket, kind):
-    """Where the check's output is kept: kind is "check" or "local-green"."""
+    """Where the check's output is kept: kind is CHECK_LOG or LOCAL_GREEN_LOG."""
     return Path(tempfile.gettempdir()) / f"squash-{spec_branch}-{ticket or 'review'}-{kind}.log"
 
 
@@ -331,8 +318,8 @@ def squash(local_green, review, n):
         require_clean(source_wt, ignored=True)
     tip = git(main, "rev-parse", source)
     if local_green:
-        require_local_green(main, source, tip, check_log(spec_branch, ticket,
-                                                         "local-green"))
+        require_local_green(main, source, tip,
+                            check_log(spec_branch, ticket, LOCAL_GREEN_LOG))
     else:
         require_green(main, source, tip, ci)
 
@@ -385,7 +372,7 @@ def squash(local_green, review, n):
     if not workflow.set_up(str(spec_wt), say, piped=True):
         raise undo("scripts/setup failed on the squash")
     say(f"running scripts/check in {spec_wt}")
-    log = check_log(spec_branch, ticket, "check")
+    log = check_log(spec_branch, ticket, CHECK_LOG)
     clear_log(log, undo)
     try:
         checked = workflow.tee(workflow.script(spec_wt / "scripts" / "check"), spec_wt,

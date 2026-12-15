@@ -73,5 +73,5 @@ The one comment on a spec issue that the orchestrator keeps current: where the s
 _Avoid_: progress file, status comment, run log
 
 **Check log**:
-The file in the temp dir where `scripts/squash-ticket` keeps the full output of the `scripts/check` it runs (`squash-<PREFIX>-<spec#>-<ticket#>-check.log`, or `-local-green.log`), named in its failure. A file on one machine, overwritten by the next run of the same squash; not the **Spec log**, which is a comment on the spec issue.
+The file in the temp dir where `scripts/squash-ticket` keeps the full output of the `scripts/check` it runs (its name: `squash-ticket`'s docstring), named in its failure. A file on one machine, overwritten by the next run of the same squash; not the **Spec log**, which is a comment on the spec issue.
 _Avoid_: squash log, output log

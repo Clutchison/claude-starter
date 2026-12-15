@@ -52,7 +52,8 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 - `on_dispatch`: fields of the run `workflow run <w> --ref <b>` adds at the front of
   `runs` (default {"status": "queued", "conclusion": ""}; `appear_after` sets
   `hidden`), on the commit origin's `<b>` points at (`git ls-remote`, from the cwd),
-  numbered from `next_run` (default 500), with `workflowName` <w> and a url under
+  numbered 500, 501 and on (the fake keeps the next number in its own `next_run`),
+  with `workflowName` <w> and a url under
   https://github.com/<repo>/actions/runs/.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
 - `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
@@ -60,7 +61,8 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
 - `unknown_flags`: flags this gh lacks: a call passing one prints gh's
   "unknown flag: <flag>" and exits 1, as an older gh does.
 - `fail`: list of command prefixes (e.g. "pr view") that print an error and exit 1;
-  `fail_times`: {prefix: n} fails only the next n such calls; `land_then_fail`:
+  `fail_times`: {prefix: n} fails only the next n such calls; `fail_stderr`: what
+  those failures print (default "gh: fake failure"); `land_then_fail`:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
   write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
   0; `hang`: prefixes that sleep 60s (in a child) first; `slow`: {prefix: seconds}
@@ -155,7 +157,7 @@ if once:
     times[once] -= 1
     save()
 if hit or once:
-    print("gh: fake failure", file=sys.stderr)
+    print(state.get("fail_stderr", "gh: fake failure"), file=sys.stderr)
     sys.exit(1)
 if matches(state.get("not_json", [])):
     print("<html>not JSON</html>")

@@ -23,9 +23,10 @@ checked out (scripts/setup, as CI runs it before scripts/check).
 tee() runs a command and copies its output to a log file as it streams, so a caller
 that cuts the script's own output (`| tail`) still finds all of it in the log.
 mute() points a stream whose reader went away (`| head`) at the null device, so a
-script finishes its steps instead of stopping at its next line of output; say() and
-warn() print a script's lines through it (scripts/merge-pr, scripts/squash-ticket,
-scripts/ci-run).
+script finishes its steps instead of stopping at its next line of output; muting()
+calls it when a write fails because is_closed_pipe(), and re-raises any other write
+error. say() and warn() print a script's lines through muting() (scripts/merge-pr,
+scripts/squash-ticket, scripts/ci-run).
 
 gh_out() runs a gh command and returns its output, raising GhFailed (a RuntimeError,
 which keeps gh's own message apart from the call) when it fails, and GhTimeout (a
@@ -54,6 +55,8 @@ content) is no change either, so changes() drops both; `worktrees` is never list
 since a non-empty .claude/worktrees/ holds real work.
 """
 
+import contextlib
+import errno
 import json
 import math
 import os
@@ -810,9 +813,22 @@ class LogFailed(Exception):
     """tee() could not write its log; the command it ran is stopped."""
 
 
+# The errnos, besides BrokenPipeError's, that a write fails with once its reader is
+# gone: on Windows EINVAL, as its C runtime reports ERROR_NO_DATA, a pipe whose reader
+# has closed; elsewhere none, since EINVAL there is a real write error (an O_DIRECT
+# file, procfs).
+GONE_READER_ERRNOS = frozenset({errno.EINVAL}) if os.name == "nt" else frozenset()
+
+
+def is_closed_pipe(error):
+    """Whether OSError error is a write's reader having gone: a BrokenPipeError, or an
+    errno in GONE_READER_ERRNOS (EINVAL, only on Windows)."""
+    return isinstance(error, BrokenPipeError) or error.errno in GONE_READER_ERRNOS
+
+
 def mute(stream):
     """Point stream (sys.stdout or sys.stderr) at the null device: its reader is gone
-    (BrokenPipeError), so later writes, this process's and its children's, go nowhere
+    (is_closed_pipe()), so later writes, this process's and its children's, go nowhere
     instead of failing."""
     null = os.open(os.devnull, os.O_WRONLY)
     try:
@@ -821,28 +837,35 @@ def mute(stream):
         os.close(null)
 
 
+@contextlib.contextmanager
+def muting(stream):
+    """Run the block's writes to stream; when one fails because stream's reader is
+    gone (is_closed_pipe()), mute stream and go on after the block. Any other OSError
+    is raised."""
+    try:
+        yield
+    except OSError as e:
+        if not is_closed_pipe(e):
+            raise
+        mute(stream)
+
+
 def say(line):
     """A line of progress on stdout; once its reader is gone (`| head`), none."""
-    try:
+    with muting(sys.stdout):
         print(line, flush=True)
-    except BrokenPipeError:
-        mute(sys.stdout)
 
 
 def warn(text):
     """text on stderr; once its reader is gone, nowhere."""
-    try:
+    with muting(sys.stderr):
         print(text, file=sys.stderr, flush=True)
-    except BrokenPipeError:
-        mute(sys.stderr)
 
 
 def _echo(chunk):
-    try:
+    with muting(sys.stdout):  # once the caller stops reading, the log still gets it all
         sys.stdout.buffer.write(chunk)
         sys.stdout.buffer.flush()
-    except BrokenPipeError:
-        mute(sys.stdout)  # the caller stopped reading; the log still gets it all
 
 
 # Seconds tee() waits for more output once its command has exited: a child it left
@@ -882,10 +905,8 @@ def tee(argv, cwd, log, env=None):
     session (start_new_session), with stdin from the null device, so a terminal's
     Ctrl-C reaches it only as kill_tree()'s SIGKILL: its own INT or TERM traps don't
     run."""
-    try:
+    with muting(sys.stdout):
         sys.stdout.flush()
-    except BrokenPipeError:
-        mute(sys.stdout)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             start_new_session=True)

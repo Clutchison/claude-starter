@@ -227,6 +227,8 @@ class Managed(unittest.TestCase):
 
 
 class GitPaths(CheckDCase, unittest.TestCase):
+    @unittest.skipIf(os.name == "nt",
+                     "Windows file names can't hold a double quote or a non-UTF-8 byte")
     def test_a_path_with_a_space_a_quote_and_a_non_utf_8_byte_comes_back_unchanged(self):
         name = os.fsdecode(b'a "b\xff.md')
         try:
@@ -360,6 +362,7 @@ class AddedLines(CheckDCase, unittest.TestCase):
                          {"a.py": [(1, "x")], "b c.py": [(1, "y")]})
         self.assertEqual(added_lines(self.root / "sub", "HEAD", "a.py"), {"a.py": [(1, "x")]})
 
+    @unittest.skipIf(os.name == "nt", "Windows file names can't hold a double quote")
     def test_a_path_with_a_space_and_a_quote_arrives_whole(self):
         self.write("a.py", "")
         self.commit()

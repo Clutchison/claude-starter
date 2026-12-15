@@ -55,6 +55,10 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   numbered 500, 501 and on (the fake keeps the next number in its own `next_run`),
   with `workflowName` <w> and a url under
   https://github.com/<repo>/actions/runs/.
+- `on_call`: {prefix: {key: value}}: each call matching prefix (e.g. "pr merge")
+  first merges those keys into this state, so that call and every later one see
+  them; a failure meant only for the calls after a script's first step (merge-pr's
+  wait reads, the read after `pr update-branch`) is set this way.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
 - `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
   lists (`workflow.triage_labels()`), so the fixture cannot drift from the doc.
@@ -64,7 +68,10 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   `fail_times`: {prefix: n} fails only the next n such calls; `fail_stderr`: what
   those failures print (default "gh: fake failure"); `land_then_fail`:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
-  write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
+  write that errors after it landed; `fail_stdout`: what those failures print on
+  stdout (default nothing); `kill_times`: {prefix: n} kills the next n such calls
+  with SIGKILL (POSIX), as earlyoom does, after printing `kill_stdout` (default
+  nothing) on stdout; `not_json`: prefixes that print non-JSON and exit
   0; `hang`: prefixes that sleep 60s (in a child) first; `slow`: {prefix: seconds}
   sleeps that long, then answers; `land_then_hang`: {prefix: n} does the next n such
   calls, then sleeps 60s (in a child) before exiting, as a `gh` write that landed but
@@ -157,6 +164,10 @@ def matches(prefixes):
     return next((p for p in prefixes if args[:len(p.split())] == p.split()), None)
 
 
+for prefix, keys in state.get("on_call", {}).items():
+    if args[:len(prefix.split())] == prefix.split():
+        state.update(keys)
+        save()
 unknown = next((a for a in args if a in state.get("unknown_flags", [])), None)
 if unknown:
     print(f"unknown flag: {unknown}\n\nUsage:  gh {' '.join(args[:2])} [flags]",
@@ -176,8 +187,17 @@ if once:
     times[once] -= 1
     save()
 if hit or once:
+    print(state.get("fail_stdout", ""), end="")
     print(state.get("fail_stderr", "gh: fake failure"), file=sys.stderr)
     sys.exit(1)
+kills = state.get("kill_times", {})
+kill = matches([p for p, n in kills.items() if n > 0])
+if kill:
+    kills[kill] -= 1
+    save()
+    print(state.get("kill_stdout", ""), end="", flush=True)
+    import signal
+    os.kill(os.getpid(), signal.SIGKILL)
 if matches(state.get("not_json", [])):
     print("<html>not JSON</html>")
     sys.exit(0)

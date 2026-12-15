@@ -11,7 +11,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import FAST_GH, GitSandbox  # noqa: E402
+from gitsandbox import FAST_GH, GhTimedOut, GitSandbox  # noqa: E402
 import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
@@ -33,6 +33,11 @@ class MergePr(unittest.TestCase):
     def merge(self, *args, env=None):
         return self.s.run([self.s.repo / "scripts" / "merge-pr", "--interval", "0.05",
                            *args, "5"], env=env)
+
+    def after_merge(self, **state):
+        """Set the fake gh's state once auto-merge is on (its `on_call`), so only
+        the wait's reads see it, never merge-pr's first read."""
+        self.s.set_gh(on_call={"pr merge": state})
 
     def calls(self, *prefix):
         return [c for c in self.s.gh_calls() if c[:len(prefix)] == list(prefix)]
@@ -123,51 +128,137 @@ class Paths(MergePr):
         self.assertIn("conflicts with main", out.stderr)
 
 
+READ = "`gh pr view 5 --json number,state,baseRefName,headRefName,headRefOid," \
+       "mergeStateStatus`"
+
+
+# #145: the wait retries only a read that can pass on a second try (workflow.can_pass,
+# or a read cut short by the wait's deadline); any other failed read ends it with exit 1.
 class RetriedReads(MergePr):
-    @unittest.skipIf(sys.platform == "win32", "wraps the fake gh in a shell script, "
-                     "which Windows cannot start as gh (only gh.exe)")
     def test_reads_failing_in_the_wait_loop_are_said_and_retried(self):
         self.pr(states=["OPEN", "OPEN", "MERGED"])
         # merge-pr's own first read happens before `pr merge`; fail the next two
-        wrapper = self.s.bin / "gh-real"
-        (self.s.bin / "gh").rename(wrapper)
-        (self.s.bin / "gh").write_text(
-            "#!/bin/sh\n"
-            "if [ \"$1 $2\" = 'pr merge' ]; then\n"
-            f"  {sys.executable} -c \"import json;p='{self.s.gh_state}';"
-            "s=json.load(open(p));s['fail_times']={'pr view':2};json.dump(s,open(p,'w'))\"\n"
-            "fi\n"
-            f"exec {wrapper} \"$@\"\n")
-        (self.s.bin / "gh").chmod(0o755)
+        self.after_merge(fail_times={"pr view": 2}, fail_stderr="HTTP 502: Bad Gateway")
         out = self.merge()
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(
-            out.stdout.count("reading PR #5 failed: gh: fake failure; trying again"), 2)
+            out.stdout.count(f"{READ} failed: HTTP 502: Bad Gateway; trying again"), 2)
         self.assertIn("PR #5: merged", out.stdout)
+
+    def test_a_rate_limited_read_in_the_wait_is_retried(self):
+        self.pr(states=["OPEN", "OPEN", "MERGED"])
+        self.after_merge(fail_times={"pr view": 1},
+                         fail_stderr="HTTP 429: API rate limit exceeded for user ID 1")
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.count("API rate limit exceeded for user ID 1; trying "
+                                          "again"), 1)
+        self.assertIn("PR #5: merged", out.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "a signal kills a process only on POSIX")
+    def test_a_read_in_the_wait_killed_by_a_signal_is_retried(self):
+        self.pr(states=["OPEN", "OPEN", "MERGED"])
+        self.after_merge(kill_times={"pr view": 1})
+        out = self.merge()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.count(f"{READ} failed: killed by signal 9; trying "
+                                          "again"), 1)
+        self.assertIn("PR #5: merged", out.stdout)
+
+    def ends_the_wait(self, stderr):
+        self.pr()
+        self.after_merge(fail=["pr view"], fail_stderr=stderr)
+        out = self.merge("--timeout", "3")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(len(self.calls("pr", "view")), 2)  # the first read, one wait read
+        self.assertIn(f"{READ} failed: {stderr}", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertNotIn("trying again", out.stdout)
+        self.assertNotIn("has not merged within", out.stderr)
+
+    def test_an_auth_error_in_the_wait_ends_it_at_once(self):
+        self.ends_the_wait("HTTP 401: Bad credentials (https://api.github.com/graphql)")
+
+    def test_a_logged_out_gh_in_the_wait_ends_it_at_once(self):
+        self.ends_the_wait("To get started with GitHub CLI, please run: gh auth login")
+
+    def test_an_unknown_pr_in_the_wait_ends_it_at_once(self):
+        self.ends_the_wait("GraphQL: Could not resolve to a PullRequest with the number "
+                           "of 5. (repository.pullRequest)")
+
+    def test_reads_in_the_wait_that_are_not_json_are_retried_until_the_timeout(self):
+        self.pr()
+        self.after_merge(not_json=["pr view"])
+        out = self.merge("--timeout", "1")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertGreaterEqual(out.stdout.count(f"{READ} gave no JSON: "), 2)
+        self.assertGreaterEqual(out.stdout.count("; trying again"), 2)
+        # the last read may be one the deadline cut short, so only the call is pinned
+        self.assertIn(f"the last read failed: {READ}", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_a_first_read_failing_with_a_server_error_exits_1_without_retrying(self):
+        self.pr()
+        self.s.set_gh(fail_times={"pr view": 1}, fail_stderr="HTTP 502: Bad Gateway")
+        out = self.merge()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"{READ} failed: HTTP 502: Bad Gateway", out.stderr)
+        self.assertEqual(len(self.calls("pr", "view")), 1)
+        self.assertEqual(self.calls("pr", "merge"), [])
+
+
+# #145: gh_json's ValueError never escapes main(): output that isn't JSON outside the
+# wait is exit 1, naming the read.
+class NotJson(MergePr):
+    def test_a_first_read_that_is_not_json_exits_1_naming_it(self):
+        self.pr()
+        self.s.set_gh(not_json=["pr view"])
+        out = self.merge()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"{READ} gave no JSON", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(self.calls("pr", "merge"), [])
+
+    def test_a_read_after_an_update_that_is_not_json_exits_1_naming_it(self):
+        self.pr(statuses=["BEHIND", "CLEAN"])
+        self.s.set_gh(on_call={"pr update-branch": {"not_json": ["pr view"]}})
+        out = self.merge()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"{READ} gave no JSON", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(len(self.calls("pr", "update-branch", "5")), 1)
+        self.assertEqual(self.calls("pr", "merge"), [])
+
+
+class GhFailures(MergePr):
+    # #145: merge-pr's own gh() fell back to stdout; gh_out still says something
+    def test_a_failed_call_with_an_empty_stderr_still_says_something(self):
+        self.pr()
+        self.s.set_gh(fail=["pr merge"], fail_stderr="")
+        out = self.merge()
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("`gh pr merge 5 --squash --auto` failed: no message (exit 1)",
+                      out.stderr)
 
 
 # Review of #138, 1: each single gh call's bound is a named constant that
 # STARTER_GH_TIMEOUT replaces; a fake gh that hangs (60 s) is stopped at about 1 s, and
 # merge-pr exits as it does on any failed call.
-class GhTimeouts(MergePr):
-    def stopped(self, out, *words):
-        self.assertEqual(out.returncode, 1, out.stderr)
-        for word in words:
-            self.assertIn(word, out.stderr)
-        self.assertNotIn("Traceback", out.stderr)
-        self.assertLess(out.seconds, 30)
+class GhTimeouts(GhTimedOut, MergePr):
+    def stopped(self, out, call):
+        self.timed_out(out, call)
         self.assertTrue(self.wt.exists())
 
     def test_a_first_read_that_times_out_exits_1(self):
         self.pr()
         self.s.set_gh(hang=["pr view"])
-        self.stopped(self.merge(env=FAST_GH), "reading PR #5 failed: timed out")
+        self.stopped(self.merge(env=FAST_GH), "pr view 5")
         self.assertEqual(self.calls("pr", "merge"), [])
 
     def test_a_merge_call_that_times_out_exits_1(self):
         self.pr()
         self.s.set_gh(hang=["pr merge"])
-        self.stopped(self.merge(env=FAST_GH), "`gh pr merge 5 --squash --auto` failed: timed out")
+        self.stopped(self.merge(env=FAST_GH), "pr merge 5 --squash --auto")
 
     # Spec #134 review, item 1 (the user's decision): inside the wait only the retried
     # PR reads are capped by what is left of --timeout; the update and the read after it
@@ -188,7 +279,7 @@ class GhTimeouts(MergePr):
         self.s.set_gh(hang=["pr update-branch"])
         out = self.merge("--timeout", "1", env={workflow.GH_TIMEOUT_SETTING: "3"})
         self.assertEqual(out.returncode, 1, out.stderr)
-        self.assertIn("`gh pr update-branch 5` failed: timed out", out.stderr)
+        self.assertIn("`gh pr update-branch 5` stopped at the 3s deadline", out.stderr)
         self.assertNotIn("has not merged within", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
         self.assertGreaterEqual(out.seconds, 3)
@@ -205,31 +296,26 @@ class GhTimeouts(MergePr):
         self.assertIn(f"PR #5: scripts/check failed locally on {new[:12]}", out.stderr)
         self.assertNotIn("has not merged within", out.stderr)
 
-    @unittest.skipIf(sys.platform == "win32", "wraps the fake gh in a shell script, "
-                     "which Windows cannot start as gh (only gh.exe)")
     def test_a_read_in_the_wait_keeps_its_own_bound(self):
         self.pr()
-        wrapper = self.s.bin / "gh-real"  # reads hang only once auto-merge is on
-        (self.s.bin / "gh").rename(wrapper)
-        (self.s.bin / "gh").write_text(
-            "#!/bin/sh\n"
-            "if [ \"$1 $2\" = 'pr merge' ]; then\n"
-            f"  {sys.executable} -c \"import json;p='{self.s.gh_state}';"
-            "s=json.load(open(p));s['hang']=['pr view'];json.dump(s,open(p,'w'))\"\n"
-            "fi\n"
-            f"exec {wrapper} \"$@\"\n")
-        (self.s.bin / "gh").chmod(0o755)
+        self.after_merge(hang=["pr view"])
         out = self.merge("--timeout", "5", env=FAST_GH)
         self.assertEqual(out.returncode, 3, out.stderr)
         self.assertGreaterEqual(
-            out.stdout.count("reading PR #5 failed: timed out; trying again"), 2)
+            out.stdout.count(f"{READ} stopped at the 1s deadline; trying again"), 2)
+        self.assertIn(f"the last read failed: {READ} stopped at the", out.stderr)
         self.assertLess(out.seconds, 12)
 
     def test_a_status_post_that_times_out_exits_1_without_merging(self):
         self.pr(states=["OPEN", "MERGED"])
         self.s.set_gh(hang=["api --method POST"])
-        self.stopped(self.merge("--local-green", env=FAST_GH),
-                     "posting status check on", "gh api timed out")
+        out = self.merge("--local-green", env=FAST_GH)
+        self.assertEqual(out.returncode, 1, out.stderr)
+        for word in ("posting status check on", "gh api timed out"):
+            self.assertIn(word, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertLess(out.seconds, 30)
+        self.assertTrue(self.wt.exists())
         self.assertEqual(self.calls("pr", "merge"), [])
 
 

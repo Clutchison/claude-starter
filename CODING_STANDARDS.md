@@ -67,7 +67,7 @@ _Hard._ Every `gh` call passes a timeout. Outside a wait it is `workflow.gh_time
 
 ### A wait retries only a failure that can pass on a second try (an HTTP 5xx, a 429 or rate limit, a network error); any other failure ends the wait at once, naming the service's message
 
-_Hard._ `scripts/ci-run`'s `can_pass` is the model. Why: a wait that retried every failure turned a permanent one (an auth error, an unknown workflow) into an endless "still waiting". Origin: Clutchison/claude-starter#116, whole-spec item 2 and its regression 2a.
+_Hard._ `workflow.can_pass` is the model. Why: a wait that retried every failure turned a permanent one (an auth error, an unknown workflow) into an endless "still waiting". Origin: Clutchison/claude-starter#116, whole-spec item 2 and its regression 2a.
 
 ## Docs
 

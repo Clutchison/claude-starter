@@ -83,6 +83,9 @@ Shared test helpers
   that slows gh with `slow` sets it to that delay).
 - `load_script(path)`: a script with no `.py` suffix loaded as a module, writing no
   `__pycache__` beside it.
+- `leading_comments(path)`: a script's leading comment block, the lines after its `#!`
+  line up to the first not starting with `#`, where `scripts/check` reads a step's
+  `# reads: docs`.
 """
 
 import importlib.machinery
@@ -415,6 +418,14 @@ class GhTimedOut:
         self.assertLess(out.seconds, self.gh_delay / 2)
 
 
+def leading_comments(path):
+    """The lines of the script at path after its #! line, up to the first line not
+    starting with #."""
+    lines = Path(path).read_text().splitlines()[1:]
+    end = next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
+    return lines[:end]
+
+
 def load_script(path):
     """The script at path (no .py suffix) as a module, named after its file; its main()
     runs only as a script. It writes no __pycache__ beside the script."""
@@ -565,14 +576,16 @@ class GitSandbox:
         self.git("worktree", "add", "--quiet", *extra)
         return path
 
-    def commit(self, message, files=None, cwd=None):
-        """Write files ({path: text}) in cwd and commit them; return the SHA."""
+    def commit(self, message, files=None, cwd=None, verify=True):
+        """Write files ({path: text}) in cwd and commit them; return the SHA. verify=False
+        skips the pre-commit hook (--no-verify)."""
         cwd = Path(cwd or self.repo)
         for name, text in (files or {}).items():
             (cwd / name).parent.mkdir(parents=True, exist_ok=True)
             (cwd / name).write_text(text)
         self.git("add", "--all", cwd=cwd)
-        self.git("commit", "--quiet", "--allow-empty", "-m", message, cwd=cwd)
+        self.git("commit", "--quiet", "--allow-empty", *([] if verify else ["--no-verify"]),
+                 "-m", message, cwd=cwd)
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
     def install(self, *rels, extra=None):

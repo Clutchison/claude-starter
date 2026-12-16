@@ -211,7 +211,7 @@ class RealRuff(CheckDCase, unittest.TestCase):
         out = self.run_step()
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("scripts/a.py:3:1: missing-blank-lines-before-top-level-definition",
-                      out.stdout)
+                      out.stdout.replace("\\", "/"))  # ruff names scripts\a.py on Windows
 
     def test_a_101_column_line_fails_and_a_100_column_line_passes(self):
         self.write("scripts/a.py", "x = '" + "a" * 94 + "'\n")  # 100 columns
@@ -219,7 +219,7 @@ class RealRuff(CheckDCase, unittest.TestCase):
         self.write("scripts/a.py", "x = '" + "a" * 95 + "'\n")  # 101 columns
         out = self.run_step()
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
-        self.assertIn("scripts/a.py:1:101: line-too-long", out.stdout)
+        self.assertIn("scripts/a.py:1:101: line-too-long", out.stdout.replace("\\", "/"))
 
 
 if __name__ == "__main__":

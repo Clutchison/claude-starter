@@ -57,7 +57,7 @@ scripts/check              the managed green check; this repo's own steps are sc
 scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
 .claude/hooks/actions_yaml.py  workflows read by line for the steps that read them (22-workflow-permissions, 24-action-refs, overlay 51 and 53): each step's or job's own pinned `uses:`, the lines outside block scalars (managed; from template/code/.claude/hooks/)
 .claude/checks/            this repo's own check settings (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints; script-idioms.json: 85's allow list)
-tests/                     tests for bin/starter, the end-to-end build, update-skills, the user layer (the usage-gate hook and user/install) and this repo's own check steps (85)
+tests/                     tests for bin/starter, the end-to-end build, update-skills, the user layer (the usage-gate hook and user/install) and this repo's own check steps (83-self-hosted-in-sync in a docs-only run, 85)
 docs/agents/layer-contract.md  the rules bin/starter implements: layer dirs, check steps, .claude/starter.json (owned; the other files in docs/agents/ are installed from template/, managed)
 LESSONS.md                 every lesson: rule, why, origin, where enforced
 CODING_STANDARDS.md        this repo's judgement calls the Standards reviewer enforces (owned; built from the coding-standards skill's skeleton)

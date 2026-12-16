@@ -239,6 +239,15 @@ class CheckLog(SquashTicket):
         return next(line for line in out.stderr.splitlines()
                     if line.startswith("squash-ticket: "))
 
+    def make_unstartable(self, path):
+        """Leave the script at path unable to start: its exec bit cleared, and on
+        Windows, where workflow.script() starts a #! script through its interpreter
+        whatever its bits, a #! line naming an interpreter that doesn't exist."""
+        path.chmod(0o644)
+        if os.name == "nt":
+            lines = path.read_text().splitlines(keepends=True)
+            path.write_text("".join(["#!/no/such/interpreter\n", *lines[1:]]))
+
     def test_a_failing_check_on_the_squash_names_a_log_holding_its_output(self):
         self.loud_check_on(self.spec_wt, "XX-17")
         out = self.squash("21")
@@ -281,7 +290,7 @@ class CheckLog(SquashTicket):
         """#119 review, 4: an earlier run's log is never this failure's evidence."""
         stale = self.log("squash-XX-17-21-check.log")
         stale.write_text("stale evidence from an earlier run\n")
-        (self.spec_wt / "scripts" / "check").chmod(0o644)
+        self.make_unstartable(self.spec_wt / "scripts" / "check")
         self.s.commit("unrunnable check", cwd=self.spec_wt)
         self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
         base = self.origin_tip("XX-17")
@@ -293,7 +302,7 @@ class CheckLog(SquashTicket):
 
     def test_a_local_green_check_that_cannot_start_is_refused_naming_no_log(self):
         """#119 re-review, 1: the twin of the squash's "could not start"."""
-        (self.ticket_wt / "scripts" / "check").chmod(0o644)
+        self.make_unstartable(self.ticket_wt / "scripts" / "check")
         self.tip = self.s.commit("unrunnable check", cwd=self.ticket_wt)
         out = self.squash("--local-green", "21")
         self.refused(out, "scripts/check could not start")
@@ -785,6 +794,7 @@ class BuildOutput(SquashTicket):
     def test_nested_empty_folders_are_empty_too(self):
         self.squashes_with_folders(".claude/worktrees/x/y")
 
+    @unittest.skipIf(os.name == "nt", "Windows can't remove a worktree nested past its path limit")
     def test_empty_folders_deeper_than_pythons_recursion_limit_are_empty_too(self):
         folder = str(self.ticket_wt / ".claude/worktrees")
         os.mkdir(folder)

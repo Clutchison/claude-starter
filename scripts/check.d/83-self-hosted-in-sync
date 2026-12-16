@@ -1,4 +1,5 @@
 #!/bin/sh
+# reads: docs
 # The Self-hosted Starter's root copies match what `bin/starter update` would install
 # from its own template/; names each file that drifted. Fix: edit under template/, run
 # bin/starter update, commit both.

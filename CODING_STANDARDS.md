@@ -6,7 +6,7 @@ Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, an
 
 ## Where else standards live
 
-- Names: `GLOSSARY.md` terms, never those under _Avoid_. A name a docstring or `LESSONS.md` introduces gets its `GLOSSARY.md` entry in the same change, and a code name never reuses a glossary term for another thing.
+- Names: `GLOSSARY.md` terms, never those under _Avoid_; a new term and a rename: `docs/agents/domain.md` › Writing.
 - One fact, one home: `docs/agents/domain.md` › Writing.
 - Decisions: the ADRs in `docs/adr/`.
 - Check steps and scripts: the Layer contract in `docs/agents/layer-contract.md` (exit codes, shared helpers, git paths with `-z`; `85-script-idioms` fails the mechanical part).

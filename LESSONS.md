@@ -1,6 +1,6 @@
 # Lessons
 
-Every rule the starter carries, why it exists, where it came from, and what enforces it. A lesson whose **Enforced** line says _doc only_ is a sentence an agent can skip; turning it into a check is always welcome.
+Every rule the starter carries, why it exists, where it came from, and what enforces it; a Retired entry records when and why its rule went instead. A lesson whose **Enforced** line says _doc only_ is a sentence an agent can skip; turning it into a check is always welcome.
 
 New lessons arrive as issues labelled `lesson` on this repo (filed by `/retro` in any starter project). To add one: land the rule in the right layer, then add an entry here in the same change.
 
@@ -128,15 +128,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** bean-gpt#16, retro of bean-gpt spec #1; claude-starter #37.
 - **Enforced:** code `check.d/25-glossary-avoid` skips text equal to a literal named as `_Avoid_: word (except `literal`)`; core `docs/agents/domain.md` → Writing; skill patch 0013 (`domain-modeling` GLOSSARY-FORMAT). The single-word choice: doc only.
 
-### A new glossary term renames every mention of the old name in the same change, swept with `git grep -iw` until only exempt files and `except` literals remain
-- **Why:** In bean-gpt spec #31, "Bean setup" replaced "startup", but the standards file, an ADR, a module, a type field and a test helper kept the old names; five review items were renames. The existing rules add the new term and avoid drifting words; nothing asked for the sweep of the old one.
-- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72.
-- **Enforced:** core `docs/agents/domain.md` → Writing (the sweep itself: doc only); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
-
-### A name a docstring or `LESSONS.md` introduces gets its glossary entry in the same change; a code name never reuses a glossary term for another thing
-- **Why:** In claude-starter spec #116 a term with no glossary entry (**Green stamp**) was a hard finding, and a code name (`class Spec`) clashed with a glossary term.
-- **Origin:** retro of claude-starter spec #116; spec #134 (#140, story 36).
-- **Enforced:** this repo's `CODING_STANDARDS.md` › Where else standards live (the Names pointer); core `docs/agents/domain.md` › Writing (a term goes into `GLOSSARY.md` in the same change); enforced by the Standards reviewer. Doc only.
+### A new glossary term gets its entry, and renames every mention of the old name, in the same change, swept with `git grep -iw` until only exempt files and `except` literals remain; a code name never reuses a glossary term for another thing
+- **Why:** In bean-gpt spec #31, "Bean setup" replaced "startup", but the standards file, an ADR, a module, a type field and a test helper kept the old names; five review items were renames. The existing rules add the new term and avoid drifting words; nothing asked for the sweep of the old one. In claude-starter spec #116 a term with no glossary entry (**Green stamp**) was a hard finding, and a code name (`class Spec`) clashed with a glossary term.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 29–30), from bean-gpt#31 review items 6–10 and bean-gpt#34; claude-starter #72; retro of claude-starter spec #116; spec #134 (#140, story 36).
+- **Enforced:** core `docs/agents/domain.md` › Writing (the entry, the sweep and the code-name rule: doc only; this repo's `CODING_STANDARDS.md` › Where else standards live points there for the Standards reviewer); code `check.d/25-glossary-avoid` keeps the old word out once it is on the new term's _Avoid_ line.
 
 ### A project too noisy for the glossary _Avoid_ check runs its warn-only mode for newly declared names instead of skipping it
 - **Why:** On a real repo the full check is so noisy that swantisserie listed it in `skip_checks`, and _Avoid_ names then reached review. Reporting only the names a branch declares (classes, functions, consts, types, test titles) keeps the signal; it stays advisory because on swantisserie's #999 diff even those gave 38 hits, mostly false.
@@ -145,7 +140,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** code `check.d/25-glossary-avoid`, tested in `scripts/tests/test_glossary_avoid.py` (`DeclaredSince`); `check_step.added_lines`, tested in `scripts/tests/test_check_step.py` (`AddedLines`); `ts_scan.titles_at`, in `scripts/tests/test_ts_scan.py`; the seeded settings, in `tests/test_e2e.py`. Known limits: the step's docstring.
 
 ### A standards doc's backticked paths and names, and every doc's heading pointers, still resolve, or the check fails naming `doc:line:`
-- **Why:** A rename stranded a pointer: a standards doc's backticked path or name went stale, ticket #34 missed one, and spec #31's renames were repointed by hand in review. A dead pointer sends the implementer to code that isn't there. Hyphenated spans were skipped outright, so a renamed or deleted check step kept its old name in the docs; bean-gpt's port failed fine kebab-case names instead, raised in review four times (Clutchison/bean-gpt#67). Skill patches point at a doc's heading the same way (`**Writing tickets** in `docs/agents/implementing.md``), and a renamed heading broke them silently.
+- **Why:** A rename stranded a pointer: a standards doc's backticked path or name went stale, ticket #34 missed one, and spec #31's renames were repointed by hand in review. A dead pointer sends the implementer to code that isn't there. Hyphenated spans were skipped outright, so a renamed or deleted check step kept its old name in the docs; bean-gpt's port failed fine kebab-case names instead, raised in review four times (Clutchison/bean-gpt#67). Skill patches point at a doc's heading the same way (`**Writing tickets** in `docs/agents/writing-tickets.md``), and a renamed heading broke them silently.
 - **Origin:** bean-gpt spec #31 review items 6–7 and #34, through Clutchison/bean-gpt#40 and #50 (claude-starter #73); the heading rule: the whole-spec Standards review of spec #54 (claude-starter #75); hyphenated spans: the retro of bean-gpt spec #59, lost when #73 closed, built in spec #88 (claude-starter #87).
 - **Enforced:** code `check.d/26-doc-pointers` (`CODING_STANDARDS.md`, the `*.md` it links to, `GLOSSARY.md`, `docs/adr/*.md`; settings in the owned `.claude/checks/doc-pointers.json`); a hyphenated span shaped like a step's name must name a tracked file in a folder ending `scripts/check.d`, `scripts/check.d/ci` or `scripts/setup.d`, and any other lowercase hyphenated span must be a tracked file's or folder's name or a quoted literal in code, patches left out (digits and hyphens only skipped); its heading rule reads every tracked `*.md` for `**X** in `doc`` and needs a heading or a list item's or paragraph's bold lead X in that doc (a missing or non-Markdown doc skipped; `"heading_exclude"` names prefixes left out, `template/` here); tested in `scripts/tests/test_doc_pointers.py`. Known limits: a span or pointer split across lines, other pointer forms (`**X** below`, an arrow, an anchor link), a pointer in an indented code block, a name surviving as a common word in another file, and a hyphenated name surviving as an unrelated file's name or a quoted literal in a comment are not caught.
 
@@ -256,7 +251,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
   - On Windows jscpd names files with a `\\?\` prefix, so its paths are matched by their end.
   - It runs as `pnpm exec jscpd`, never npx (`53-pnpm-only`).
 - **Origin:** Clutchison/bean-gpt#31 review item 12 (copied window setup, copied credit-refusal fixtures), also #33, #34, #38; retro of bean-gpt spec #31, filed as Clutchison/bean-gpt#40 through #50; calibration Clutchison/bean-gpt#44; starter #65.
-- **Enforced:** typescript `check.d/59-test-copies` (cross-file copies by jscpd, imports of `.test`/`.spec` modules; threshold and allow list in the owned `.claude/checks/test-copies.json`) and its tests in typescript `scripts/tests/test_pnpm_checks.py`; `jscpd` in the typescript seed `package.json`; importable helpers only: the `<helpers>` slot in `implementer-brief.md` and **Building a ticket** in `docs/agents/implementing.md`, doc only.
+- **Enforced:** typescript `check.d/59-test-copies` (cross-file copies by jscpd, imports of `.test`/`.spec` modules; threshold and allow list in the owned `.claude/checks/test-copies.json`) and its tests in typescript `scripts/tests/test_pnpm_checks.py`; `jscpd` in the typescript seed `package.json`; importable helpers only: **Starting a spec** in `docs/agents/orchestrating.md`, where the orchestrator fills `<helpers>`, doc only.
 
 ### Read paths from git with `-z`, and text through `check_step.read_text`
 - **Why:** Git quotes a path holding a space, a quote or a non-ASCII byte in its plain output, and a parser that splits on whitespace cuts one in two: `squash-ticket` named a conflict in `a b.md` as `a, b.md`, and `git()`'s `.strip()` cut the first letter off a modified file's name. Steps decoded text five different ways, and five tickets of spec #76 ended in a traceback on a file that wasn't UTF-8 or a byte-order mark that hid a heading.
@@ -274,11 +269,6 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of spec #76; spec #88 (#89 moved today's callers onto the helpers, #90 the check).
 - **Enforced:** `85-script-idioms` (helper rule: in a step under `template/*/scripts/check.d/` or `template/overlays/*/scripts/check.d/`, a bare `open(` without a binary mode, `.read_text(`, `json.load(` or `json.loads(`, `ls-files` outside `git_paths`/`tracked`, or a `" ".join(` over `.split()` fails; allow list in `.claude/checks/script-idioms.json`), tested in `tests/test_script_idioms.py`; `docs/agents/layer-contract.md` (**Shared helpers**), and `CheckDCase` in code `scripts/tests/check_d_case.py`, whose `assertBroken` each step's tests use.
 
-### A managed check step's header describes what it covers, not the files it happens to run
-- **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
-- **Origin:** over-notes spec #14 (#15); starter #13.
-- **Enforced:** doc only (review); `12-script-tests` header reworded.
-
 ## Skills
 
 ### Local skill mods are patch files over pristine upstream
@@ -291,10 +281,10 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** spec #54 (claude-starter#55).
 - **Enforced:** core `update-skills --pristine` (fetch and record only; refused with `--from` or `--check` and on a tree with a patch applied; replaces nothing when a locked skill is missing upstream), tested in `tests/test_update_skills.py` (`Pristine`); `check.d/83-self-hosted-in-sync`; `check.d/20-skill-patches`. The bump steps: this repo's `CLAUDE.md` → Working here.
 
-### A vendored skill that contradicts our process gets a pointer patch, not a restatement
-- **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
-- **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95).
-- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves patches 0014, 0015, 0005 and 0023 still apply; `check.d/83-self-hosted-in-sync`. The rule itself: core `docs/agents/domain.md` › Writing (spec #134, #140), which this repo's `CODING_STANDARDS.md` › Where else standards live points to; doc only.
+### A vendored skill that contradicts our process gets a pointer patch, not a restatement, and no doc claims to override a skill
+- **Why:** A fact has one home; elsewhere, a pointer to it, whether the other place is a skill patch, an agent doc or a docstring, because a rule written twice drifts until the copies disagree. The case that showed it: `to-tickets` said to avoid file paths where **Writing tickets** demands them, and `tdd` said to confirm seams with a user an implementer subagent doesn't have; "our docs override the skills" left every agent to settle the clash itself, and Claude Code's memory docs say "if two instructions contradict each other, Claude may pick one arbitrarily" (https://code.claude.com/docs/en/memory; `docs/research/process-patterns-evidence.md`, section 2). So no doc claims precedence over a skill: each disagreement is settled in the skill, where the agent meets it. A patch that restates the rule makes a second copy that drifts, so the patch replaces the step with one line naming the doc and heading that own the rule, and only for a direct contradiction (a step an agent cannot follow without breaking a rule). The audit: claude-starter#58.
+- **Origin:** spec #54 (claude-starter#58); widened to agent docs and docstrings by spec #88 (claude-starter#95); the precedence sentences removed by spec #170 (claude-starter#174).
+- **Enforced:** code `check.d/26-doc-pointers` (heading rule: each `**X** in `doc`` pointer in a tracked `*.md`, the installed skills included, names a heading or bold lead that doc has), tested in `scripts/tests/test_doc_pointers.py`; `check.d/20-skill-patches` proves the pointer patches still apply: 0005 (and, from spec #170, its step-5 pointer to the review axes), 0014, 0015, 0023, and spec #170's 0004 (`implement` to **The loop**), 0024 (`wayfinder` findings to **Resolve**), 0025 (`setup-pre-commit` to **Green**), 0026 (`prototype` capture on the issue) and 0027 (`ask-matt` to that capture); "no doc claims to override a skill" is doc only; `check.d/83-self-hosted-in-sync`. The rule itself: core `docs/agents/domain.md` › Writing (spec #134, #140), which this repo's `CODING_STANDARDS.md` › Where else standards live points to; doc only.
 
 ### A skill patch's hunks, context lines included, stay off lines another patch of the same skill changes or uses as context
 - **Why:** Patches apply in order, so a hunk whose context overlaps another patch's lines stops applying the moment that patch changes; spec #104's planning had to simulate the patch stack to learn where a new change could go. Listing each patch's `@@` ranges answers it in one command, and extending the patch that owns a region keeps one owner per region.
@@ -313,17 +303,17 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A ticket, and the whole spec, is reviewed by ref from the main checkout, never by checking it out
 - **Why:** In bean-gpt spec #31 a reviewer checked out in a live implementer's worktree and detached it while the implementer was still working.
 - **Origin:** retro of bean-gpt spec #31 (Clutchison/bean-gpt#40, story 28) → claude-starter#71.
-- **Enforced:** core skill patches 0018 (`code-review`: a given ref is diffed, logged and read with `git show <ref>:<path>`) and 0005 (`implement-spec` step 5); full `docs/agents/implementing.md` › **Review before the PR to `main`** and `spec-workflow.md` step 6 for the whole-spec review; code `check.d/20-skill-patches` proves the patches apply, `check.d/83-self-hosted-in-sync`. That nobody checks out is doc only.
+- **Enforced:** core skill patches 0018 (`code-review`: a given ref is diffed, logged and read with `git show <ref>:<path>`) and 0005 (`implement-spec` step 5); full `docs/agents/orchestrating.md` › **Review before the PR to `main`** and `spec-workflow.md` step 6 for the whole-spec review; code `check.d/20-skill-patches` proves the patches apply, `check.d/83-self-hosted-in-sync`. That nobody checks out is doc only.
 
 ### A prose-only ticket skips only the Standards and Correctness reviewers; it keeps the Spec reviewer with its coverage-map rows
 - **Why:** Spec #76's seven doc-only tickets were reviewed by the orchestrator alone, which no doc allowed, and the rule that followed allowed it: a three-axis review of prose costs a round for little. In claude-starter spec #104 the prose-only tickets so got no Spec reviewer, and the orchestrator's own read of #108 missed a spec gap (a reviewer rule changed without the brief step that produces it) that only the whole-spec review caught. The Spec reviewer, given the ticket's coverage-map rows, is the one a prose ticket can't skip; it also reads the diff against **Writing** in `domain.md` and the rule that a fact has one home.
 - **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94); retro of claude-starter spec #104, #108 (spec #116, #127).
-- **Enforced:** full `docs/agents/implementing.md` › **Squashing into the spec branch**. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
 
 ### From 80% of the usage window, per-ticket reviews may use a smaller model; the whole-spec review always uses the session's model
 - **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength.
 - **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94).
-- **Enforced:** full `docs/agents/implementing.md` › **Squashing into the spec branch**. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
 
 ### Implementers read `CODING_STANDARDS.md` before writing code
 - **Why:** User decision 2026-12-02: catching a known rule in review means rework.
@@ -333,7 +323,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A test's expected value comes from the spec, a cited document or a literal; a new invariant test is shown red once
 - **Why:** A test whose expected value is computed by the code under test passes by construction; reviewers had no written rule to cite.
 - **Origin:** bean-gpt spec #1 retro (bean-gpt#16); claude-starter #34.
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/implementing.md` › Building a ticket and `implementer-brief.md` step 6 (the hand-back names the break, step 11). Doc only.
+- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (a _Hard._ rule; _Audit_ adds it to an existing file); full `docs/agents/building-a-ticket.md` › Building a ticket, which `implementer-brief.md` step 6 points to (the hand-back names the break: step 11 points there too). Doc only.
 
 ### A test-only option on production code throws on input it cannot honour exactly; a timing setting tests shorten has a floor, and a test of timing code injects its intervals and clock
 - **Why:** over-notes' `openDatabase(path, { version })` silently did nothing for an older version and left a transaction open for a newer one, on the function that opens the user's notes. In claude-starter spec #116, `CI_RUN_DISPATCH_GRACE=0` dispatched twice, and the suite slept 111 s for 3.5 s of CPU because its tests ran the real intervals.
@@ -380,11 +370,6 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of claude-starter spec #116; spec #134 (#138).
 - **Enforced:** this repo's `85-script-idioms` (tests: `tests/test_script_idioms.py`) fails, under `template/` and `bin/`, a `gh` call whose text has no `timeout` or has `timeout=None`; which calls it reads, and the forms it doesn't, are in its docstring's timeout rule. `STARTER_GH_TIMEOUT`'s floor: the scripts' tests (`test_squash_ticket`, `test_spec_log`, `test_apply_ruleset`, `test_migrate_issues_to_github`).
 
-### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
-- **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).
-- **Enforced:** code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._); enforced by the Standards reviewer. Doc only.
-
 ### claude-starter keeps its own `CODING_STANDARDS.md`, built from the skeleton, with the rules #104's reviews found
 - **Why:** claude-starter had no `CODING_STANDARDS.md`, so its own implementers never saw the skeleton's Tests and Docs rules, and #104's reviews found the same kinds of mistake in more than one round: a caller re-deriving part of a rule's one home, hand-parsers missing forms of a standard format, a setting validated on a path that never used it, a refusal's fix never tested as worded, a shared test base given a class-state option.
 - **Origin:** retro of claude-starter spec #104 (whole-spec review items 1, 3, 7 and 11; the review of #105); claude-starter spec #116 (#124, stories 36 and 37).
@@ -426,127 +411,87 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 Name the existing helpers to use; state the invariant each acceptance criterion protects; give every other path that could break it its own criterion; a criterion that names a command names one that runs the changed code; map every story, and every Solution and Implementation Decision sentence quoted verbatim, to a criterion.
 - **Why:** Each rule traces to a ticket that passed its criteria and still shipped the bug.
 - **Origin:** poker-coach & issue_hud `docs/agents/implementing.md`.
-- **Enforced:** full `docs/agents/implementing.md`; Spec review axis. Doc only at write time.
+- **Enforced:** full `docs/agents/writing-tickets.md`; Spec review axis. Doc only at write time.
 
-### Check each criterion against every other ticket's criteria that touch the same state
-- **Why:** Contradictions between tickets surfaced only at review, or as bugs: one ticket stored names "exactly as typed" while another trimmed them, so every Import duplicated a Player.
-- **Origin:** over-notes spec #1 (claude-starter #6).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### Read every user story against the Implementation Decisions and Out of Scope before filing; writes count
-- **Why:** In bean-gpt spec #84 three contradictions inside the spec surfaced only in implementation: a story promised guests on a restored event while a decision ruled out attendees; "only five fields reach the model" left change and delete with no way to name their target; "no development run touches the real calendar" contradicted the stories that made the fake an opt-in switch.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### A coverage-map criterion covers its story's whole subject
-- **Why:** In bean-gpt spec #84 the coverage map narrowed a story's "no development run" to "no driven run", and nobody saw it until the whole-spec review.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet); Spec review axis. Doc only.
+### Check each criterion against every other ticket's criteria that touch the same state, and each user story against the Implementation Decisions and Out of Scope; writes count
+- **Why:** Contradictions between tickets surfaced only at review, or as bugs: one ticket stored names "exactly as typed" while another trimmed them, so every Import duplicated a Player. In bean-gpt spec #84 three contradictions inside the spec surfaced only in implementation: a story promised guests on a restored event while a decision ruled out attendees; "only five fields reach the model" left change and delete with no way to name their target; "no development run touches the real calendar" contradicted the stories that made the fake an opt-in switch.
+- **Origin:** over-notes spec #1 (claude-starter #6); retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### A list a later ticket will extend is pinned exactly in one test, and every other test asserts membership; an extending ticket lists the tests it changes
 - **Why:** In bean-gpt spec #84 later tickets had to loosen an earlier ticket's exact-list assertions four times, costing two stopped implementers and four orchestrator decisions.
 - **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122; #124, story 34).
-- **Enforced:** writing the tickets: full `docs/agents/implementing.md` › Writing tickets (under the reversal bullet). The test itself: code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._), and this repo's `CODING_STANDARDS.md` › Tests; enforced by the Standards reviewer. Doc only.
-
-### A criterion asks for a screenshot only with a tool that takes one; an undrivable action is a `ready-for-human` step
-- **Why:** In bean-gpt spec #84 one ticket asked for a screenshot with no evidence tool, and another for an import through a native file dialog the drive tool can't work.
-- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the evidence bullet). Doc only.
-
-### A ticket that changes a rule a reviewer enforces also changes the step that produces what is reviewed
-- **Why:** In claude-starter spec #104 a ticket changed a rule the reviewer enforces (match removed tests by input) without changing the implementer-brief step that tells the implementer to produce it. Only the whole-spec review caught it.
-- **Origin:** retro of claude-starter spec #104; spec #116 (#122).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** writing the tickets: full `docs/agents/writing-tickets.md` › Writing tickets (under the reversal bullet). The test itself: code `coding-standards` skill, _Skeleton_ › Tests (_Judgement._), and this repo's `CODING_STANDARDS.md` › Tests; enforced by the Standards reviewer. Doc only.
 
 ### `to-tickets` puts a slicing decision that changes the spec into its body
 - **Why:** The vendored `to-tickets` said not to modify the parent issue, while **Planning a spec** edits slicing decisions into the spec body; in spec #104 the planner reconciled the two by hand.
 - **Origin:** retro of claude-starter spec #104; spec #116 (#122).
-- **Enforced:** core skill patch 0023 (a pointer to `implementing.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
+- **Enforced:** core skill patch 0023 (a pointer to `orchestrating.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
 
 ### A background save's lifecycle events are paths, each with a criterion and its prior-art module
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
 - **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### State moved into a shared or longer-lived owner lists both lifecycles as paths: destroyed or rebuilt, a late answer, what clears what
 - **Why:** Tickets that moved a component's state into a shared owner broke "players see no difference" four times: the tickets never listed the component's lifecycle (destroyed, rebuilt, an answer arriving after it's gone), and review caught each case.
 - **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the lifecycle-events bullet). Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (the lifecycle-events bullet). Doc only.
 
 ### A ticket that adds a state gets one criterion per surface that reacts to state, naming its owner ticket
 - **Why:** The new state's ticket covered where it was entered; surfaces owned by other tickets misbehaved in it until review found each one.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #32).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### A ticket that adds or changes an async call lists what can arrive while it waits, each with a criterion
 - **Why:** No ticket asked what can arrive while a call waits, so every late-answer race was found by the Correctness reviewer instead. The worst: a refusal from the old, over-budget key arriving after a successful import of a new one would have put the app to sleep for a month on a working key. The background-save and new-state rules cover lifecycle events and a new state's surfaces; neither covers an in-flight request.
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 13), from bean-gpt#31 review item 1, bean-gpt#35 and bean-gpt spec #1 review item 7 (claude-starter #66).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### "As X does" names the helper to extract and the module it moves to
-- **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
-- **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+### A conditional ticket checklist applies only when its trigger matches, and its criteria go into the ticket
+- **Why:** The ticket-writing checklists (background saves and moved state, a new state, an async call, process failure paths) are good risk checklists, but the Writing tickets section that holds them ran past 2,100 words, loaded for every ticket in every project, and many of its rules came from one spec (`docs/research/process-patterns-evidence.md`, row 4 and recommendation 6). Instruction-following drops as instructions pile up (IFScale, same note), so each checklist opens with a one-line trigger, a ticket that matches gets the checklist's items as its own criteria, and the implementer never reads the checklist.
+- **Origin:** claude-starter spec #170 (#177).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (each checklist's "Applies when" line); core skill patch `0028-to-tickets-checklist-triggers.patch` (`to-tickets` checks the triggers before it writes criteria), proved to apply by `check.d/20-skill-patches`; `tests/test_agent_docs.py` pins the four triggers in their leads' words and the `to-tickets` step inside its step 5 in a built project, run by `80-starter-tests`. That a checklist reaches exactly the matching tickets: doc only.
 
-### Each shared piece of code has one owner ticket, first in the squash order
-- **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication.
-- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### "Whichever lands first" is not an owner; each later ticket names every option it adds to a shared module
-- **Why:** One shared module gained an option per ticket, and its owner was "whichever ticket lands first". That ended in a merge conflict and an interface that needs narrowing.
-- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (under the one-owner-ticket bullet). Doc only.
+### Each shared piece of code has one owner ticket, first in the squash order, named in every ticket that uses or extends it; "as X does" names the helper to extract and its module, and the Standards reviewer reads the whole interface a diff adds an option to
+- **Why:** Five parallel tickets each built their own logging, file reads, guards and fakes; seven of thirteen review fixes only undid that duplication. "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket. In swantisserie spec #999 one shared module gained an option per ticket, and its owner was "whichever ticket lands first": that ended in a merge conflict, and each hunk, reasonable alone, grew the interface by options only one caller used, so it now needs narrowing. Seen from the ticket writer, the owner and the options it adds are named up front; seen from the reviewer, reading the whole interface at the tip shows the drift on the ticket that adds to it.
+- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #26); over-notes spec #21, tickets #22, #23 (claude-starter #22); Clutchison/swantisserie#999 retro (spec #104: the ticket writer's rule in #109, the reviewer's in #108).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (the owner, the options a later ticket adds, "as X does"); core skill patch 0019 (`code-review` step 3: the Standards reviewer flags an option only one caller uses, a judgement call). Doc only.
 
 ### Before drafting agents split the tickets, the orchestrator writes a shared-contract table for every drafter
 - **Why:** Drafting agents split spec #76's tickets with the shared helpers, constants, settings keys and fixtures left unwritten, each naming them its own way, so the fresh-subagent check of every criterion before filing found about 50 problems. The table, posted on the spec issue, gives every drafter each piece's name and signature before writing.
 - **Origin:** claude-starter spec #76 retro (spec #88 story 29, #92).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### Input only the user can supply starts with one real sample; the fixture copies its shapes
 - **Why:** A fixture written from a guess at an export format passed its tests while the real export's records had shapes the reader never handled.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #27).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (first `ready-for-human` step). Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (first `ready-for-human` step). Doc only.
 
-### Confirm the agent's machine has a criterion's credential, service or OS before filing it
-- **Why:** A criterion needed the Windows Credential Manager on a Linux agent machine, so its test was skipped and the gap found at review.
-- **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### A fresh subagent checks every criterion's evidence and every named field, type, module and command before tickets are filed, with at most 3 rechecks before the user decides
-- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed. Unbounded rechecks made `/to-tickets` runs take a long time, and a criterion that keeps failing needs the user's decision, not another rewording.
-- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69); recheck cap: observed in `/to-tickets` runs (claude-starter #129).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+### A fresh subagent checks every criterion's evidence, the machine it needs, and every named field, type, module and command before tickets are filed, with at most 3 rechecks before the user decides
+- **Why:** Spec #31 criteria could not be met as written (a real-app criterion needed a state the UI blocks, so the tool could not reach it) and were reworded mid-build. The ticket writer checks its own work, and nothing checked that a named field or module exists; a reader without the writer's context catches what the writer assumed. Unbounded rechecks made `/to-tickets` runs take a long time, and a criterion that keeps failing needs the user's decision, not another rewording. A criterion needed the Windows Credential Manager on a Linux agent machine, so its test was skipped and the gap found at review.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 26), from the decision on bean-gpt#37's real-app criterion on bean-gpt#31 (claude-starter #69); recheck cap: observed in `/to-tickets` runs (claude-starter #129); bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #35).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### A ticket that widens what a check fails on lists every new failure, found by running the rule
 - **Why:** bean-gpt#53 widened a check and its ticket counted the new failures by hand. The count missed the doc-pointers step itself and bean-gpt#47's test fixture, and both surfaced mid-build. Running the widened rule as a throwaway patch over the tree and the step's own tests finds them all, each with a planned fix.
 - **Origin:** bean-gpt spec #59 retro, bean-gpt#63, filed by bean-gpt#68 (claude-starter #82, moved into #92).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### A ticket that wraps an external tool lists the tool's silent default limits, each with a test-case criterion
-- **Why:** jscpd skips files over 1 MB without a word. #65 wrapped it without saying so, so a skipped file would pass green, and only spec #76's whole-spec review asked about it.
-- **Origin:** claude-starter spec #76 retro, from #65 (spec #88 story 30, #92).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
-
-### A ticket adding a check step that reads files another step reads runs both on one fixture
-- **Why:** `25-glossary-avoid` and `26-doc-pointers` both read `GLOSSARY.md` and disagreed on its avoid lines. No scratch build seeded a glossary, so nothing ran both on one file until review.
-- **Origin:** claude-starter spec #76 retro (spec #88 story 28, #92).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### A ticket names an edit site by heading or bold lead when another ticket of the spec edits the same file
 - **Why:** #65, #67, #68 and #74 pointed at edits by line number, and other tickets' squashes had moved the lines by the time each was built. The squash order is set only at Start, so the rule keys on any other ticket of the spec.
 - **Origin:** claude-starter spec #76 retro (spec #88 story 31, #92).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them
-- **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user.
-- **Origin:** over-notes spec #21 (claude-starter #19).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets; `implementer-brief.md` step 6 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
+### Eye checks are `ready-for-human` steps on a seeded page; screenshots only support them, a criterion asks for one only with a tool that takes one, and an undrivable action is a `ready-for-human` step too
+- **Why:** Criteria asked for screenshots "attached to the hand-back"; they stayed in a cleared scratchpad and the spec merged with the colours and layout unseen by the user. In bean-gpt spec #84 one ticket asked for a screenshot with no evidence tool, and another for an import through a native file dialog the drive tool can't work.
+- **Origin:** over-notes spec #21 (claude-starter #19); retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets; `implementer-brief.md` step 6 and its `<evidence tool>` slot (screenshots go through the project's durable evidence tool, never a scratchpad). Doc only.
 
 ### A user-visible criterion's evidence is a run that drives the real app, started as `## Run` says
 - **Why:** Features were marked done on unit tests and `curl` against a server, then failed end to end; having the agent drive the app as a user would (browser automation) "dramatically improved performance".
 - **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### `scripts/ci-run` starts the project's CI workflow on a ticket branch and waits on the run at the exact tip
 - **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run. Naming the `gh workflow run` command in the brief still left each implementer to write the dispatch and wait itself.
@@ -558,60 +503,40 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #104 retro (spec #116, #121).
 - **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
 
-### A proof script is committed as a test; "fails before the fix" runs the old code in its own worktree
-- **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work.
-- **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
-
-### A check run by hand is a proof script to commit as a test; "checked by hand" for a criterion an agent can prove is a gap
-- **Why:** In Clutchison/bean-gpt#52, story 25 was "checked by hand" with no committed test; the review flagged it and it cost a fix round. The proof-script rule above didn't say a hand-run check is one.
-- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#81, moved into #94).
-- **Enforced:** full `implementer-brief.md` step 6; `docs/agents/implementing.md` › **Squashing into the spec branch** (reading the hand-back). Doc only.
+### A proof script, a check run by hand included, is committed as a test; "fails before the fix" runs the old code in its own worktree
+- **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work. In Clutchison/bean-gpt#52, story 25 was "checked by hand" with no committed test; the review flagged it and it cost a fix round. The proof-script rule didn't say a hand-run check is one.
+- **Origin:** over-notes spec #21, tickets #23, #24; bean-gpt spec #1 (claude-starter #17); retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#81, moved into #94).
+- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket, which `implementer-brief.md` step 6 points to; `docs/agents/orchestrating.md` › **Squashing into the spec branch** (reading the hand-back). Doc only.
 
 ### Move or change an earlier ticket's test only when your ticket names it; the hand-back maps each removed test
 - **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green. The bare "stop and report" rule that followed blocked every deepening spec, since moving behaviour behind a new interface means moving its tests, and reviewers ruled differently on whether that was allowed. Meanwhile moved tests lost assertions, and one ticket deleted an invariant test with no successor and no mention. A list of removed titles makes each loss a line someone must account for. Later a ticket dropped a case from an earlier test's inputs because the spec reversed that behaviour, and the rule didn't say whether inputs count as the assertion; now the ticket names each test it moves or changes, and inputs count.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
-- **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/implementing.md` › Writing tickets and › Building a ticket; `implementer-brief.md` steps 6 and 11. Whether each removed title is mapped: doc and review only.
+- **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/writing-tickets.md` › Writing tickets and `docs/agents/building-a-ticket.md` › Building a ticket, which `implementer-brief.md` steps 6 and 11 point to. Whether each removed title is mapped: doc and review only.
 
 ### A removed test's mapping names the survivor with the same input and expected value
 - **Why:** In swantisserie spec #999 a removed test was accepted as a "repeat" of one that checked the same rule with different inputs, so its case was lost. Matching by the rule's name hides that; matching by input and expected value shows it.
 - **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
-- **Enforced:** core skill patch 0019 (`code-review`: the Standards reviewer matches each removed title by input). Doc only.
+- **Enforced:** core skill patch 0019 (`code-review`: the Standards reviewer matches each removed title by input); full `docs/agents/building-a-ticket.md` › Building a ticket (the hand-back's mapping). Doc only.
 
 ### The Standards reviewer checks each sentence a diff adds to a doc, comment or hand-back against the tip
 - **Why:** In swantisserie spec #999, docs, comments and hand-backs said more than the code did, three times, and only review caught it. A sentence the tip doesn't bear out is now a hard finding, so it is caught on the ticket that wrote it.
 - **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
 - **Enforced:** core skill patch 0019 (`code-review` step 3). Doc only.
 
-### The Standards reviewer reads a shared module's whole interface when a diff adds an option to it
-- **Why:** In swantisserie spec #999 one shared module gained an option per ticket, each hunk reasonable alone; the interface grew options only one caller used and now needs narrowing. Reading the whole interface at the tip shows the drift on the ticket that adds to it.
-- **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
-- **Enforced:** core skill patch 0019 (`code-review` step 3: flag an option only one caller uses, a judgement call). Doc only.
-
-### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
-- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
-- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
-
-### An implementer edits `CODING_STANDARDS.md` only to repoint what its change moved; any other change is flagged in the hand-back
-- **Why:** In bean-gpt spec #31 an implementer reworded a coding standard to fit its own design, and the reviewer then checked the code against the reworded rule. Standards drift toward whatever the last ticket built unless changes go through the filter in `/coding-standards`.
-- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 27) (claude-starter #70).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
-
 ### A decision that changes the spec is edited into its body when made
 - **Why:** Reviewers read the spec body; over-notes decided the `category-not-found` error and the colour `CHECK` during tickets but recorded them only at review, so `errors.ts` went stale against the body.
 - **Origin:** over-notes spec #21 (claude-starter #20).
-- **Enforced:** full `docs/agents/implementing.md` › Planning a spec, beside "Work moved to another spec". Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Planning a spec, beside "Work moved to another spec". Doc only.
 
 ### A change to what the user sees is grilled on that behaviour before it is filed, even from an architecture review
 - **Why:** bean-gpt spec #31 came from an architecture review, changed what the user sees, and went to `/to-spec` without grilling on that behaviour. Three decisions came up mid-build instead: a wake rule written as "the later of" the local and UTC month start was, worked through with a real time zone, a month-long sleep; "an import during a nap" was undecided; and one real-app criterion had to be reworded. Each cost a pause for the user and rework.
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (stories 23–25), from the decision comments on bean-gpt#31 (claude-starter #68).
-- **Enforced:** full `docs/agents/implementing.md` › Planning a spec (and its pointer from › Retro); `spec-workflow.md` step 1. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Planning a spec (and its pointer from › Retro); `spec-workflow.md` step 1. Doc only.
 
 ### `ready-for-human` criteria are ticked only as the user confirms them, with a hand-back
 - **Why:** A `ready-for-human` ticket was closed with a post-merge step ticked before it had happened, so the real step was lost.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #36).
-- **Enforced:** full `docs/agents/implementing.md` › Starting a spec. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec. Doc only.
 
 ### Hand-backs go on the ticket; bugs found outside the ticket get filed with `needs-triage`
 - **Why:** Subagent reports and scratchpad files get cleared; a bug mentioned only in a report is lost.
@@ -630,7 +555,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
 - **Origin:** bean-gpt spec #84; claude-starter spec #104 (spec #116, ticket #119).
-- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: code `docs/agents/git-workflow.md` › Waiting on CI (#127; moved there by spec #134, #135), which full `implementing.md` › Squashing into the spec branch points to; doc only.
+- **Enforced:** full `scripts/squash-ticket` copies `scripts/check`'s output, as it streams, to a Check log in the temp dir (its name: `squash-ticket`'s docstring; `--local-green`'s too, through `workflow.tee`), prints its last 40 lines on failure and names it; a log it can't write stops the check and says so. Tests: `test_squash_ticket.py` `CheckLog`, `test_workflow_tee.py`. That every gate (`squash-ticket`, `merge-pr`, `scripts/check`) is run into a file, never through `tail` or `head`: code `docs/agents/git-workflow.md` › Waiting on CI (#127; moved there by spec #134, #135), which full `orchestrating.md` › Squashing into the spec branch points to; doc only.
 
 ### A spec run keeps a Spec log: one marked comment on the spec issue, replaced after every step and squash, read first on resume
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
@@ -640,17 +565,12 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A predecessor shares a hunk, a helper or a fake, not just a file
 - **Why:** Spec #76's coverage map made every ticket the predecessor of the next only because each appended to `LESSONS.md`: 11 serial rounds of merge, check, CI and squash, about 20 minutes on the critical path, and only 3 of the 12 merges conflicted. `squash-ticket` checks the squashed result, so separate entries in one file need no order; a conflict goes back to the implementer.
 - **Origin:** spec #76's retro, recorded on claude-starter#83 (claude-starter#93).
-- **Enforced:** full `docs/agents/implementing.md` › Starting a spec (two tickets share a hunk when their texts name the same section, function, helper or fake to edit). Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec (two tickets share a hunk when their texts name the same section, function, helper or fake to edit). Doc only.
 
-### With a predecessor still open, an implementer stops at local green unmerged and reports "waiting on #<n>"; it merges the tip once, after the predecessor lands
-- **Why:** Implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
-- **Origin:** retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
-- **Enforced:** full `docs/agents/implementer-brief.md` step 8. Doc only.
-
-### A ticket with no predecessor never merges the spec tip; one with a predecessor, or built ahead of its turn, merges it once, when told
-- **Why:** In bean-gpt spec #84 tickets built ahead of their turn merged the spec branch after every squash: #92 merged five times and #91 three, each with a full check and two CI runs. In claude-starter spec #104 implementers with no predecessor merged again each time a sibling landed: #106 merged three times, each followed by a 3-minute check, about 12 minutes on the critical path. `squash-ticket` merges and checks the squashed result anyway, and sends a conflict back.
-- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127).
-- **Enforced:** full `docs/agents/implementing.md` › Starting a spec (the merge rule, its one home); `implementer-brief.md` step 8 and › Squashing into the spec branch (only the implementer whose predecessor landed is told) point there. Doc only.
+### A ticket with no predecessor never merges the spec tip; one with a predecessor, or built ahead of its turn, stops at local green and reports "waiting on #<n>" while it is open, and merges the tip once, when told it landed
+- **Why:** In bean-gpt spec #84 tickets built ahead of their turn merged the spec branch after every squash: #92 merged five times and #91 three, each with a full check and two CI runs. In claude-starter spec #104 implementers with no predecessor merged again each time a sibling landed: #106 merged three times, each followed by a 3-minute check, about 12 minutes on the critical path. `squash-ticket` merges and checks the squashed result anyway, and sends a conflict back. In bean-gpt spec #59 implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
+- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127); retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
+- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket (the merge rule, its one home); `implementer-brief.md` step 8, and `orchestrating.md` › Starting a spec and › Squashing into the spec branch (only the implementer whose predecessor landed is told), point there. Doc only.
 
 ### An implementer's base is green when CI passed on the spec tip's exact SHA
 - **Why:** In claude-starter spec #104 all seven implementers ran the base check on a SHA that CI had already passed. Any event counts, since on a spec branch CI often runs only as the draft PR's `pull_request` runs; with no passed run on that SHA, `scripts/check` runs as before.
@@ -665,67 +585,67 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A fix list waiting on a question to the user starts on the items that don't depend on the answer
 - **Why:** In bean-gpt spec #84 the whole-spec fix list waited about 5 hours overnight on one question to the user, though 11 of its 13 items didn't depend on the answer.
 - **Origin:** retro of Clutchison/bean-gpt#84 (claude-starter spec #116, #127).
-- **Enforced:** full `docs/agents/implementing.md` › Review before the PR to `main`. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
 
 ### A fix round that adds a helper, fixture, test base or public option gets the Standards reviewer before the squash
 - **Why:** In claude-starter spec #104 fixes from a review round were never reviewed for Standards, and the whole-spec review reworked them a second time: a shared test base given a class-state option, and a test fixture that copied the base.
 - **Origin:** retro of claude-starter spec #104 (spec #116, #127).
-- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
 
 ### A ticket that starts a process, reads a pipe, waits against a deadline, calls an outside service or writes a cache that lets a later gate skip names its failure paths as criteria
 - **Why:** In claude-starter spec #116 the three tickets that built process and timing code (`tee` in squash-ticket, the green stamp, `scripts/ci-run`) took about five hours and three or four review rounds each, while the prose tickets took about 40 minutes. Every Correctness finding in those rounds was one of a small set of failure paths no ticket had named: a child holding the pipe, a closed reader, Ctrl-C, a deadline, an outside call's failure, a second run, an input the cache key left out.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### A ticket that saves state the user relies on names what the user sees when the save fails, as a criterion
 - **Why:** In Clutchison/bean-gpt spec #112, bean-gpt #115 took three fix rounds. One finding was failed-save behaviour no ticket named, so it waited on the user's decision at review time, and its fix needed a Standards re-review of its own.
 - **Origin:** triage of Clutchison/bean-gpt#121, item 4 (claude-starter#148) → spec #151.
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets. Doc only.
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
 ### Each fix-list item states the invariant its fix must keep, and the fixer tests it
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Review before the PR to `main`. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
 
 ### When a ticket's second re-review finds a new bug in its own fixes, the orchestrator asks the user before a third round
 - **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
 
 ### Before a review finding changes a spec decision, check the new rule against every reader of the state it touches
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the green stamp's rule changed in review (#120): some steps read only tracked files and others read the disk, so with an untracked file present a commit could skip a check that would fail. A rule checked only against the finding in hand leaves the next reader to the next round.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
 
 ### A Correctness review of process, timing or outside-call code runs its scenarios, on the session's model
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer near the usage gate would miss the bugs that cost the most rounds.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
 
 ### A lesson that needs a new script with process or timing behaviour goes in a spec of its own
 - **Why:** In claude-starter spec #116 the prose tickets were done in about 40 minutes, while its three process and timing tickets took about five hours and three or four review rounds each; in one spec, the hard code held up the rules that could land at once.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/implementing.md` › Retro. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Retro. Doc only.
 
 ### Before a ticket is squashed, each comment it turned down or deferred is filed as its own issue
 - **Why:** A finding left only on a ticket is lost when the ticket closes: #73's kebab-case rule was declined there and lost when #73 closed, until spec #76's retro filed it again as #87.
 - **Origin:** spec #76's retro, #73 → #87 (claude-starter#93).
-- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
 
 ### A lesson matching a ticket of an open spec is filed as a new issue, not a comment
 - **Why:** A comment from another project's retro widened #67 seven minutes after its implementer started, so the ticket changed under the build. A new `lesson` issue linking the ticket waits for the next spec.
 - **Origin:** spec #76's retro, #67 (claude-starter#93).
 - **Enforced:** core skill patch 0010 (`retro` step 5, the rule's home: the match's parent from `gh issue view <n> --json parent`, then that parent's labels from `gh issue view <parent> --json labels`); code `retro-for-spec` points there; `check.d/20-skill-patches` proves 0010 applies. Doc only.
 
-### The coverage map quotes every Solution and Implementation Decision sentence verbatim; a ticket allowing less records it under "Decisions made while slicing"
-- **Why:** Three spec sentences were weakened while slicing. The map paraphrased them, so the weakening was invisible until the whole-spec review.
-- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
-- **Enforced:** full `docs/agents/implementing.md` › Writing tickets (the coverage-map bullet). Doc only.
+### The coverage map quotes every Solution and Implementation Decision sentence verbatim, and a criterion covers its story's whole subject; a ticket allowing less records it under "Decisions made while slicing"
+- **Why:** Three spec sentences were weakened while slicing. The map paraphrased them, so the weakening was invisible until the whole-spec review. In bean-gpt spec #84 the coverage map narrowed a story's "no development run" to "no driven run", and nobody saw it until the whole-spec review.
+- **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109); retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#122).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (the coverage-map bullet). Doc only.
 
 ### The per-ticket Spec reviewer is given that ticket's coverage-map rows
 - **Why:** Per-ticket Spec reviews judged against the ticket, so a spec sentence the ticket had weakened passed them; only the whole-spec review caught it.
 - **Origin:** Clutchison/swantisserie#999 retro (spec #104, #109).
-- **Enforced:** full `docs/agents/implementing.md` › Squashing into the spec branch. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
 
 ### Existing issues become tickets as sub-issues with a `Ticket-ready` comment, then the coverage map
 - **Why:** In spec Clutchison/bean-gpt#59 the tickets were existing issues and grilling stopped before Slice; nothing said how an existing issue becomes a ticket, so the orchestrator improvised it.
@@ -740,27 +660,17 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### The orchestrator arms a `Monitor` heartbeat on each implementer before waiting on it, and never waits on its report alone
 - **Why:** In Clutchison/bean-gpt spec #112, the implementer of Clutchison/bean-gpt#116 committed and stopped before pushing to ask a question. The harness held its report though nothing ran, nothing watched the branch, and about 11.5 hours passed until the user asked. One message resumed it.
 - **Origin:** triage of Clutchison/bean-gpt#121, item 1 (claude-starter#146) → spec #151.
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec. Doc only.
 
 ### An implementer sends a decision question to the orchestrator when it arises and goes on with the rest; the orchestrator answers it as it arrives
 - **Why:** An implementer wrote its question into its final report, so the question reached the orchestrator only when the implementer ended, which may be never; one answer would have unblocked it. The incident is told under "The orchestrator arms a `Monitor` heartbeat on each implementer" above. "A fix list waiting on a question to the user starts on the items that don't depend on the answer" is the same habit, applied to the orchestrator's fix list.
 - **Origin:** triage of Clutchison/bean-gpt#121, item 5 (claude-starter#149) → spec #151.
-- **Enforced:** full `docs/agents/implementer-brief.md` › Steps; full `docs/agents/implementing.md` › Building a ticket. Doc only.
-
-### Post a decision comment and run a merge as separate commands
-- **Why:** Auto mode blocked `gh pr merge` when combined with a comment in one command.
-- **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.
-- **Enforced:** doc only (code `docs/agents/git-workflow.md`, Waiting on CI).
+- **Enforced:** full `docs/agents/implementer-brief.md` › Steps; full `docs/agents/orchestrating.md` › Starting a spec. Doc only.
 
 ### Out of Scope "don't change X" means X's behaviour; a comment in X the spec makes false is in scope
 - **Why:** Spec Clutchison/bean-gpt#59 said `one-at-a-time.ts` "is not changed"; Clutchison/bean-gpt#55 removed a caller its doc comment named, and the comment went stale. Three per-ticket reviews missed it; the spec-wide review caught it, at the cost of a fixer, a CI round and a squash.
 - **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#79; spec #88 (claude-starter#95).
 - **Enforced:** core skill patch 0022 (`to-spec`, Out of Scope), applied by code `check.d/20-skill-patches` and kept in sync by `check.d/83-self-hosted-in-sync`; the rule itself is doc only.
-
-### A spec that ports a project's code files an issue on that project before its PR
-- **Why:** Spec #76 ported code from bean-gpt into the starter, and bean-gpt's copies, with the bugs our review fixed, stayed to run beside the managed steps until its retro filed Clutchison/bean-gpt#75 late.
-- **Origin:** retro of spec #76 (Clutchison/bean-gpt#75); spec #88 (claude-starter#95).
-- **Enforced:** this repo's `CLAUDE.md` › Working here. Doc only.
 
 ### Lessons that would help every project go back to the starter
 - **Why:** Lessons learned in one repo never reached the others; this file had to be assembled by hand.
@@ -777,12 +687,27 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #45, after spec #41 (PR #42).
 - **Enforced:** check step `83-self-hosted-in-sync` (`bin/starter update --check`: root copies match `template/`); the ruleset (`.github/ruleset.json`, applied by `scripts/apply-ruleset`); user `CLAUDE.md` (a session starts inside the repo it works on).
 
-## Editing
+### The brief lists every Required read; a read off the list is a review finding
+- **Why:** A longer read lowers adherence (the evidence is under "Agent docs are split by role", below). The brief told an implementer to read whole docs in passing, in step 5, so nobody could say what an implementer read or count it (`docs/research/process-patterns-evidence.md`, section 1, recommendation 5).
+- **Origin:** claude-starter spec #170 (#176).
+- **Enforced:** full `docs/agents/implementer-brief.md` › Required reads (one list; every other mention is a pointer by doc and heading); the reviewers' finding in `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
 
-### Patch with Edit after Read; run formatters only right before committing
-- **Why:** Formatter reflow broke later exact-string patches.
-- **Origin:** swantisserie memory `patch-with-edit-not-prettier-reflow.md`.
-- **Enforced:** doc only (`git-workflow.md`, `implement` patch).
+### Agent docs are split by role; an agent reads only its role's doc
+- **Why:** Instruction-following drops as instructions pile up (IFScale: the best frontier models reached 68% at 500 instructions), reasoning degrades with input length far below the context limit (Levy 2024), and Claude Code's docs say a longer `CLAUDE.md` reduces adherence. An implementer was told to read all 4,874 words of the one implementing doc, by the research's count, of which only "Building a ticket" (586 words) was its own job (`docs/research/process-patterns-evidence.md`, section 1).
+- **Origin:** claude-starter spec #170 (#175).
+- **Enforced:** full `docs/agents/writing-tickets.md` (the orchestrator, when it slices), `docs/agents/building-a-ticket.md` (the implementer) and `docs/agents/orchestrating.md` (the orchestrator), which replace the one implementing doc; `tests/test_agent_docs.py` pins each doc's `## ` sections, run by `80-starter-tests`. That each agent reads only its own: doc only.
+
+### A check caps what agents must read: 2,500 Starter-owned words, 7,000 in all, 200 lines per `CLAUDE.md`
+- **Why:** Instruction-following drops as instructions pile up (IFScale: the best frontier models reached 68% at 500 instructions), reasoning accuracy drops with input length far below the context limit (Levy 2024: from 0.92 to 0.68 by 3,000 tokens), and Claude Code's memory docs say a longer `CLAUDE.md` reduces adherence and set a target of under 200 lines per file (`docs/research/process-patterns-evidence.md`, section 1). Spec #170 cut the implementer's Starter-owned read from 2,919 words to 2,430; without a cap, each lesson added grows it back.
+- **Origin:** claude-starter spec #170 (#182).
+- **Enforced:** code `check.d/27-read-cap` (what it counts, the settings in the owned `.claude/checks/read-cap.json`, and its known limits: its docstring), tested in `scripts/tests/test_read_cap.py`, `scripts/tests/test_check.py` (`GreenStamp`, the user layer's file in the stamp) and `tests/test_read_cap_builds.py`.
+
+### Each retro proposes retiring doc-only lessons in the sections it touches; the user decides
+- **Why:** Lessons were added and never retired: `LESSONS.md` grew from 38 lessons to 174 in 13 days with no pruning step, while instruction-following drops as instructions pile up. The research's first recommendation is to stop adding rules without retiring any (`docs/research/process-patterns-evidence.md`, rows 35 and 37, recommendation 1).
+- **Origin:** claude-starter spec #170 (#178).
+- **Enforced:** code `retro-for-spec` skill, step 4 (each section a row changes, its doc-only lessons, keep, merge or retire; the table's kind column); full `docs/agents/orchestrating.md` → Retro (an accepted retirement lands as a Retired lesson). Doc only.
+
+## Editing
 
 ### Read whole files only where you will edit them
 - **Why:** Token waste reading files end to end for context.
@@ -793,11 +718,6 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** `CLAUDE.md` loads into every agent's context on every turn, and the Layer contract (about half the file) bears only on edits to `template/`, `bin/` or `scripts/`. One pointer naming those three paths keeps the always-loaded file small and still reaches every agent that needs the contract.
 - **Origin:** claude-starter spec #104 (its retro); spec #116 (claude-starter#128).
 - **Enforced:** this repo's `CLAUDE.md` › Working here (**Editing `template/`, `bin/` or `scripts/`**). Doc only.
-
-### When a domain term collides with a document name, rename the document in speech
-- **Example:** say "the project plan", not "the plan", for `PLAN.md`.
-- **Origin:** swantisserie memory `project-plan-naming.md`.
-- **Enforced:** doc only (core `docs/agents/domain.md`).
 
 ## Data, publishing, the machine (user layer)
 
@@ -814,14 +734,6 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-research memory `google-calendar-ground-rules.md`.
 - **Enforced:** user `CLAUDE.md`. Doc only.
 
-### Private folders are gitignored and never sent to external services
-- **Origin:** a personal planning repo's `CLAUDE.md`.
-- **Enforced:** per project `.gitignore`; doc only.
-
-### Data folders hold data only: no tooling in a synced folder, edits on explicit request, formatting and line endings preserved
-- **Origin:** obsidian `CLAUDE.md`.
-- **Enforced:** per project; doc only.
-
 ### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
 - **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
 - **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
@@ -835,7 +747,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Every wait is bounded: `timeout 580 gh run watch --exit-status`, rerun on 124
 - **Why:** A wait with no bound never ends when the watched run hangs. The bound was first set by a 10-minute cap on one Bash call; the harness now moves a call to the background at 180 s instead (next entry), and the bound stays so a stuck wait ends in 124 and a rerun.
 - **Origin:** poker-coach `docs/agents/implementer-brief.md`; reason restated by spec #134 (#135).
-- **Enforced:** code `merge-pr`, full `ci-run` (each bounds its own wait); code `docs/agents/git-workflow.md` › Waiting on CI; user `CLAUDE.md` › Waiting.
+- **Enforced:** code `merge-pr`, full `ci-run` (each bounds its own wait); code `docs/agents/git-workflow.md` › Waiting without ci-run; user `CLAUDE.md` › Waiting.
 
 ### A gate that can take longer than 180 s runs in the background, its output in a file, and the agent acts on the completion notice; a gate it started is never polled
 - **Why:** The rules described a 10-minute foreground Bash cap, but the harness moves a foreground call to the background after 180 s. Around that gap, spec #116's agents wrote 172 polling loops (`until grep`, `pgrep`, `tail --pid`, `sleep` loops), spending tokens and minutes on every pass; one matched its own command line and never ended.
@@ -874,7 +786,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Before a spec's first batch, the orchestrator adds up its cost and starts only what fits
 - **Why:** Spec #116 started six implementers at 74% usage with no usage read, and its twelve tickets could never fit in the window. The gate checks each start, not whether the whole run fits, so the run stalled halfway.
 - **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
-- **Enforced:** full `docs/agents/implementing.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
@@ -893,14 +805,9 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #104 (PR #113) → spec #116 (claude-starter#116).
 - **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
 
-### A step for the user never writes over a file they have: it writes a new path, and the old file goes once the new one is proven
-- **Why:** In bean-gpt spec #84 a step handed to the user overwrote their only copy of a file that held a secret. A safe path came only after the user asked.
-- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
-- **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
-
-### A step that needs a secret first says where that secret's copies live
-- **Why:** The same bean-gpt spec #84 step: the user learned where the secret's copies were only after the step had destroyed one.
-- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
+### A step for the user never writes over a file they have: it writes a new path, and the old file goes once the new one is proven; a step that needs a secret first says where its copies live
+- **Why:** In bean-gpt spec #84 a step handed to the user overwrote their only copy of a file that held a secret, and the user learned where the secret's copies were only after the step had destroyed one. A safe path came only after the user asked.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116), both halves.
 - **Enforced:** user `CLAUDE.md` › Hand-offs. Doc only.
 
 ### Every grilling question carries a recommendation worded so "yes" accepts it
@@ -908,6 +815,87 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** horse-whisperer and claude-starter sessions.
 - **Enforced:** user memory (`grilling-recommended-answers`); the `grilling` skill's format.
 
+## Retired
+
+Each entry here is a **Retired lesson** (`GLOSSARY.md`).
+
+### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
+- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
+- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
+- **Retired:** 2026-12-15
+- **Reason:** It cost a Layout edit on every ticket for no measured benefit: Anthropic's best practices list describing the file layout in `CLAUDE.md` under "What you can stop doing", and repository overviews did not help agents (`docs/research/process-patterns-evidence.md`, row 47 and recommendation 3). The narrower guidance replaces it: the seed `CLAUDE.md`'s **Layout** line names only what a name doesn't show (the module that owns a responsibility its name doesn't suggest, or why something lives where it does), and a project with nothing to say deletes the line (spec #170, claude-starter #173).
+
+### A managed check step's header describes what it covers, not the files it happens to run
+- **Why:** `12-script-tests` listed four scripts; a project's own `scripts/tests/test_boundaries.py` ran through it unmentioned, and the managed header was stale where the project could not fix it.
+- **Origin:** over-notes spec #14 (#15); starter #13.
+- **Retired:** 2026-12-16
+- **Reason:** One incident (over-notes #14, fixed in #13), with no recurrence found in `LESSONS.md` or this repo's issues, and no doc carried the rule (spec #170: proposal #179, approved on #170, applied by #181).
+
+### An end-to-end test across a restart waits for the saved state before stopping the app, and polls for a state before reading it
+- **Why:** In bean-gpt spec #84 a real-app restart test ran `stop` before the app had saved what the restart reads.
+- **Origin:** retro of Clutchison/bean-gpt#84; claude-starter spec #116 (#124, story 35).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (bean-gpt #84) with no recurrence found; a test that stops the app too early fails where it runs, so the failure shows itself (spec #170: proposal #179, approved on #170, applied by #181).
+
+### A ticket that changes a rule a reviewer enforces also changes the step that produces what is reviewed
+- **Why:** In claude-starter spec #104 a ticket changed a rule the reviewer enforces (match removed tests by input) without changing the implementer-brief step that tells the implementer to produce it. Only the whole-spec review caught it.
+- **Origin:** retro of claude-starter spec #104; spec #116 (#122).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (spec #104), caught by the whole-spec review; it applied only to specs that edit reviewer rules, and no recurrence was found (spec #170: proposal #179, approved on #170, applied by #181).
+
+### A ticket that wraps an external tool lists the tool's silent default limits, each with a test-case criterion
+- **Why:** jscpd skips files over 1 MB without a word. #65 wrapped it without saying so, so a skipped file would pass green, and only spec #76's whole-spec review asked about it.
+- **Origin:** claude-starter spec #76 retro, from #65 (spec #88 story 30, #92).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (#65, jscpd), caught by the whole-spec review; it applied only to tickets wrapping a tool, and no recurrence was found (spec #170: proposal #179, approved on #170, applied by #181).
+
+### A ticket adding a check step that reads files another step reads runs both on one fixture
+- **Why:** `25-glossary-avoid` and `26-doc-pointers` both read `GLOSSARY.md` and disagreed on its avoid lines. No scratch build seeded a glossary, so nothing ran both on one file until review.
+- **Origin:** claude-starter spec #76 retro (spec #88 story 28, #92).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (#76, two check steps on `GLOSSARY.md`); it applied only to new check steps, and no recurrence was found (spec #170: proposal #179, approved on #170, applied by #181).
+
+### An implementer edits `CODING_STANDARDS.md` only to repoint what its change moved; any other change is flagged in the hand-back
+- **Why:** In bean-gpt spec #31 an implementer reworded a coding standard to fit its own design, and the reviewer then checked the code against the reworded rule. Standards drift toward whatever the last ticket built unless changes go through the filter in `/coding-standards`.
+- **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 27) (claude-starter #70).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (bean-gpt #31) with no recurrence found; a standards edit shows in the diff the reviewers read, and the rule cost every implementer 91 words of reading (spec #170: proposal #179, approved on #170, applied by #181).
+
+### Post a decision comment and run a merge as separate commands
+- **Why:** Auto mode blocked `gh pr merge` when combined with a comment in one command.
+- **Origin:** swantisserie a-1 memory `multi-spec-runs.md`.
+- **Retired:** 2026-12-16
+- **Reason:** Auto mode's classifier blocks the chained command itself, so the mistake costs one retry, and implementers never merge (spec #170: proposal #179, approved on #170, applied by #181).
+
+### A spec that ports a project's code files an issue on that project before its PR
+- **Why:** Spec #76 ported code from bean-gpt into the starter, and bean-gpt's copies, with the bugs our review fixed, stayed to run beside the managed steps until its retro filed Clutchison/bean-gpt#75 late.
+- **Origin:** retro of spec #76 (Clutchison/bean-gpt#75); spec #88 (claude-starter#95).
+- **Retired:** 2026-12-16
+- **Reason:** One incident (spec #76); porting specs are rare, and the always-loaded `CLAUDE.md` paid for the rule every turn (spec #170: proposal #179, approved on #170, applied by #181).
+
+### Patch with Edit after Read; run formatters only right before committing
+- **Why:** Formatter reflow broke later exact-string patches.
+- **Origin:** swantisserie memory `patch-with-edit-not-prettier-reflow.md`.
+- **Retired:** 2026-12-16
+- **Reason:** The Edit tool already refuses a file not Read first; the formatter half was one incident (a swantisserie memory) (spec #170: proposal #179, approved on #170, applied by #181).
+
+### When a domain term collides with a document name, rename the document in speech
+- **Example:** say "the project plan", not "the plan", for `PLAN.md`.
+- **Origin:** swantisserie memory `project-plan-naming.md`.
+- **Retired:** 2026-12-16
+- **Reason:** One incident (a swantisserie memory), a naming style, with no recurrence found (spec #170: proposal #179, approved on #170, applied by #181).
+
+### Private folders are gitignored and never sent to external services
+- **Origin:** a personal planning repo's `CLAUDE.md`.
+- **Retired:** 2026-12-16
+- **Reason:** No Starter doc stated it; a project with private folders keeps its own rule (spec #170: proposal #179, approved on #170, applied by #181).
+
+### Data folders hold data only: no tooling in a synced folder, edits on explicit request, formatting and line endings preserved
+- **Origin:** obsidian `CLAUDE.md`.
+- **Retired:** 2026-12-16
+- **Reason:** No Starter doc stated it; the vault project keeps its own rule (spec #170: proposal #179, approved on #170, applied by #181).
+
 ### Commits in data/vault projects may skip the ask; code projects ask
 - **Origin:** obsidian `CLAUDE.md` (vault changes committed without asking).
-- **Enforced:** per project `CLAUDE.md` section; doc only.
+- **Retired:** 2026-12-16
+- **Reason:** No Starter doc stated it; the vault project keeps its own rule (spec #170: proposal #179, approved on #170, applied by #181).

@@ -32,6 +32,65 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$root" || exit 1
 
+# header <path>: the lines of a step's leading comment block: from line 2 (line 1, a
+# step's #! line, is skipped whatever it holds) up to the first line not starting with
+# #. Both `# reads:` forms are read from it: `# reads: docs` (reads_docs, below) and
+# `# reads: outside <path>` (outside_key).
+header() {
+	awk 'NR == 1 { next } !/^#/ { exit } { print }' "$1"
+}
+
+# One step name per line; none when there is no manifest or no skip_checks.
+skips=$(python3 -c 'import json,sys
+try: m=json.load(open(".claude/starter.json"))
+except FileNotFoundError: sys.exit()
+print("\n".join(m.get("skip_checks", [])))') || exit 1
+# skipped <name>: skip_checks names the step.
+skipped() {
+	printf '%s\n' "$skips" | grep -qxF -- "$1"
+}
+
+# outside_key: the files outside the checkout that the steps this run will run read
+# (ADR 0008), each declared in a step's header by a line `# reads: outside <path>`,
+# trailing whitespace trimmed; printed one per line, sorted by path, as `<blob id>
+# <path>`, the id `missing` when git can't hash it (no such file, a folder). A step
+# skip_checks names, a file that isn't an executable file, and a CI-only step while CI
+# is unset declare nothing. A leading `~/` means $HOME only while HOME is an absolute
+# path; otherwise (unset, empty, relative) the path stays as written and is `missing`.
+# 27-read-cap resolves `~` the same way; in the Starter itself, where it reads
+# user/CLAUDE.md, the key hashes ~/.claude/CLAUDE.md, the user layer's installed link
+# to that file. The green stamp holds the key under the tree id, so an edit to one of
+# those files runs the check again. `scripts/check --outside-key` prints it and exits,
+# for the pre-commit hook.
+outside_key() {
+	home=""
+	case ${HOME:-} in /*) home=$HOME ;; esac
+	for step in scripts/check.d/* scripts/check.d/ci/*; do
+		name=${step#scripts/check.d/}
+		if [ ! -f "$step" ] || [ ! -x "$step" ] || skipped "$name"; then
+			continue
+		fi
+		case $name in ci/*) [ -n "${CI:-}" ] || continue ;; esac
+		header "$step" | sed -n 's/^# reads: outside \(.*[^[:space:]]\)[[:space:]]*$/\1/p'
+	done | LC_ALL=C sort -u | while IFS= read -r path; do
+		case $path in
+		\~/*)
+			if [ -z "$home" ]; then
+				printf 'missing %s\n' "$path"
+				continue
+			fi
+			path=$home/${path#\~/}
+			;;
+		esac
+		id=$(git hash-object -- "$path" 2>/dev/null) || id=missing
+		printf '%s %s\n' "$id" "$path"
+	done
+}
+if [ "${1:-}" = --outside-key ]; then
+	outside_key
+	exit
+fi
+
 # tree_id: print the tracked tree as it stands in the working tree; fail when an
 # untracked, not-ignored file exists, an entry is assume-unchanged or skip-worktree, or
 # the index holds a gitlink (a submodule). `git ls-files -v -z` and `-s -z` are read
@@ -55,9 +114,11 @@ tree_id() (
 # The green stamp: a pass writes the tree id of the tracked files as they stand in the
 # working tree (the real index, plus every unstaged edit and deletion, computed as
 # `git add -u` into a copy of the index in a fresh mktemp -d folder, so the real index
-# is never touched) to $(git rev-parse --git-path starter-check-green), one per
-# worktree. The pre-commit hook skips the check for a commit of exactly that tree, so
-# a newly staged file, an edit or a partly staged commit runs it.
+# is never touched), and under it the outside_key lines (the files outside the checkout
+# that steps declare they read), to $(git rev-parse --git-path starter-check-green), one
+# per worktree. The pre-commit hook skips the check for a commit of exactly that tree
+# while those files are unchanged, so a newly staged file, an edit, a partly staged
+# commit or an edit to a declared outside file runs it.
 #
 # No stamp is written while any untracked, not-ignored file exists: steps read the
 # disk (test discovery, imports, `git grep --untracked`, overlay tools), so a pass can
@@ -67,7 +128,8 @@ tree_id() (
 # the steps ran, after a docs-only run (it ran only some steps), outside a git repo, or
 # when a later run has started in this worktree:
 # each run writes its token to $(git rev-parse --git-path starter-check-run), beside
-# the stamp, and a pass stamps only while that token is still its own. Every run
+# the stamp, and a pass stamps only while that token is still its own and the
+# outside_key is the one the run started with. Every run
 # removes the stamp at its start, and a failed run again at its end (or empties it,
 # when it cannot be removed). Writing the token
 # or the stamp is best-effort: when it fails there is no stamp, and the check's result
@@ -90,6 +152,7 @@ if [ -n "$stamp" ]; then
 	run_file=$(git rev-parse --git-path starter-check-run) &&
 		{ printf '%s\n' "$run_token" >"$run_file"; } 2>/dev/null &&
 		tree_before=$(tree_id 2>/dev/null) || tree_before=""
+	key_before=$(outside_key)
 fi
 
 # The docs-only run: docs_only succeeds only when CI is unset and every path that
@@ -139,24 +202,17 @@ docs_only() (
 	rm -rf "$tmp"
 	exit $rc
 )
-# reads_docs <path>: the step's leading comment block holds the line `# reads: docs`.
+# reads_docs <path>: the step's header holds the line `# reads: docs`.
 reads_docs() {
-	awk 'NR == 1 { next } !/^#/ { exit } $0 == "# reads: docs" { found = 1; exit }
-		END { exit !found }' "$1"
+	header "$1" | grep -qxF -- '# reads: docs'
 }
 docs=""
 docs_only && docs=1
 
-# One step name per line; none when there is no manifest or no skip_checks.
-skips=$(python3 -c 'import json,sys
-try: m=json.load(open(".claude/starter.json"))
-except FileNotFoundError: sys.exit()
-print("\n".join(m.get("skip_checks", [])))') || exit 1
-
 failed=""
 # run_step <path> <name>: run one step, or say why not, adding failures to $failed.
 run_step() {
-	if printf '%s\n' "$skips" | grep -qxF -- "$2"; then
+	if skipped "$2"; then
 		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
 		return
 	fi
@@ -202,7 +258,8 @@ if [ -n "$docs" ]; then
 	exit 0
 fi
 if [ -n "$tree_before" ] && [ "$(tree_id 2>/dev/null)" = "$tree_before" ] &&
-	[ "$(cat "$run_file" 2>/dev/null)" = "$run_token" ]; then
-	{ printf '%s\n' "$tree_before" >"$stamp"; } 2>/dev/null || drop_stamp
+	[ "$(cat "$run_file" 2>/dev/null)" = "$run_token" ] &&
+	[ "$(outside_key)" = "$key_before" ]; then
+	{ printf '%s\n%s\n' "$tree_before" "$key_before" >"$stamp"; } 2>/dev/null || drop_stamp
 fi
 echo "check passed"

@@ -40,7 +40,7 @@ reads as a test.
 It is a report, not a check: it exits 0 whatever it finds, and non-zero only when git
 fails (a <base> or <ref> that isn't a commit, or a pair that shares no history). A
 hand-back maps each line it prints to the test that now carries its assertions, or
-says why it was dropped (docs/agents/implementing.md, Building a ticket)."""
+says why it was dropped (docs/agents/building-a-ticket.md, Building a ticket)."""
 import os
 import subprocess
 import sys

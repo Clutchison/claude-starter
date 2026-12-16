@@ -1,8 +1,7 @@
-# Why: Spec runs share a notes dir, review each ticket before it lands, and notify the user at the end. Tickets land only through scripts/squash-ticket, and only the user merges into main (scripts/merge-pr). Where upstream contradicts our docs, or our docs own a rule (draft PR, squash, final review, Spec log, existing issues as tickets), a one-line pointer names the doc and heading. A non-full project stops at step 1, since squash-ticket and spec-workflow.md come only with the full process.
-# Origin: swantisserie d1398ba, e5499d0, 5593111, 37a6d13, 04ecb6b; user decisions on squash-ticket and merge-pr (ADR 0003); over-notes spec #1 (claude-starter#4); spec #54 (claude-starter#58): pointers for draft-PR timing, squash, final review; the Spec log pointer, spec #54 (claude-starter#59); the ticket review by ref from the main checkout, spec #76 (claude-starter#71); step 1's done criterion and the **Slice** pointer, lesson claude-starter#80 (claude-starter#93; a separate patch on the same line fails update-skills --check).
+# Why: Spec runs share a notes dir, review each ticket before it lands, and notify the user at the end. Tickets land only through scripts/squash-ticket, and only the user merges into main (scripts/merge-pr). Where upstream contradicts our docs, or our docs own a rule (draft PR, squash, final review, Spec log, existing issues as tickets), a one-line pointer names the doc and heading. A non-full project stops at step 1, since squash-ticket and spec-workflow.md come only with the full process. Step 5 points to the rule for which review axes a ticket gets (a prose-only ticket skips Standards and Correctness), where code-review runs every axis it has (two upstream, three with patch 0001).
+# Origin: swantisserie d1398ba, e5499d0, 5593111, 37a6d13, 04ecb6b; user decisions on squash-ticket and merge-pr (ADR 0003); over-notes spec #1 (claude-starter#4); spec #54 (claude-starter#58): pointers for draft-PR timing, squash, final review; the Spec log pointer, spec #54 (claude-starter#59); the ticket review by ref from the main checkout, spec #76 (claude-starter#71); step 1's done criterion and the **Slice** pointer, lesson claude-starter#80 (claude-starter#93; a separate patch on the same line fails update-skills --check). The review-axes pointer: spec #170 (claude-starter#174).
 
 diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-spec/SKILL.md
-index df8aaa3..b28caba 100644
 --- a/.agents/skills/implement-spec/SKILL.md
 +++ b/.agents/skills/implement-spec/SKILL.md
 @@ -10,6 +10,8 @@ The issue tracker should have been provided to you. If not, tell the user to run
@@ -37,18 +36,18 @@ index df8aaa3..b28caba 100644
 +   - calls the Skill tool with `tdd` to build the ticket, sending independent reads, searches and edits as one parallel batch of tool calls;
 +   - before each commit, checks every new name against the _Avoid_ lists in `GLOSSARY.md`, and records any new domain term there;
 +   - writes a hand-off note to the notes directory: the files it changed, and the files each ticket it unblocks will edit;
-+   - merges the integration branch tip into its own branch only as the merge rule under **Starting a spec** in `docs/agents/implementing.md` says;
++   - merges the integration branch tip into its own branch only as the merge rule under **Building a ticket** in `docs/agents/building-a-ticket.md` says;
 +   - posts its hand-back as a comment on the ticket, since subagent reports get cleared from your context
 +
 +   Pass `effort: medium` to the implementer of a small ticket (one area of the code, no schema change); other implementers run at their usual effort.
  
 -5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
-+5. Once an **implementer subagent** completes, review its branch by ref from the main checkout, while other implementers keep working: run `git fetch origin`, then call the Skill tool with `code-review`, the fixed point `origin/<PREFIX>-<spec>` and the ref `origin/<PREFIX>-<ticket>`. Never check the ticket branch out, and never review in its worktree. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Who runs it: **Squashing into the spec branch** in `docs/agents/implementing.md`.
++5. Once an **implementer subagent** completes, review its branch by ref from the main checkout, while other implementers keep working: run `git fetch origin`, then call the Skill tool with `code-review`, the fixed point `origin/<PREFIX>-<spec>` and the ref `origin/<PREFIX>-<ticket>`. Never check the ticket branch out, and never review in its worktree. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Which axes the review runs, and who squashes: **Squashing into the spec branch** in `docs/agents/orchestrating.md`.
  
  6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
  
 -7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
-+7. Once all tickets are complete, review the spec and fix the findings as **Review before the PR to `main`** in `docs/agents/implementing.md` says.
++7. Once all tickets are complete, review the spec and fix the findings as **Review before the PR to `main`** in `docs/agents/orchestrating.md` says.
  
 -8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 +8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch. Only the user authorises merging the spec into main: never merge it unasked and never pass the merge to a subagent. When the user authorises it, merge with `scripts/merge-pr`.

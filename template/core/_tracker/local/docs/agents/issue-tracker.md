@@ -36,7 +36,7 @@ Used by `/wayfinder`. The **map** is `.scratch/<effort>/map.md` (Notes / Decisio
 
 ## Branch rules
 
-The one home of these rules; skills and other docs point here. They override any skill's own. They apply when the project is a git repo; without git there are no branches and they do not apply.
+The one home of these rules; skills and other docs point here. They apply when the project is a git repo; without git there are no branches and they do not apply.
 
 - **Every change reaches `main` through a PR**, docs and chores included, so `main` holds only what passed the check and was reviewed.
 - **Branch names are `<PREFIX>-<feature>-NN`** for a ticket and `<PREFIX>-<feature>` for a spec, after the files they build; `<PREFIX>` is `prefix` in `.claude/starter.json`. Names stay flat (no `/`), because git cannot hold both `X` and `X/Y`. A name is used once: after its work is squashed or merged, the name is retired and later work takes a new ticket and branch.

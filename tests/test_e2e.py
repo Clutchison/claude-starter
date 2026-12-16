@@ -14,7 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-STARTER = Path(__file__).resolve().parent.parent / "bin" / "starter"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from starter_build import STARTER, new_project, run_starter_ok  # noqa: E402  (the shared build)
 sys.path.insert(0, str(STARTER.parent.parent / "template/code/.claude/hooks"))
 import actions_yaml  # noqa: E402  (the hooks' reader of workflow YAML)
 BEGIN = "<!-- starter:begin -->"  # the CLAUDE.md managed block's opening marker
@@ -69,14 +70,8 @@ class EndToEnd(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def starter(self, *args):
-        r = subprocess.run([str(STARTER), *args], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
     def new(self, *args):
-        proj = self.tmp / "proj"
-        self.starter("new", str(proj), "--project", "demo", "--prefix", "DM", *args)
-        return proj
+        return new_project(self.tmp / "proj", *args)
 
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
@@ -195,7 +190,7 @@ class EndToEnd(unittest.TestCase):
         found, frozen = {}, []
         for build, args in builds.items():
             proj = self.tmp / build
-            self.starter("new", str(proj), "--project", "demo", "--prefix", "DM", *args)
+            new_project(proj, *args)
             found[build] = set()
             for seed in (proj / ".claude/checks").glob("*.json"):
                 found[build].add(seed.name)
@@ -242,14 +237,14 @@ class EndToEnd(unittest.TestCase):
         edited = (project[:start] + "## Run\n\n- **Start**: `make serve`\n"
                   "- **Smoke test**: open /, see the home page\n\n")
         claude.write_text(edited + BEGIN + managed)
-        self.starter("update", "--root", str(proj))
+        run_starter_ok("update", "--root", str(proj))
         after, _ = split_claude(proj)
         self.assertEqual(after, edited)
 
     def test_upgrade_adding_the_code_layer_installs_the_rule_not_the_section(self):
         proj = self.new()
         before, _ = split_claude(proj)
-        self.starter("upgrade", "--root", str(proj), "--process", "full", "--tracker", "github")
+        run_starter_ok("upgrade", "--root", str(proj), "--process", "full", "--tracker", "github")
         project, managed = split_claude(proj)
         self.assertEqual(project, before)
         self.assertNotIn(self.RUN, project)
@@ -287,9 +282,7 @@ class EveryOs(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
         cls.proj = cls.tmp / "proj"
-        r = subprocess.run([str(STARTER), "new", str(cls.proj), "--project", "demo",
-                            "--prefix", "DM", "--code"], capture_output=True, text=True)
-        assert r.returncode == 0, r.stdout + r.stderr
+        new_project(cls.proj, "--code")
         cls.workflow = (cls.proj / ".github/workflows/check.yml").read_text()
 
     @classmethod

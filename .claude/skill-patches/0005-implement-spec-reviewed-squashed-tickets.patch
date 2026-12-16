@@ -36,18 +36,18 @@ diff --git a/.agents/skills/implement-spec/SKILL.md b/.agents/skills/implement-s
 +   - calls the Skill tool with `tdd` to build the ticket, sending independent reads, searches and edits as one parallel batch of tool calls;
 +   - before each commit, checks every new name against the _Avoid_ lists in `GLOSSARY.md`, and records any new domain term there;
 +   - writes a hand-off note to the notes directory: the files it changed, and the files each ticket it unblocks will edit;
-+   - merges the integration branch tip into its own branch only as the merge rule under **Starting a spec** in `docs/agents/implementing.md` says;
++   - merges the integration branch tip into its own branch only as the merge rule under **Building a ticket** in `docs/agents/building-a-ticket.md` says;
 +   - posts its hand-back as a comment on the ticket, since subagent reports get cleared from your context
 +
 +   Pass `effort: medium` to the implementer of a small ticket (one area of the code, no schema change); other implementers run at their usual effort.
  
 -5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
-+5. Once an **implementer subagent** completes, review its branch by ref from the main checkout, while other implementers keep working: run `git fetch origin`, then call the Skill tool with `code-review`, the fixed point `origin/<PREFIX>-<spec>` and the ref `origin/<PREFIX>-<ticket>`. Never check the ticket branch out, and never review in its worktree. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Which axes the review runs, and who squashes: **Squashing into the spec branch** in `docs/agents/implementing.md`.
++5. Once an **implementer subagent** completes, review its branch by ref from the main checkout, while other implementers keep working: run `git fetch origin`, then call the Skill tool with `code-review`, the fixed point `origin/<PREFIX>-<spec>` and the ref `origin/<PREFIX>-<ticket>`. Never check the ticket branch out, and never review in its worktree. Send every finding back to that same implementer (SendMessage), which fixes it on its branch. Then squash its work into the integration branch with `scripts/squash-ticket`; don't merge tickets any other way. Which axes the review runs, and who squashes: **Squashing into the spec branch** in `docs/agents/orchestrating.md`.
  
  6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
  
 -7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
-+7. Once all tickets are complete, review the spec and fix the findings as **Review before the PR to `main`** in `docs/agents/implementing.md` says.
++7. Once all tickets are complete, review the spec and fix the findings as **Review before the PR to `main`** in `docs/agents/orchestrating.md` says.
  
 -8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 +8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch. Only the user authorises merging the spec into main: never merge it unasked and never pass the merge to a subagent. When the user authorises it, merge with `scripts/merge-pr`.

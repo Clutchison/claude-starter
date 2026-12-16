@@ -28,7 +28,7 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 ## Specs (full process)
 
 - **Building a spec**: spec → spec branch → tickets squashed in → three-axis review → PR → `/retro-for-spec`. The steps: `docs/agents/spec-workflow.md`.
-- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/implementing.md`. Read it before slicing a spec, starting an implementer, or writing a triage Agent Brief.
+- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/writing-tickets.md` (read it before slicing a spec or writing a triage Agent Brief), `docs/agents/building-a-ticket.md` (the implementer's) and `docs/agents/orchestrating.md` (the orchestrator's: planning, starting implementers, squashing, review and retro).
 - **An implementer** follows `docs/agents/implementer-brief.md`, with its slots filled by the orchestrator.
 <!-- starter:end -->
 
@@ -42,7 +42,7 @@ scripts/check.d/80-99      this repo's own check steps (the ranges: docs/agents/
 scripts/lib/               shared Python for the check steps and scripts (managed; from template/code/scripts/lib/)
 .claude/hooks/actions_yaml.py  lives under hooks/ but serves the check steps that read workflows (22, 24, overlay 51 and 53) (managed; from template/code/.claude/hooks/)
 .claude/checks/            this repo's settings for its check steps (16, 26, 85); doc-pointers.json leaves template/ out of its heading rule
-tests/                     this repo's own tests (bin/starter, the end-to-end build, update-skills, the usage-gate hook and user/install, steps 83 and 85); each layer's tests live under template/
+tests/                     this repo's own tests (bin/starter, the end-to-end build, update-skills, the usage-gate hook and user/install, steps 83 and 85); tests/starter_build.py is the shared project build for tests; each layer's tests live under template/
 docs/agents/layer-contract.md  owned; the other files in docs/agents/ are managed, installed from template/
 ```
 

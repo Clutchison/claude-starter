@@ -59,8 +59,27 @@ Read by the orchestrator, which plans a spec, starts its implementers, squashes 
 
 ## Retro
 
-- **After the spec's PR merges, run `/retro-for-spec`** on the spec, its sessions, its hand-backs and the review. It runs `/retro` and the `/coding-standards` harvest together and writes nothing; the user strikes rows, then runs `/to-spec`, and that spec carries every accepted lesson.
-- **A spec whose Further Notes say "Source: `/retro-for-spec`"** is a retro's own spec: ask the user whether to run its retro. Every other spec's retro is required.
+- **A retro is required only after an incident.** These are the incidents, exactly:
+  1. the spec branch's tip went red;
+  2. a ticket needed a third review round;
+  3. the user found a bug after merge;
+  4. the usage gate paused the run;
+  5. the whole-spec review's fix list had 8 or more items of the review's own (the Deferred findings from the Spec log that the list also carries don't count).
+
+  After the PR merges, check each one and record in the Spec log's final update which fired, or "none", each with its evidence (**Spec log** in `spec-workflow.md`). Whether a retro is due is read from that record, never judged.
+- **When one fired, run `/retro-for-spec`** on the spec, its sessions, its hand-backs and the review. It runs `/retro` and the `/coding-standards` harvest together and writes nothing; the user strikes rows, then runs `/to-spec`, and that spec carries every accepted lesson.
+- **When none fired, post a check-in** on the spec issue, a comment of exactly two lines, and the spec is finished:
+
+  ```
+  Surprised by: <what surprised the orchestrator in this spec>
+  Rule to retire: <the rule, by doc and heading, and why> / none
+  ```
+
+  A rule named there is a proposed retirement: the user decides, and an accepted one lands as **Each accepted retirement** below says.
+- **A bug the user files against a merged spec that had a check-in** fires trigger 3 then, and that spec's retro runs.
+- **The user can ask for a full retro at any time**, whatever the triggers say.
+- **A spec whose Further Notes say "Source: `/retro-for-spec`"** is a retro's own spec: ask the user whether to run its retro, whatever the triggers say, so a retro never requires another retro.
+- **Three sets of numbers are estimates until measured**: the threshold of 8, the cost figures in `~/.claude/CLAUDE.md` › Waiting, and the numbers under **Fewer, larger tickets** in `writing-tickets.md`. The retro or check-in of the second spec whose Spec log has a `## Usage` table rewrites them from the two specs' usage tables and trigger records: in claude-starter, where those files live, or as a `lesson` issue on claude-starter from any other project.
 - **Each lesson the user accepts lands in one place:**
   - a judgement call about code: `CODING_STANDARDS.md`, through `/coding-standards`;
   - a rule about writing tickets, building, squashing or reviewing in this project: a project-owned doc, or upstream when it is in a managed file;

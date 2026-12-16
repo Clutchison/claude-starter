@@ -84,6 +84,10 @@ _Avoid_: usage guard, quota gate
 A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.
 _Avoid_: review meeting, post-mortem
 
+**Check-in**:
+The two-line comment the orchestrator posts on a spec issue when no retro trigger fired: what surprised it, and a rule to retire or none. It finishes the spec in place of a **Retro**.
+_Avoid_: mini-retro, retro summary
+
 **Spec branch**:
 The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.
 _Avoid_: feature branch, epic branch

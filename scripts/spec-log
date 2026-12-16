@@ -5,6 +5,9 @@ docs/agents/spec-workflow.md.
 
     scripts/spec-log <spec#>                    print the Spec log's body
     scripts/spec-log <spec#> --body-file <f>    create or replace it with f; print its URL
+    scripts/spec-log <spec#> --usage <role> <label> before|after
+                                                add or complete a row of its ## Usage
+                                                table; print the Spec log's URL
 
 The Spec log is the comment whose body's first line is the marker <!-- spec-log -->,
 found among all the issue's comments (never "my last comment", which may be a
@@ -18,14 +21,53 @@ reports failed may still have landed, so the comments are listed once more befor
 one retry, which runs only when that look finds no Spec log. A create that lands only
 after that look can still leave two marked comments; the next run warns about them.
 
+The script parses only the ## Usage section: from the first line that is `## Usage`
+(trailing whitespace allowed) to the line before the next `# ` or `## ` heading, or the
+end. It doesn't read a setext heading, an indented one, or a fenced code block: a
+`## Usage` line inside a fence counts as the heading. The section is owned by --usage:
+a --body-file write drops every such section from its body and appends the current Spec
+log's unchanged, so no full rewrite, a stale copy included, changes a usage row.
+
+--usage records one subagent's or squash's share of the five-hour usage window and its
+wall-clock time. The role is one of ROLES; the label names what it worked on, such as
+`#<ticket>` or `#<ticket> fix <k>`, and holds no `|` or line break.
+
+- `before` adds a row with the label, the role, the start time and the used percentage.
+  When an open row (no After % value) with that role and label already exists, it
+  records nothing, names that row's start time and used percentage (so a row a crashed
+  subagent left open shows) and exits 0, so rerunning a `before` that landed is safe.
+  The first creates the section at the end of the body: the heading, one line saying a
+  difference is an upper bound because other agents share the window, and the column
+  header (COLUMNS). A row goes below the section's last table line, on a line of its own.
+- `after` completes the latest row with that role and label and no After % value: the
+  end time, the whole minutes since its start, the used percentage and the difference.
+  With no such row it exits 1, naming the role and label.
+
+Times are UTC, from the clock or SPEC_LOG_NOW (Unix seconds, for tests; anything else
+exits 2). The used percentage is `rate_limits.five_hour.used_percentage` from the status
+file the usage gate reads: USAGE_GATE_STATUS_FILE when set and not empty, else
+~/.claude/statusline-input.json. A figure it can't read (a missing or unreadable file,
+not JSON, a percentage missing, not a number, not finite or negative) is recorded as `?`
+with a warning naming the file, and a difference with a `?` side is `?`: usage records
+never block work. A difference can be negative when the window reset in between. Each
+run replaces the whole comment, so two runs at once can lose a row: run them one after
+another.
+
 Every gh call is bounded by workflow.gh_timeout() (STARTER_GH_TIMEOUT replaces each
 bound). A create that times out is treated as one gh reported failed; an update that
-times out may have landed, and running it again replaces it in place. Exit: 0 done,
-1 refused or failed, 2 usage or a bad STARTER_GH_TIMEOUT.
+times out may have landed, and running it again replaces it in place; for --usage it
+says to print the Spec log and check the table before running it again. Exit: 0 done,
+1 refused or failed, 2 usage, an unknown role, a bad SPEC_LOG_NOW or a bad
+STARTER_GH_TIMEOUT.
 """
 
+import json
+import math
+import os
+import shlex
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
@@ -33,11 +75,29 @@ import workflow  # noqa: E402
 
 MARKER = "<!-- spec-log -->"
 LABEL = "spec"
-USAGE = "usage: scripts/spec-log <spec#> [--body-file <file>]"
+USAGE = ("usage: scripts/spec-log <spec#> [--body-file <file> | "
+         "--usage <role> <label> before|after]")
+ROLES = ("implementer", "review", "fixer", "retro", "squash")
+PHASES = ("before", "after")
+SECTION = "## Usage"
+NOTE = ("Other agents share the five-hour usage window, so each difference is an upper bound "
+        "on what its subagent used.")
+COLUMNS = ("Subagent", "Role", "Start (UTC)", "End (UTC)", "Minutes", "Before %", "After %",
+           "Difference")
+SUBAGENT, ROLE, START, END, MINUTES, BEFORE, AFTER, DIFFERENCE = range(len(COLUMNS))
+STATUS_SETTING = "USAGE_GATE_STATUS_FILE"
+DEFAULT_STATUS_FILE = "~/.claude/statusline-input.json"
+NOW_SETTING = "SPEC_LOG_NOW"
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+UNREAD = "?"
 
 
 class Refused(Exception):
     """Why spec-log stopped; printed to stderr, exit 1."""
+
+
+class BadUsage(Exception):
+    """A bad argument or setting; printed to stderr, exit 2."""
 
 
 def first_line(text):
@@ -88,15 +148,29 @@ def read(cwd, spec):
     return after_marker(found[-1]["body"])
 
 
-def write(cwd, spec, text):
+def write(cwd, spec, text, usage=False):
     """Replace the Spec log with text, or create it; text starts with the exact marker
-    line (added when missing, replacing a loose one). Return its URL."""
-    text = f"{MARKER}\n{after_marker(text) if is_spec_log(text) else text}"
+    line (added when missing, replacing a loose one). The ## Usage section is owned by
+    --usage: with usage false, any such section in text is dropped and the current Spec
+    log's is kept. Return its URL."""
+    text = after_marker(text) if is_spec_log(text) else text
+    found = spec_logs(cwd, spec)
+    warn_if_several(found)
+    if not usage:
+        lines = lines_of(text)
+        mine = section(lines)
+        while mine is not None:
+            lines = lines[:mine[0]] + lines[mine[1]:]
+            mine = section(lines)
+        text = "".join(lines)
+        old = lines_of(after_marker(found[-1]["body"])) if found else []
+        kept = section(old)
+        if kept is not None:
+            text = append_section(text, "".join(old[kept[0]:kept[1]]))
+    text = f"{MARKER}\n{text}"
     with tempfile.TemporaryDirectory(prefix="spec-log-") as tmp:
         body = Path(tmp) / "body.md"
         body.write_text(text, encoding="utf-8")
-        found = spec_logs(cwd, spec)
-        warn_if_several(found)
         if found:
             try:
                 return workflow.gh_json(
@@ -105,6 +179,10 @@ def write(cwd, spec, text):
                     "-F", f"body=@{body}",
                     timeout=workflow.gh_timeout(workflow.GH_WRITE))["html_url"]
             except workflow.GhTimeout as why:
+                if usage:
+                    raise Refused(f"{why}, so the row may have been recorded: run "
+                                  f"`scripts/spec-log {spec}` and check its {SECTION} "
+                                  "table before running this again") from why
                 raise Refused(f"{why}, so the Spec log may have been replaced: run this "
                               "again, which replaces it in place") from why
         for attempt in (1, 2):
@@ -122,22 +200,200 @@ def write(cwd, spec, text):
                     raise
 
 
+def lines_of(text):
+    return text.splitlines(keepends=True)
+
+
+def section(lines):
+    """(first, end) line indexes of the ## Usage section in lines, or None."""
+    first = None
+    for i, line in enumerate(lines):
+        bare = line.rstrip("\r\n")
+        if first is None:
+            if bare.rstrip() == SECTION:
+                first = i
+        elif bare in ("#", "##") or bare.startswith(("# ", "## ")):
+            return first, i
+    return None if first is None else (first, len(lines))
+
+
+def append_section(text, block):
+    """text with block after it, a blank line between."""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    if text and not text.endswith("\n\n"):
+        text += "\n"
+    return text + block + ("" if block.endswith("\n") else "\n")
+
+
+def cells(line):
+    """A table line's cells, or None for a line that isn't one of the table's rows."""
+    bare = line.strip()
+    if not bare.startswith("|"):
+        return None
+    found = [c.strip() for c in bare[1:].removesuffix("|").split("|")]
+    return found if len(found) == len(COLUMNS) and tuple(found) != COLUMNS else None
+
+
+def row(values):
+    return "| " + " | ".join(values) + " |"
+
+
+def ending(line):
+    return line[len(line.rstrip("\r\n")):] or "\n"
+
+
+def figure(value):
+    return UNREAD if value is None else f"{round(value, 1):g}"
+
+
+def used_percentage():
+    """The five-hour window's used percentage from the status file, or None after a
+    warning when it can't be read."""
+    path = os.environ.get(STATUS_SETTING) or os.path.expanduser(DEFAULT_STATUS_FILE)
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        value = value["rate_limits"]["five_hour"]["used_percentage"]
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0):
+            raise ValueError(f"used_percentage is {value!r}")
+    except (OSError, ValueError, KeyError, TypeError) as why:
+        print(f"spec-log: warning: can't read the used percentage from {path} ({why}); "
+              f"recording {UNREAD}", file=sys.stderr)
+        return None
+    return value
+
+
+def now():
+    raw = os.environ.get(NOW_SETTING)
+    if raw is None:
+        return datetime.now(timezone.utc)
+    if not (raw.isascii() and raw.isdigit()):
+        raise BadUsage(f"{NOW_SETTING} must be Unix seconds (digits only), not {raw!r}")
+    return datetime.fromtimestamp(int(raw), timezone.utc)
+
+
+def add_row(text, label, role, start, used):
+    """text with a `before` row in its ## Usage section, which is made when missing."""
+    new = [label, role, start.strftime(TIME_FORMAT), "", "", figure(used), "", ""]
+    lines = lines_of(text)
+    found = section(lines)
+    if found is None:
+        return append_section(text, f"{SECTION}\n\n{NOTE}\n\n{row(COLUMNS)}\n"
+                                    f"{row(['---'] * len(COLUMNS)).replace(' ', '')}\n"
+                                    f"{row(new)}\n")
+    first, end = found
+    table = [i for i in range(first + 1, end) if lines[i].lstrip().startswith("|")]
+    if not table:
+        block = (f"{row(COLUMNS)}\n{row(['---'] * len(COLUMNS)).replace(' ', '')}\n"
+                 f"{row(new)}\n")
+        return append_section("".join(lines[:end]), block) + "".join(lines[end:])
+    last = table[-1]
+    if not lines[last].endswith("\n"):
+        lines[last] += "\n"
+    lines.insert(last + 1, row(new) + ending(lines[last]))
+    return "".join(lines)
+
+
+def open_row(lines, label, role):
+    """The index of the latest row of role and label with no After % value, or None."""
+    found = section(lines) or (0, 0)
+    for i in range(found[1] - 1, found[0], -1):
+        values = cells(lines[i])
+        if values and values[SUBAGENT] == label and values[ROLE] == role and not values[AFTER]:
+            return i
+    return None
+
+
+def complete_row(text, spec, label, role, end_time, used):
+    """text with the latest open row of role and label completed."""
+    lines = lines_of(text)
+    i = open_row(lines, label, role)
+    if i is None:
+        raise Refused(f"no open `{role}` row labelled `{label}` in the {SECTION} table of "
+                      f"#{spec}'s Spec log: run `scripts/spec-log {spec} --usage "
+                      f"{shlex.join([role, label])} before` first")
+    values = cells(lines[i])
+    try:
+        start = datetime.strptime(values[START], TIME_FORMAT).replace(tzinfo=timezone.utc)
+        minutes = str(int((end_time - start).total_seconds() // 60))
+    except ValueError:
+        minutes = UNREAD
+    try:
+        difference = figure(used - float(values[BEFORE]))
+    except (TypeError, ValueError):
+        difference = UNREAD
+    values[END], values[MINUTES] = end_time.strftime(TIME_FORMAT), minutes
+    values[AFTER], values[DIFFERENCE] = figure(used), difference
+    lines[i] = row(values) + ending(lines[i])
+    return "".join(lines)
+
+
+def record(cwd, spec, role, label, phase):
+    """Add or complete one row of the Spec log's ## Usage table; return its URL."""
+    at = now()
+    used = used_percentage()
+    require_spec(cwd, spec)
+    text = read(cwd, spec)
+    if phase == "before":
+        lines = lines_of(text)
+        i = open_row(lines, label, role)
+        if i is not None:
+            values = cells(lines[i])
+            print(f"spec-log: #{spec}'s {SECTION} table already has an open `{role}` row "
+                  f"labelled `{label}`, started {values[START]} at {values[BEFORE]}%; "
+                  "recorded nothing", file=sys.stderr)
+            return None
+        text = add_row(text, label, role, at, used)
+    else:
+        text = complete_row(text, spec, label, role, at, used)
+    return write(cwd, spec, text, usage=True)
+
+
+def usage_args(argv):
+    """(role, label, phase) from argv after `--usage`."""
+    if len(argv) != 3:
+        raise BadUsage(USAGE)
+    role, label, phase = argv[0], argv[1].strip(), argv[2]
+    if role not in ROLES:
+        raise BadUsage(f"unknown role {role!r}; the roles are {', '.join(ROLES[:-1])} and "
+                       f"{ROLES[-1]}")
+    if phase not in PHASES:
+        raise BadUsage(f"the last argument is before or after, not {phase!r}\n{USAGE}")
+    if not label or "|" in label or "\n" in label or "\r" in label:
+        raise BadUsage(f"a label is not empty and holds no `|` or line break: {label!r}")
+    return role, label, phase
+
+
 def main(argv):
     workflow.clean_git_env()
-    body_file = None
-    if len(argv) == 3 and argv[1] == "--body-file":
-        body_file = argv[2]
-    elif len(argv) != 1:
-        argv = []
+    body_file = usage = None
+    try:
+        if len(argv) >= 2 and argv[1] == "--usage":
+            usage = usage_args(argv[2:])
+        elif len(argv) == 3 and argv[1] == "--body-file":
+            body_file = argv[2]
+        elif len(argv) != 1:
+            argv = []
+    except BadUsage as why:
+        print(f"spec-log: {why}", file=sys.stderr)
+        return 2
     if not argv or not (argv[0].isascii() and argv[0].isdigit()) or int(argv[0]) == 0:
         print(USAGE, file=sys.stderr)
         return 2
     spec, cwd = int(argv[0]), Path.cwd()
     try:
-        text = None if body_file is None else Path(body_file).read_text(encoding="utf-8")
-        require_spec(cwd, spec)
-        out = read(cwd, spec) if text is None else write(cwd, spec, text) + "\n"
+        if usage:
+            url = record(cwd, spec, *usage)
+            out = "" if url is None else url + "\n"
+        else:
+            text = None if body_file is None else Path(body_file).read_text(encoding="utf-8")
+            require_spec(cwd, spec)
+            out = read(cwd, spec) if text is None else write(cwd, spec, text) + "\n"
         sys.stdout.buffer.write(out.encode("utf-8"))
+    except BadUsage as why:
+        print(f"spec-log: {why}", file=sys.stderr)
+        return 2
     except (Refused, OSError, RuntimeError, ValueError) as why:
         print(f"spec-log: {why}", file=sys.stderr)
         return 1

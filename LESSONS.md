@@ -438,6 +438,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of claude-starter spec #104; spec #116 (#122).
 - **Enforced:** core skill patch 0023 (a pointer to `orchestrating.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
 
+### Fewer, larger tickets: same-doc tickets are one, a split only past about 200k tokens of implementer context, chains of at most 2 in a medium spec
+- **Why:** Every ticket costs a review, a squash and a check. Spec #170's ten tickets, chained mostly by shared docs, took about 7¼ hours. A split pays off only where one implementer's context would not hold the work (about 8 files, or more than one script with its tests); a long chain runs one ticket at a time. The numbers are estimates, rewritten from the first two specs' `## Usage` tables.
+- **Origin:** claude-starter spec #171 (#186).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (**Fewer, larger tickets**), read at step 3 of `docs/agents/spec-workflow.md`. Doc only.
+
 ### A background save's lifecycle events are paths, each with a criterion and its prior-art module
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
 - **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
@@ -576,6 +581,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** The orchestrator's state (squash order, what's squashed, which implementers run where, what's next) lived only in its context; compaction loses it, and a `/clear` or a new day left the next session to rebuild it. `gh issue comment --edit-last` edits the user's newest comment, which may be a hand-back, so the Spec log is found by its marker.
 - **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.
 - **Enforced:** full `scripts/spec-log` (finds the comment whose first line is `<!-- spec-log -->`, replaces only it, refuses an issue without the `spec` label, re-lists before retrying a failed create); tests: `test_spec_log.py`. When to write and read it: full `docs/agents/spec-workflow.md` › Spec log, pointed to by the `implement-spec` patch (0005); doc only.
+
+### The Spec log records measured usage and time per subagent; cost figures and ticket sizes come from it
+- **Why:** The cost figures in user `CLAUDE.md` › Waiting came from about three runs, and the ticket-size limit was a guess, so the usage gate's projections and the slicing rules rested on estimates. The research's recommendation 15 is to measure, not estimate (`docs/research/process-patterns-evidence.md`, section 9). Spec #170's ten tickets took about 7¼ hours with no record of where the time went; a row per subagent and squash, with its start, end and the window's used percentage before and after, shows each ticket's build, review, fixes and squash. Other agents share the window, so each difference is an upper bound.
+- **Origin:** claude-starter spec #171 (#186).
+- **Enforced:** full `scripts/spec-log --usage` (adds and completes the `## Usage` table's rows; a `--body-file` rewrite always keeps the live table; a rerun `before` adds no row; an unreadable figure is `?` and never blocks), tests: `test_spec_log.py` (`UsageBefore`, `UsageAfter`, `UsageUnreadable`, `UsageArguments`, `UsageGhFailures`, `FullRewriteKeepsUsage`, `UsageReviewFixes`). When to record and the final update's time against the aim: full `docs/agents/spec-workflow.md` › Spec log; doc only.
 
 ### A predecessor shares a hunk, a helper or a fake, not just a file
 - **Why:** Spec #76's coverage map made every ticket the predecessor of the next only because each appended to `LESSONS.md`: 11 serial rounds of merge, check, CI and squash, about 20 minutes on the critical path, and only 3 of the 12 merges conflicted. `squash-ticket` checks the squashed result, so separate entries in one file need no order; a conflict goes back to the implementer.
@@ -721,6 +731,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Why:** Lessons were added and never retired: `LESSONS.md` grew from 38 lessons to 174 in 13 days with no pruning step, while instruction-following drops as instructions pile up. The research's first recommendation is to stop adding rules without retiring any (`docs/research/process-patterns-evidence.md`, rows 35 and 37, recommendation 1).
 - **Origin:** claude-starter spec #170 (#178).
 - **Enforced:** code `retro-for-spec` skill, step 4 (each section a row changes, its doc-only lessons, keep, merge or retire; the table's kind column); full `docs/agents/orchestrating.md` → Retro (an accepted retirement lands as a Retired lesson). Doc only.
+
+### A retro is required only after an incident (the five triggers); otherwise a two-line check-in
+- **Why:** A retro ran after every spec whatever happened, and each one produced a spec of new rules, while research on retrospectives finds little evidence that per-spec retros improve outcomes. Google SRE writes postmortems only on triggers and counts their cost (`docs/research/process-patterns-evidence.md`, section 7, recommendation 9). The triggers are listed exactly so the orchestrator never judges whether one is due; a smooth spec still leaves a two-line check-in (what surprised it, and a rule to retire or none), so small lessons aren't lost. Trigger 5 counts only the whole-spec review's own items, since the fix list also carries the Deferred findings.
+- **Origin:** claude-starter spec #171 (#186, which took in #187).
+- **Enforced:** full `docs/agents/orchestrating.md` › Retro (the five triggers, the check-in, the exceptions) and `docs/agents/spec-workflow.md` step 8 and › Spec log (the trigger record). Doc only.
 
 ## Editing
 

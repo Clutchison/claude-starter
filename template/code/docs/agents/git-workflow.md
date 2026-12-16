@@ -27,6 +27,8 @@ Never stack work on a red tip, local or CI: fix it on a new branch first.
 
 A heavy suite (browser e2e, real-engine or model tests) goes in `scripts/check.d/ci/` as a CI-only step, named like any other (`90-e2e`), so the pre-commit hook stays fast. `scripts/check` runs those steps after the rest only when `CI` is set, and names each one it skips otherwise. CI sets `CI`, and so does `--local-green`, so both run everything; to run them yourself, `CI=1 scripts/check`. Never guard a step with its own `if [ -z "$CI" ]`: then nothing says it was skipped.
 
+A docs-only change can take a short run: the comment starting "The docs-only run" in `scripts/check` says when, and which steps it runs.
+
 ## Workflows that write
 
 A workflow that writes (tags, releases, comments, uploads) keeps its token away from project code, because a job that runs `scripts/setup` or the build runs every dependency's install script:

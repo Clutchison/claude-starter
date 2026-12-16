@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# reads: docs
 """Words GLOSSARY.md says to avoid (its `_Avoid_:` lines) appear in no tracked file,
 Markdown included. Exempt, because they must quote the words: every GLOSSARY.md,
 docs/research/ and the vendored skills (.agents/, .claude/skills/, the skill-patch

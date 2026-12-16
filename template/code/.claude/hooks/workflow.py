@@ -23,13 +23,18 @@ checked out (scripts/setup, as CI runs it before scripts/check).
 tee() runs a command and copies its output to a log file as it streams, so a caller
 that cuts the script's own output (`| tail`) still finds all of it in the log.
 mute() points a stream whose reader went away (`| head`) at the null device, so a
-script finishes its steps instead of stopping at its next line of output; say() and
-warn() print a script's lines through it (scripts/merge-pr, scripts/squash-ticket,
-scripts/ci-run).
+script finishes its steps instead of stopping at its next line of output; muting()
+calls it when is_closed_pipe() says a write failed because its reader is gone, and
+re-raises any other write error. say() and warn() print a script's lines through
+muting() (scripts/merge-pr, scripts/squash-ticket, scripts/ci-run).
 
-gh_out() runs a gh command and returns its output, raising RuntimeError when it fails
-(GhTimeout, a RuntimeError, when it runs past its timeout); gh_json() parses that
-output as JSON; each names the call quoted, to run as pasted. gh_timeout() gives a
+gh_out() runs a gh command and returns its output, raising GhFailed (a RuntimeError,
+which keeps gh's own message apart from the call) when it fails, and GhTimeout (a
+RuntimeError) when it runs past its timeout; gh_json() parses that output as JSON;
+each names the call quoted, to run as pasted. can_pass() says whether a failed gh
+call in a wait may pass when asked again: the one rule for every wait's failed reads
+that aren't timeouts (scripts/ci-run, scripts/merge-pr; a GhTimeout is each script's
+own call: ci-run re-raises it, merge-pr tries the read again). gh_timeout() gives a
 single gh call its timeout: GH_READ, GH_WRITE or GH_MERGE, or for every call the
 STARTER_GH_TIMEOUT setting, which tests set to wait about 1 s.
 Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr, scripts/ci-run).
@@ -51,6 +56,8 @@ content) is no change either, so changes() drops both; `worktrees` is never list
 since a non-empty .claude/worktrees/ holds real work.
 """
 
+import contextlib
+import errno
 import json
 import math
 import os
@@ -141,6 +148,18 @@ def git(cwd, *args, timeout=None):
     return run(["git", *args], cwd, timeout)
 
 
+class GhFailed(RuntimeError):
+    """A gh call that exited non-zero (gh_out()): str() names the call and the
+    message; message, on one line, is gh's stderr, or its stdout when stderr is empty,
+    or `no message (exit N)` when both are; for a gh killed by a signal it is
+    `killed by signal N`, followed by any of that output. code is gh's exit status
+    (negative: killed by that signal)."""
+
+    def __init__(self, call, message, code):
+        super().__init__(f"`{call}` failed: {message}")
+        self.message, self.code = message, code
+
+
 class GhTimeout(RuntimeError):
     """A gh call stopped at its timeout: it gave no answer, so what it asked for may
     still have happened."""
@@ -196,21 +215,67 @@ def gh_timeout(seconds):
 
 
 def gh_out(cwd, *args, timeout=None):
-    """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
-    on failure, GhTimeout when it runs past timeout seconds (None: no limit)."""
+    """gh's stdout, read as UTF-8 (as gh writes it); raise GhFailed naming the call on
+    failure (its message: GhFailed), GhTimeout when it runs past timeout seconds
+    (None: no limit)."""
     code, out, err = run(["gh", *args], cwd, timeout=timeout, encoding="utf-8")
     if code is None:
         raise GhTimeout(f"`{shlex.join(['gh', *args])}` stopped at the {timeout:.0f}s "
                         "deadline")
     if code != 0:
-        raise RuntimeError(f"`{shlex.join(['gh', *args])}` failed: {err.strip()}")
+        said = one_line(err) or one_line(out)
+        if code < 0:
+            why = f"killed by signal {-code}" + (f": {said}" if said else "")
+        else:
+            why = said or f"no message (exit {code})"
+        raise GhFailed(shlex.join(["gh", *args]), why, code)
     return out
 
 
 def gh_json(cwd, *args, timeout=None):
-    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure or at
-    the timeout (gh_out(): GhTimeout), and ValueError when the output is not JSON."""
-    return json.loads(gh_out(cwd, *args, timeout=timeout))
+    """gh's stdout parsed as JSON; raise as gh_out() does on failure (GhFailed) or at
+    the timeout (GhTimeout), and ValueError naming the call when the output is not
+    JSON."""
+    out = gh_out(cwd, *args, timeout=timeout)
+    try:
+        return json.loads(out)
+    except ValueError as e:
+        raise ValueError(f"`{shlex.join(['gh', *args])}` gave no JSON: {e}") from None
+
+
+# the cases: can_pass()'s docstring
+_PASSING = re.compile(r"HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|timeout|connection|"
+                      r"connecting|could not resolve host|no such host|dial tcp|"
+                      r"unexpected EOF|\bEOF\b|TLS handshake|network", re.IGNORECASE)
+# a permanent failure, judged first, so a name in gh's message (a repo, a workflow, a
+# branch) that holds a _PASSING word never makes it pass: can_pass()'s docstring
+_PERMANENT = re.compile(r"HTTP 4(?!29)\d\d|could not resolve to an?\b|"
+                        r"could not find any workflows", re.IGNORECASE)
+# a URL gh echoes in its message (`HTTP 404: Not Found (https://…)`), whose owner, repo,
+# branch or host the caller chose
+_URL = re.compile(r"\bhttps?://[^\s()\"']*", re.IGNORECASE)
+
+
+def can_pass(error):
+    """Whether a failed gh call in a wait may pass when asked again: output that isn't
+    JSON (ValueError, gh_json()); a gh killed by a signal (GhFailed.code below 0, e.g.
+    out of memory); or gh's own message (GhFailed.message, never the call's arguments
+    nor a URL gh echoes, whose names the caller chose) naming an HTTP 5xx, an HTTP 429
+    or rate limit, or a network error (a timeout, a connection error, a DNS failure:
+    `could not resolve host`, an EOF, a TLS handshake). Anything else won't: an auth
+    error, any other HTTP 4xx, an unknown PR, run or workflow, an error that isn't a
+    GhFailed; a message naming a permanent failure (an HTTP 4xx other than 429,
+    `Could not resolve to a …`, `could not find any workflows`) never passes, even
+    when a name in it holds one of the words above. A GhTimeout isn't judged here: a
+    wait that retries a call cut short by its deadline says so itself."""
+    if isinstance(error, ValueError):
+        return True
+    if isinstance(error, GhFailed):
+        if error.code < 0:
+            return True
+        said = _URL.sub("", error.message)
+        return not _PERMANENT.search(said) and bool(_PASSING.search(said))
+    return False
 
 
 def git_out(cwd, *args):
@@ -758,9 +823,22 @@ class LogFailed(Exception):
     """tee() could not write its log; the command it ran is stopped."""
 
 
+# The errnos, besides BrokenPipeError's, that a write fails with once its reader is
+# gone: on Windows EINVAL, as its C runtime reports ERROR_NO_DATA, a pipe whose reader
+# has closed; elsewhere none, since EINVAL there is a real write error (an O_DIRECT
+# file, procfs).
+CLOSED_PIPE_ERRNOS = frozenset({errno.EINVAL}) if os.name == "nt" else frozenset()
+
+
+def is_closed_pipe(error):
+    """Whether OSError error is a write's reader having gone: a BrokenPipeError, or an
+    errno in CLOSED_PIPE_ERRNOS (EINVAL, only on Windows)."""
+    return isinstance(error, BrokenPipeError) or error.errno in CLOSED_PIPE_ERRNOS
+
+
 def mute(stream):
     """Point stream (sys.stdout or sys.stderr) at the null device: its reader is gone
-    (BrokenPipeError), so later writes, this process's and its children's, go nowhere
+    (is_closed_pipe()), so later writes, this process's and its children's, go nowhere
     instead of failing."""
     null = os.open(os.devnull, os.O_WRONLY)
     try:
@@ -769,28 +847,35 @@ def mute(stream):
         os.close(null)
 
 
+@contextlib.contextmanager
+def muting(stream):
+    """Run the block's writes to stream; when one fails because stream's reader is
+    gone (is_closed_pipe()), mute stream and go on after the block. Any other OSError
+    is raised."""
+    try:
+        yield
+    except OSError as e:
+        if not is_closed_pipe(e):
+            raise
+        mute(stream)
+
+
 def say(line):
     """A line of progress on stdout; once its reader is gone (`| head`), none."""
-    try:
+    with muting(sys.stdout):
         print(line, flush=True)
-    except BrokenPipeError:
-        mute(sys.stdout)
 
 
 def warn(text):
     """text on stderr; once its reader is gone, nowhere."""
-    try:
+    with muting(sys.stderr):
         print(text, file=sys.stderr, flush=True)
-    except BrokenPipeError:
-        mute(sys.stderr)
 
 
 def _echo(chunk):
-    try:
+    with muting(sys.stdout):  # once the caller stops reading, the log still gets it all
         sys.stdout.buffer.write(chunk)
         sys.stdout.buffer.flush()
-    except BrokenPipeError:
-        mute(sys.stdout)  # the caller stopped reading; the log still gets it all
 
 
 # Seconds tee() waits for more output once its command has exited: a child it left
@@ -830,10 +915,8 @@ def tee(argv, cwd, log, env=None):
     session (start_new_session), with stdin from the null device, so a terminal's
     Ctrl-C reaches it only as kill_tree()'s SIGKILL: its own INT or TERM traps don't
     run."""
-    try:
+    with muting(sys.stdout):
         sys.stdout.flush()
-    except BrokenPipeError:
-        mute(sys.stdout)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             start_new_session=True)

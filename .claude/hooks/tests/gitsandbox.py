@@ -55,6 +55,10 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   numbered 500, 501 and on (the fake keeps the next number in its own `next_run`),
   with `workflowName` <w> and a url under
   https://github.com/<repo>/actions/runs/.
+- `on_call`: {prefix: {key: value}}: each call matching prefix (e.g. "pr merge")
+  first merges those keys into this state, so that call and every later one see
+  them; a failure meant only for the calls after a script's first step (merge-pr's
+  wait reads, the read after `pr update-branch`) is set this way.
 - `rulesets`: what `gh api repos/<r>/rulesets` lists. `repo`: "owner/name".
 - `labels`: names `label list` lists; starts as every label docs/agents/triage-labels.md
   lists (`workflow.triage_labels()`), so the fixture cannot drift from the doc.
@@ -64,7 +68,10 @@ from the JSON state file `gh-state.json`, which `set_gh(**keys)` updates:
   `fail_times`: {prefix: n} fails only the next n such calls; `fail_stderr`: what
   those failures print (default "gh: fake failure"); `land_then_fail`:
   {prefix: n} does the next n such calls, then prints an error and exits 1, as a `gh`
-  write that errors after it landed; `not_json`: prefixes that print non-JSON and exit
+  write that errors after it landed; `fail_stdout`: what those failures print on
+  stdout (default nothing); `kill_times`: {prefix: n} kills the next n such calls
+  with SIGKILL (POSIX), as earlyoom does, after printing `kill_stdout` (default
+  nothing) on stdout; `not_json`: prefixes that print non-JSON and exit
   0; `hang`: prefixes that sleep 60s (in a child) first; `slow`: {prefix: seconds}
   sleeps that long, then answers; `land_then_hang`: {prefix: n} does the next n such
   calls, then sleeps 60s (in a child) before exiting, as a `gh` write that landed but
@@ -83,6 +90,12 @@ Shared test helpers
   that slows gh with `slow` sets it to that delay).
 - `load_script(path)`: a script with no `.py` suffix loaded as a module, writing no
   `__pycache__` beside it.
+- `leading_comments(path)`: a script's leading comment block, the lines after its `#!`
+  line up to the first not starting with `#`, where `scripts/check` reads a step's
+  `# reads: docs`.
+- `stub_step(path, name)`: the body of a stand-in for the check step at path, under
+  `name`: its leading comment block, then `echo <name> ran`, so a test sees whether
+  `scripts/check` ran it.
 """
 
 import importlib.machinery
@@ -154,6 +167,10 @@ def matches(prefixes):
     return next((p for p in prefixes if args[:len(p.split())] == p.split()), None)
 
 
+for prefix, keys in state.get("on_call", {}).items():
+    if args[:len(prefix.split())] == prefix.split():
+        state.update(keys)
+        save()
 unknown = next((a for a in args if a in state.get("unknown_flags", [])), None)
 if unknown:
     print(f"unknown flag: {unknown}\n\nUsage:  gh {' '.join(args[:2])} [flags]",
@@ -173,8 +190,17 @@ if once:
     times[once] -= 1
     save()
 if hit or once:
+    print(state.get("fail_stdout", ""), end="")
     print(state.get("fail_stderr", "gh: fake failure"), file=sys.stderr)
     sys.exit(1)
+kills = state.get("kill_times", {})
+kill = matches([p for p, n in kills.items() if n > 0])
+if kill:
+    kills[kill] -= 1
+    save()
+    print(state.get("kill_stdout", ""), end="", flush=True)
+    import signal
+    os.kill(os.getpid(), signal.SIGKILL)
 if matches(state.get("not_json", [])):
     print("<html>not JSON</html>")
     sys.exit(0)
@@ -415,6 +441,21 @@ class GhTimedOut:
         self.assertLess(out.seconds, self.gh_delay / 2)
 
 
+def leading_comments(path):
+    """The lines of the script at path after its #! line, up to the first line not
+    starting with #."""
+    lines = Path(path).read_text().splitlines()[1:]
+    end = next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
+    return lines[:end]
+
+
+def stub_step(path, name):
+    """The body (no #! line) of a stand-in for the check step at path, written as step
+    name: the step's leading_comments(), which say which runs keep it, then
+    `echo <name> ran`."""
+    return "\n".join([*leading_comments(path), f"echo {name} ran"])
+
+
 def load_script(path):
     """The script at path (no .py suffix) as a module, named after its file; its main()
     runs only as a script. It writes no __pycache__ beside the script."""
@@ -565,14 +606,16 @@ class GitSandbox:
         self.git("worktree", "add", "--quiet", *extra)
         return path
 
-    def commit(self, message, files=None, cwd=None):
-        """Write files ({path: text}) in cwd and commit them; return the SHA."""
+    def commit(self, message, files=None, cwd=None, verify=True):
+        """Write files ({path: text}) in cwd and commit them; return the SHA. verify=False
+        skips the pre-commit hook (--no-verify)."""
         cwd = Path(cwd or self.repo)
         for name, text in (files or {}).items():
             (cwd / name).parent.mkdir(parents=True, exist_ok=True)
             (cwd / name).write_text(text)
         self.git("add", "--all", cwd=cwd)
-        self.git("commit", "--quiet", "--allow-empty", "-m", message, cwd=cwd)
+        self.git("commit", "--quiet", "--allow-empty", *([] if verify else ["--no-verify"]),
+                 "-m", message, cwd=cwd)
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
     def install(self, *rels, extra=None):

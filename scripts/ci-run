@@ -31,13 +31,11 @@ an older gh is refused naming the version). In order it:
    workflow needs a `workflow_dispatch` trigger (step 3 of scripts/squash-ticket's
    docstring): a push alone may not start it on a ticket branch;
 5. polls that run until it completes: every CI_RUN_FIRST_POLL seconds (default 1)
-   until a run is listed or dispatched, then doubling up to 15 s. A listing that can
-   pass when asked again is tried again, saying so, until the timeout (the 124 then
-   names the last failure): output that isn't JSON, or gh failing with an HTTP 5xx,
-   an HTTP 429 or rate limit, or a network error (a timeout, a connection or DNS
-   error, an EOF, a TLS handshake: PASSING). Any other failed listing (no auth, an
-   HTTP 401, 404 or other 4xx, an unknown workflow, a gh too old for
-   `run list --commit`) exits 1 at once, naming gh's message.
+   until a run is listed or dispatched, then doubling up to 15 s. A failed listing
+   that workflow.can_pass says can pass when asked again is tried again, saying so,
+   until the timeout (the 124 then names the last failure). Any other failed listing,
+   a gh too old for `run list --commit` included, exits 1 at once, naming gh's
+   message.
 
 Each CI_RUN_* setting is read once, from the environment, and must be a number of
 seconds within its range (LISTING_GRACE, DISPATCH_GRACE and FIRST_POLL below); the
@@ -59,7 +57,6 @@ names the minimum), or a CI_RUN_* setting out of its range (the message names it
 
 import math
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -105,20 +102,6 @@ NOT_PASSED = {
     "startup_failure": "it failed to start",
     "stale": "GitHub marked it stale",
 }
-
-
-# what gh prints for a failure that can pass on its own: a server error, a rate limit,
-# a network error
-PASSING = re.compile(r"HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|timeout|connection|"
-                     r"connecting|could not resolve|no such host|dial tcp|unexpected EOF|"
-                     r"\bEOF\b|TLS handshake|network", re.IGNORECASE)
-
-
-def can_pass(error):
-    """Whether a failed listing may pass when asked again: output that isn't JSON
-    (ValueError), or a gh failure matching PASSING. Anything else, an auth error, any
-    other HTTP 4xx, an unknown workflow, won't."""
-    return isinstance(error, ValueError) or bool(PASSING.search(str(error)))
 
 
 class Refused(Exception):
@@ -332,7 +315,7 @@ class CiRun:
             except (workflow.GhTooOld, workflow.GhTimeout):
                 raise
             except (RuntimeError, ValueError) as e:
-                if not can_pass(e):
+                if not workflow.can_pass(e):
                     raise Refused(f"listing the runs failed, and asking again can't "
                                   f"help: {workflow.one_line(e)}") from None
                 self.failed = workflow.one_line(e)

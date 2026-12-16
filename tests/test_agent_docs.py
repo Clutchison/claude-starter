@@ -4,7 +4,6 @@ role's doc, and the old all-roles implementing.md is gone from a built project.
 The conditional ticket checklists under Writing tickets each open with their trigger,
 and the installed to-tickets skill points to those triggers in its publish step
 (#177), so a checklist reaches exactly the tickets that match it."""
-import re
 import shutil
 import sys
 import tempfile
@@ -13,6 +12,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from starter_build import new_project  # noqa: E402  (the shared build)
+
+sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "template/code/scripts/lib"))
+from check_step import ATX_HEADING, prose  # noqa: E402  (the steps' Markdown reading)
 
 # Each role's doc and its `## ` headings, in order (spec #170, ticket #175)
 ROLE_DOCS = {
@@ -37,8 +40,10 @@ WRITING_TICKETS_POINTER = "**Writing tickets** in `docs/agents/writing-tickets.m
 
 
 def h2_headings(text: str) -> list[str]:
-    """The text of each `## ` heading; these docs hold no fenced block."""
-    return re.findall(r"^## (.+?)\s*$", text, re.M)
+    """The text of each `## ` heading outside fenced blocks, as the check steps
+    read headings."""
+    return [match.group(2) or "" for _, line in prose(text)
+            for match in [ATX_HEADING.fullmatch(line)] if match and match.group(1) == "##"]
 
 
 class AgentDocsByRole(unittest.TestCase):

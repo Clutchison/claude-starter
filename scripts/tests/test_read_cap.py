@@ -3,15 +3,13 @@ temp folder, so the machine's own ~/.claude/CLAUDE.md is never counted and the
 counts are the same here and in CI. Every count below is a literal: each
 fixture is built from that many words or lines."""
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
-from check_d_case import STEPS, CheckDCase, command, remove_tree  # noqa: E402
+from check_d_case import CheckDCase, remove_tree  # noqa: E402
 
 BRIEF = "docs/agents/implementer-brief.md"
 SETTINGS = ".claude/checks/read-cap.json"
@@ -55,6 +53,10 @@ class ReadCapCase(CheckDCase):
     def settings(self, **values):
         self.write(SETTINGS, json.dumps(values))
 
+    def self_hosted(self):
+        """Make the repo the Self-hosted Starter: "source" "." in its manifest."""
+        self.write(".claude/starter.json", json.dumps({"source": "."}))
+
     def home_claude(self, text):
         file = self.home / ".claude" / "CLAUDE.md"
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -90,23 +92,35 @@ class Counting(ReadCapCase, unittest.TestCase):
         # step reads no ~/.claude/CLAUDE.md otherwise: never the passwd home
         self.write(BRIEF, brief())
         self.write("rel/.claude/CLAUDE.md", text_of(5))  # HOME=rel would find this
-        env = {k: v for k, v in os.environ.items() if k != "HOME"}
         for home in (None, "", "rel"):
             with self.subTest(home=home):
-                out = subprocess.run(command([STEPS / self.step]), cwd=self.root,
-                                     capture_output=True, text=True, encoding="utf-8",
-                                     env=env if home is None else {**env, "HOME": home})
+                out = self.run_step(env={"HOME": home})
                 self.assertEqual(out.returncode, 0, out.stderr)
                 self.assertNotIn("~/.claude", out.stdout)
                 self.assertIn("     112  total\n", out.stdout)  # 12 + 100
 
-    def test_the_projects_user_folder_is_the_user_layer_not_home(self):
+    def test_in_the_self_hosted_starter_user_claude_md_is_the_user_layer_not_home(self):
+        self.self_hosted()
         self.write(BRIEF, brief(before=10))
         self.write("user/CLAUDE.md", text_of(25))
         self.home_claude(text_of(4000))
         out = self.assertPasses()
         self.assertIn("      25  user/CLAUDE.md\n", out.stdout)
         self.assertNotIn("~/.claude", out.stdout)
+
+    def test_elsewhere_a_projects_user_claude_md_is_its_own_module_not_the_layer(self):
+        # #170 review item 9: a project's user/ folder is its own code; home's counts
+        self.write(BRIEF, brief(before=10))
+        self.write("user/CLAUDE.md", one_word_lines(300))
+        self.home_claude(text_of(40))
+        for manifest in (None, {"source": "/home/me/code/claude-starter"}):
+            with self.subTest(manifest=manifest):
+                if manifest:
+                    self.write(".claude/starter.json", json.dumps(manifest))
+                out = self.assertPasses()
+                self.assertIn("      40  ~/.claude/CLAUDE.md\n", out.stdout)
+                self.assertNotIn("user/CLAUDE.md", out.stdout)
+                self.assertIn("     162  total\n", out.stdout)  # 22 + 100 + 40
 
     def test_under_both_limits_passes_printing_each_count_and_limit(self):
         self.write(BRIEF, brief("`a.md`", "`b.md › Two`", "`CODING_STANDARDS.md` (if present)"))
@@ -435,7 +449,8 @@ class Lines(ReadCapCase, unittest.TestCase):
         self.home_claude(one_word_lines(250))
         self.assertFails("~/.claude/CLAUDE.md: 250 lines, over the limit of 200")
 
-    def test_the_projects_user_claude_md_over_200_lines_fails(self):
+    def test_the_self_hosted_starters_user_claude_md_over_200_lines_fails(self):
+        self.self_hosted()
         self.write(BRIEF, brief())
         self.write("CLAUDE.md", one_word_lines(3))
         self.write("user/CLAUDE.md", one_word_lines(201))
@@ -464,6 +479,13 @@ class Running(ReadCapCase, unittest.TestCase):
         out = self.run_step(cwd=outside)
         self.assertEqual(out.returncode, 2, out.stderr)
         self.assertNotIn("Traceback", out.stderr)
+
+    def test_a_manifest_that_is_not_a_json_object_exits_2_naming_it(self):
+        # read to tell the Self-hosted Starter's user/CLAUDE.md from a project's own
+        self.write(BRIEF, brief())
+        self.write("user/CLAUDE.md", "notes\n")
+        self.write(".claude/starter.json", "[]")
+        self.assertBroken(".claude/starter.json: must be a JSON object")
 
     def test_from_a_subfolder_it_reads_the_checkout_top(self):
         self.write(BRIEF, brief())

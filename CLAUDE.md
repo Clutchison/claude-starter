@@ -37,12 +37,10 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 ```
 user/                      user layer; user/install symlinks CLAUDE.md, each skill and each hook file into ~/.claude (hooks/ never as a folder: it holds the user's own hooks too); the user registers hooks/usage-gate in settings.json (user/README.md)
 template/                  what projects are built from, one dir per layer: core, code, full, overlays/<stack> (how they stack: docs/agents/layer-contract.md)
-bin/starter                builds and updates projects; `update --check` reports drift
 scripts/check.d/80-99      this repo's own check steps (the ranges: docs/agents/layer-contract.md). Each step's header says what it checks
-scripts/lib/               shared Python for the check steps and scripts (managed; from template/code/scripts/lib/)
 .claude/hooks/actions_yaml.py  lives under hooks/ but serves the check steps that read workflows (22, 24, overlay 51 and 53) (managed; from template/code/.claude/hooks/)
 .claude/checks/            this repo's settings for its check steps (16, 26, 85); doc-pointers.json leaves template/ out of its heading rule
-tests/                     this repo's own tests (bin/starter, the end-to-end build, update-skills, the usage-gate hook and user/install, steps 83 and 85); tests/starter_build.py is the shared project build for tests; each layer's tests live under template/
+tests/                     this repo's own tests; each layer's tests live under template/, beside the layer's code
 docs/agents/layer-contract.md  owned; the other files in docs/agents/ are managed, installed from template/
 ```
 

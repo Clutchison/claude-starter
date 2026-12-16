@@ -32,33 +32,55 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$root" || exit 1
 
-# header <path>: the lines of a step's leading comment block: after its #! line, up to
-# the first line not starting with #. Both `# reads:` forms are read from it: `# reads:
-# docs` (reads_docs, below) and `# reads: outside <path>` (outside_key).
+# header <path>: the lines of a step's leading comment block: from line 2 (line 1, a
+# step's #! line, is skipped whatever it holds) up to the first line not starting with
+# #. Both `# reads:` forms are read from it: `# reads: docs` (reads_docs, below) and
+# `# reads: outside <path>` (outside_key).
 header() {
 	awk 'NR == 1 { next } !/^#/ { exit } { print }' "$1"
 }
 
-# outside_key: the files outside the checkout that steps read, each declared in a
-# step's header by a line `# reads: outside <path>`; printed one per line, sorted by
-# path, as `<blob id> <path>`, the id `missing` when git can't hash it (no such file, a
-# folder). A leading `~/` means $HOME only while HOME is an absolute path; otherwise
-# (unset, empty, relative) the path stays as written and is `missing`, and a step
-# reading `~/` reads no file either (27-read-cap's user_layer), so the key hashes
-# exactly the file a step reads. The green stamp holds the key under the tree id, so an
-# edit to one of those files runs the check again. `scripts/check --outside-key`
-# prints it and exits, for the pre-commit hook.
+# One step name per line; none when there is no manifest or no skip_checks.
+skips=$(python3 -c 'import json,sys
+try: m=json.load(open(".claude/starter.json"))
+except FileNotFoundError: sys.exit()
+print("\n".join(m.get("skip_checks", [])))') || exit 1
+# skipped <name>: skip_checks names the step.
+skipped() {
+	printf '%s\n' "$skips" | grep -qxF -- "$1"
+}
+
+# outside_key: the files outside the checkout that the steps this run will run read
+# (ADR 0008), each declared in a step's header by a line `# reads: outside <path>`,
+# trailing whitespace trimmed; printed one per line, sorted by path, as `<blob id>
+# <path>`, the id `missing` when git can't hash it (no such file, a folder). A step
+# skip_checks names, a file that isn't an executable file, and a CI-only step while CI
+# is unset declare nothing. A leading `~/` means $HOME only while HOME is an absolute
+# path; otherwise (unset, empty, relative) the path stays as written and is `missing`.
+# 27-read-cap resolves `~` the same way; in the Starter itself, where it reads
+# user/CLAUDE.md, the key hashes ~/.claude/CLAUDE.md, the user layer's installed link
+# to that file. The green stamp holds the key under the tree id, so an edit to one of
+# those files runs the check again. `scripts/check --outside-key` prints it and exits,
+# for the pre-commit hook.
 outside_key() {
+	home=""
+	case ${HOME:-} in /*) home=$HOME ;; esac
 	for step in scripts/check.d/* scripts/check.d/ci/*; do
-		[ -f "$step" ] || continue
-		header "$step" | sed -n 's/^# reads: outside //p'
+		name=${step#scripts/check.d/}
+		if [ ! -f "$step" ] || [ ! -x "$step" ] || skipped "$name"; then
+			continue
+		fi
+		case $name in ci/*) [ -n "${CI:-}" ] || continue ;; esac
+		header "$step" | sed -n 's/^# reads: outside \(.*[^[:space:]]\)[[:space:]]*$/\1/p'
 	done | LC_ALL=C sort -u | while IFS= read -r path; do
 		case $path in
-		\~/*) case ${HOME:-} in /*) path=$HOME/${path#\~/} ;; *)
-			printf 'missing %s\n' "$path"
-			continue
+		\~/*)
+			if [ -z "$home" ]; then
+				printf 'missing %s\n' "$path"
+				continue
+			fi
+			path=$home/${path#\~/}
 			;;
-		esac ;;
 		esac
 		id=$(git hash-object -- "$path" 2>/dev/null) || id=missing
 		printf '%s %s\n' "$id" "$path"
@@ -187,16 +209,10 @@ reads_docs() {
 docs=""
 docs_only && docs=1
 
-# One step name per line; none when there is no manifest or no skip_checks.
-skips=$(python3 -c 'import json,sys
-try: m=json.load(open(".claude/starter.json"))
-except FileNotFoundError: sys.exit()
-print("\n".join(m.get("skip_checks", [])))') || exit 1
-
 failed=""
 # run_step <path> <name>: run one step, or say why not, adding failures to $failed.
 run_step() {
-	if printf '%s\n' "$skips" | grep -qxF -- "$2"; then
+	if skipped "$2"; then
 		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
 		return
 	fi

@@ -27,11 +27,12 @@ The reads:
   raises.
 - The total: the Starter-owned words, plus the project's CLAUDE.md, plus
   CODING_STANDARDS.md and the user layer's CLAUDE.md where they exist. The
-  user layer's CLAUDE.md is user/CLAUDE.md when the project has one (the
-  Starter itself), else ~/.claude/CLAUDE.md, `~` being HOME while it is an
-  absolute path (unset, empty or relative: no such file): the user's own
-  file, so a local run's total includes it and CI's, on a runner with no
-  such file, doesn't.
+  user layer's CLAUDE.md is user/CLAUDE.md in the Self-hosted Starter
+  ("source" is "." in .claude/starter.json) when it has one; anywhere else
+  it is ~/.claude/CLAUDE.md, never a project's own user/ folder, `~` being
+  HOME while it is an absolute path (unset, empty or relative: no such
+  file): the user's own file, so a local run's total includes it and CI's,
+  on a runner with no such file, doesn't.
   The header's `# reads: outside` line puts that file in scripts/check's
   green stamp, so an edit to it runs the check again. Limit: 7,000 words,
   or the "total_limit" of .claude/checks/read-cap.json.
@@ -61,21 +62,23 @@ Prints each item with its count and each limit. Exits 1, on stderr, naming
 each limit crossed, and each item that doesn't exist (a missing file, a
 missing heading, a path outside the project, symlinks resolved, or a brief
 with no `## Required reads` heading). Exits 2 when it can't run: no git
-checkout, a file it reads that isn't UTF-8, or settings that
-check_step.read_settings refuses, a "total_limit" below 1, or a settings
-file with no non-empty "reason".
+checkout, a file it reads that isn't UTF-8, a .claude/starter.json that
+isn't one JSON object (read only when user/CLAUDE.md exists), settings
+that check_step.read_settings refuses, a "total_limit" below 1, or a
+settings file with no non-empty "reason".
 """
 import os
 import posixpath
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (ATX_HEADING, CODE_SPAN, LIST_MARKER, fail_settings,  # noqa: E402
-                        git_top, numbered_lines, prose, read_settings, read_text,
-                        squeeze)
+from check_step import (ATX_HEADING, CODE_SPAN, LIST_MARKER, MANIFEST,  # noqa: E402
+                        fail_settings, git_top, numbered_lines, prose, read_json_object,
+                        read_settings, read_text, squeeze)
 
 STEP = "read-cap"
 DEFAULTS = {"total_limit": 7000, "reason": ""}
@@ -142,14 +145,22 @@ def resolved(root, path):
     return real if real == root or root in real.parents else None
 
 
+def self_hosted(root):
+    """Whether root is the Self-hosted Starter: its .claude/starter.json gives
+    "source" as "." (docs/agents/layer-contract.md in the Starter)."""
+    manifest = root / MANIFEST
+    return manifest.is_file() and read_json_object(manifest, name=MANIFEST).get("source") == "."
+
+
 def user_layer(root):
-    """(name, path) of the user layer's CLAUDE.md, or None when there is none.
-    `~` is HOME only while HOME is an absolute path, as scripts/check's
-    outside_key resolves it, so the green stamp hashes the file read here;
-    with HOME unset, empty or relative there is no ~/.claude/CLAUDE.md (never
-    the passwd home os.path.expanduser falls back to)."""
+    """(name, path) of the user layer's CLAUDE.md, or None when there is none:
+    user/CLAUDE.md in the Self-hosted Starter, else ~/.claude/CLAUDE.md. `~`
+    is HOME only while HOME is an absolute path, as scripts/check's
+    outside_key resolves it; with HOME unset, empty or relative there is no
+    ~/.claude/CLAUDE.md (never the passwd home os.path.expanduser falls back
+    to)."""
     own = root / "user" / "CLAUDE.md"
-    if own.is_file():
+    if own.is_file() and self_hosted(root):
         return "user/CLAUDE.md", own
     home = os.environ.get("HOME", "")
     if not os.path.isabs(home):
@@ -173,6 +184,18 @@ def total_limit(root, settings):
     return limit, f"limit {limit}, set in {settings.path}: {squeeze(settings['reason'])}"
 
 
+class Row(NamedTuple):
+    """One Starter-owned read as the report shows it: its words, or, with a
+    note, none ("own": the project's own, counted in the total; "again":
+    counted already)."""
+    item: str
+    words: int = 0
+    note: str = ""
+
+
+NOTES = {"own": "the project's own: counted in the total", "again": "counted already"}
+
+
 class Reads:
     """The Starter-owned reads, each file counted once. `project_own` holds
     the real paths of the files the total adds, `whole` those listed whole
@@ -184,56 +207,55 @@ class Reads:
         self.counted, self.sections, self.texts = set(), set(), {}
 
     def count(self, item, optional):
-        """(words, problem) for one item: its words, "own" or "again" for one
-        counted elsewhere, or None and the reason it can't be counted."""
+        """(Row, problem) for one item: problem is None, or the reason it
+        can't be counted (its row then counts zero)."""
         path, _, heading = item.partition(SEPARATOR)
         path, heading = path.strip(), squeeze(heading)
         real = resolved(self.root, path)
         if real is None:
-            return None, f"`{item}`: not a path in the project"
+            return Row(item), f"`{item}`: not a path in the project"
         if real in self.project_own:
-            return "own", None
+            return Row(item, note="own"), None
         if not real.is_file():
-            return 0, None if optional else f"`{item}`: {path} doesn't exist"
+            return Row(item), None if optional else f"`{item}`: {path} doesn't exist"
         if real in self.counted or heading and (real in self.whole
                                                 or (real, heading) in self.sections):
-            return "again", None
+            return Row(item, note="again"), None
         if real not in self.texts:
             self.texts[real] = read_text(real, name=path)
         if not heading:
             self.counted.add(real)
-            return words(self.texts[real]), None
+            return Row(item, words(self.texts[real])), None
         span = sections(self.texts[real]).get(heading)
         if span is None:
-            return None, f"`{item}`: {path} has no `## {heading}` heading"
+            return Row(item), f"`{item}`: {path} has no `## {heading}` heading"
         self.sections.add((real, heading))
-        return words(section_text(self.texts[real], *span)), None
+        return Row(item, words(section_text(self.texts[real], *span))), None
 
 
-def starter_owned(root, brief, listed, project_own, report, crossed):
-    """The Starter-owned words: the brief and each listed read, each row
-    added to report and each problem to crossed."""
+def starter_owned(root, brief, listed, project_own):
+    """(words, report, problems) of the Starter-owned reads: the brief and
+    each listed read, their report lines, and each problem found."""
     brief_real = Path(os.path.realpath(root / BRIEF))
     whole = {brief_real} | {resolved(root, item.strip()) for item, _ in listed
                             if SEPARATOR not in item} - {None}
     reads = Reads(root, project_own, whole)
     reads.counted.add(brief_real)
-    rows = [(BRIEF, words(brief))]
+    rows, problems = [Row(BRIEF, words(brief))], []
     for item, optional in listed:
-        count, problem = reads.count(item, optional)
+        row, problem = reads.count(item, optional)
+        rows.append(row)
         if problem:
-            crossed.append(problem)
-        rows.append((item, 0 if count is None else count))
-    starter = sum(count for _, count in rows if isinstance(count, int))
-    report.append(f"Starter-owned words (limit {STARTER_LIMIT}, not raisable):")
-    notes = {"own": "the project's own: counted in the total", "again": "counted already"}
-    report += [f"  {count:6}  {item}" if isinstance(count, int)
-               else f"  {'-':>6}  {item} ({notes[count]})" for item, count in rows]
+            problems.append(problem)
+    starter = sum(row.words for row in rows)
+    report = [f"Starter-owned words (limit {STARTER_LIMIT}, not raisable):"]
+    report += [f"  {'-':>6}  {row.item} ({NOTES[row.note]})" if row.note
+               else f"  {row.words:6}  {row.item}" for row in rows]
     report.append(f"  {starter:6}  Starter-owned total")
     if starter > STARTER_LIMIT:
-        crossed.append(f"Starter-owned words: {starter}, over the limit of"
-                       f" {STARTER_LIMIT}; trim the brief or a Required read")
-    return starter
+        problems.append(f"Starter-owned words: {starter}, over the limit of"
+                        f" {STARTER_LIMIT}; trim the brief or a Required read")
+    return starter, report, problems
 
 
 def main():
@@ -243,15 +265,20 @@ def main():
     root = Path(os.path.realpath(top))
     settings = read_settings(STEP, DEFAULTS, root=top)
     limit, where = total_limit(root, settings)
-    report, crossed = [], []
-    claude = [("CLAUDE.md", root / "CLAUDE.md")]
+    full = (root / BRIEF).is_file()
+    # The files the total adds, (name, path, text), text None for one that doesn't
+    # exist: the project's CLAUDE.md, CODING_STANDARDS.md (only with the word caps)
+    # and the user layer's CLAUDE.md
+    named = [("CLAUDE.md", root / "CLAUDE.md")] + ([(STANDARDS, root / STANDARDS)] if full
+                                                   else [])
     layer = user_layer(root)
     if layer:
-        claude.append(layer)
-    # The files the total adds, by name: each CLAUDE.md, and CODING_STANDARDS.md
-    totalled = {name: read_text(path, name=name) for name, path in claude if path.is_file()}
+        named.append(layer)
+    files = [(name, path, read_text(path, name=name) if path.is_file() else None)
+             for name, path in named]
+    report, crossed = [], []
 
-    if not (root / BRIEF).is_file():
+    if not full:
         report.append(f"read-cap: no {BRIEF} (light process), so the word caps are skipped")
     else:
         brief = read_text(root / BRIEF, name=BRIEF)
@@ -259,15 +286,12 @@ def main():
         if listed is None:
             crossed.append(f"{BRIEF} has no `## {READS_HEADING}` heading")
             listed = []
-        if (root / STANDARDS).is_file():
-            totalled[STANDARDS] = read_text(root / STANDARDS, name=STANDARDS)
-        named = ["CLAUDE.md", STANDARDS] + ([layer[0]] if layer else [])
-        paths = {"CLAUDE.md": root / "CLAUDE.md", STANDARDS: root / STANDARDS,
-                 **dict(claude)}
-        project_own = {Path(os.path.realpath(paths[name])) for name in named}
-        starter = starter_owned(root, brief, listed, project_own, report, crossed)
+        project_own = {Path(os.path.realpath(path)) for _, path, _ in files}
+        starter, rows, problems = starter_owned(root, brief, listed, project_own)
+        report += rows
+        crossed += problems
         parts = [("Starter-owned", starter)]
-        parts += [(name, words(totalled[name])) for name in named if name in totalled]
+        parts += [(name, words(text)) for name, _, text in files if text is not None]
         total = sum(count for _, count in parts)
         report.append(f"Total words ({where}):")
         report += [f"  {count:6}  {name}" for name, count in parts]
@@ -278,8 +302,10 @@ def main():
                            f" {settings.path} with a \"reason\"")
 
     report.append(f"Lines per CLAUDE.md (limit {LINE_LIMIT}, not raisable):")
-    for name, _ in claude:
-        count = sum(1 for _ in numbered_lines(totalled[name])) if name in totalled else 0
+    for name, path, text in files:
+        if path.name != "CLAUDE.md":
+            continue
+        count = 0 if text is None else sum(1 for _ in numbered_lines(text))
         report.append(f"  {count:6}  {name}")
         if count > LINE_LIMIT:
             crossed.append(f"{name}: {count} lines, over the limit of {LINE_LIMIT}")

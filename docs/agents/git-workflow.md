@@ -16,7 +16,7 @@ How a change is built and landed. Branch names, who may merge and what never to 
 4. **Baseline: `scripts/check` before the first edit.** Done when it exits 0 on the branch before any edit. If it is red, stop and say so, naming the failing step, rather than building on it: a red base found later is mixed with your own changes. When your issue is the fix for that red step (a fix for a red tip), go on: the fix is the work.
 5. **Build** with `tdd`, to `CODING_STANDARDS.md` when it exists.
 6. **Green**: `scripts/check` passes on the branch. Commit, push with `git push -u origin <branch>`.
-7. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting on CI**).
+7. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting without ci-run**).
 8. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
 
 Never stack work on a red tip, local or CI: fix it on a new branch first.
@@ -38,13 +38,15 @@ A workflow that writes (tags, releases, comments, uploads) keeps its token away 
 
 ## Waiting on CI
 
-On a ticket branch, where the project has `scripts/ci-run` (full process), run it: it pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, use the recipe below.
+On a ticket branch, where the project has `scripts/ci-run` (full process), run it: it pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, wait as **Waiting without ci-run** says.
 
-**A gate that can take longer than 180 s runs in the background, and you act on its completion notice.** The harness moves a foreground Bash call to the background after 180 s. So such a gate (`scripts/check`, a commit through the pre-commit hook, `scripts/ci-run`, `scripts/squash-ticket`, `scripts/merge-pr`, the `gh run watch` below) runs with `run_in_background`, its output sent to a file with `> <file> 2>&1`. Then end your turn; the completion notice wakes you, and you read the file. A gate you started is never polled: no `until grep`, `pgrep`, `tail --pid` or `sleep` loop over it, and no reading of the harness's task output files. Polling spends tokens and minutes on every pass, and a loop whose pattern matches its own command line never ends.
+**A gate that can take longer than 180 s runs in the background, and you act on its completion notice.** The harness moves a foreground Bash call to the background after 180 s. So such a gate (`scripts/check`, a commit through the pre-commit hook, `scripts/ci-run`, `scripts/squash-ticket`, `scripts/merge-pr`, the `gh run watch` of **Waiting without ci-run**) runs with `run_in_background`, its output sent to a file with `> <file> 2>&1`. Then end your turn; the completion notice wakes you, and you read the file. A gate you started is never polled: no `until grep`, `pgrep`, `tail --pid` or `sleep` loop over it, and no reading of the harness's task output files. Polling spends tokens and minutes on every pass, and a loop whose pattern matches its own command line never ends.
 
 **A gate's output goes to a file, never through `tail` or `head`.** A cut pipe drops the failing test's output, which is a red gate's only evidence.
 
-Every wait is still bounded, so a hung one ends and is run again:
+## Waiting without ci-run
+
+The rules of **Waiting on CI** hold here too. Every wait is still bounded, so a hung one ends and is run again:
 
 ```sh
 id=$(gh run list --branch <branch> --limit 1 --json databaseId -q '.[0].databaseId')
@@ -52,13 +54,6 @@ timeout 580 gh run watch "$id" --exit-status > <file> 2>&1   # with run_in_backg
 ```
 
 While it exits 124 (timed out), run `timeout 580 gh run watch <id> --exit-status` again with the run id the first line printed: each Bash call is a new shell, so `$id` is empty there. Done when it exits 0 and `gh run view <id> --json headSha` is your tip. Write no wait loop of your own; for a merge, `scripts/merge-pr` is the waiter: its docstring says how long it waits and which exit means run it again.
-
-Run a merge as its own command, never chained with a comment or another write (`gh pr comment … && scripts/merge-pr …`): auto mode's classifier blocks the combined command.
-
-## Editing files
-
-- Patch with Edit after a Read of the current file.
-- Run formatters only right before committing: a reflow mid-task breaks later string patches against the old text.
 
 ## Steps for the user
 

@@ -19,8 +19,7 @@ Rules for every project on this machine. Why each exists: `~/code/claude-starter
 - Results that must outlive the session go somewhere durable (a ticket comment, a committed file). Subagent reports and scratchpad files get cleared.
 - Before handing the user a step, run its read-only commands yourself and give them only what needs their hands.
 - Every line for the user about another repo, a file or their setup is checked with a read-only command before it reaches them. A reviewer's claim is a lead, not a fact.
-- A step for the user that would write over a file they already have writes to a new path; the old file goes only once the new one is proven.
-- Before handing the user a step that needs a secret, say where that secret's copies live.
+- A step for the user that would write over a file they already have writes to a new path; the old file goes only once the new one is proven. A step that needs a secret first says where that secret's copies live.
 - Settings files: agents cannot write `.claude/settings.json`; hand the user the exact JSON. After any settings edit, confirm the file still parses.
 
 ## Waiting

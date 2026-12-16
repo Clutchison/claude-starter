@@ -772,6 +772,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #45, after spec #41 (PR #42).
 - **Enforced:** check step `83-self-hosted-in-sync` (`bin/starter update --check`: root copies match `template/`); the ruleset (`.github/ruleset.json`, applied by `scripts/apply-ruleset`); user `CLAUDE.md` (a session starts inside the repo it works on).
 
+### The brief lists every Required read; a read off the list is a review finding
+- **Why:** A longer read lowers adherence (the evidence is under "Agent docs are split by role", below). The brief told an implementer to read whole docs in passing, in step 5, so nobody could say what an implementer read or count it (`docs/research/process-patterns-evidence.md`, section 1, recommendation 5).
+- **Origin:** claude-starter spec #170 (#176).
+- **Enforced:** full `docs/agents/implementer-brief.md` › Required reads (one list; every other mention is a pointer by doc and heading); the reviewers' finding in `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
+
 ### Agent docs are split by role; an agent reads only its role's doc
 - **Why:** Instruction-following drops as instructions pile up (IFScale: the best frontier models reached 68% at 500 instructions), reasoning degrades with input length far below the context limit (Levy 2024), and Claude Code's docs say a longer `CLAUDE.md` reduces adherence. An implementer was told to read all 4,874 words of the one implementing doc, by the research's count, of which only "Building a ticket" (586 words) was its own job (`docs/research/process-patterns-evidence.md`, section 1).
 - **Origin:** claude-starter spec #170 (#175).

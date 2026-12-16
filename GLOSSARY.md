@@ -42,6 +42,14 @@ _Avoid_: software factory (except `software-factory`), heavy mode
 A rule learned from something that went wrong or was corrected in a real project, or adopted from published research, kept with its reason and its origin.
 _Avoid_: pro tip, best practice
 
+**Retired lesson**:
+A **Lesson** whose rule was taken out of every doc that stated it, kept with the date and the reason so a later **Retro** does not learn it again.
+_Avoid_: archived lesson, deprecated lesson
+
+**Required read**:
+A doc, or one section of a doc, that an agent's brief tells it to read in full before it starts; together with the `CLAUDE.md` files loaded at startup, the text the read cap counts.
+_Avoid_: mandatory reading, context docs
+
 **Local mod**:
 A deliberate change a project makes to a **Vendored skill**, which must survive upstream updates.
 _Avoid_: forked skill, customisation

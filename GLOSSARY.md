@@ -95,3 +95,11 @@ _Avoid_: progress file, status comment, run log
 **Check log**:
 The file in the temp dir where `scripts/squash-ticket` keeps the full output of the `scripts/check` it runs (its name: `squash-ticket`'s docstring), named in its failure. A file on one machine, overwritten by the next run of the same squash; not the **Spec log**, which is a comment on the spec issue.
 _Avoid_: squash log, output log
+
+**Blocking finding**:
+A finding of a ticket's own review that sends the ticket back to its implementer before it is squashed: a bug, or a gap against the spec.
+_Avoid_: must-fix finding, blocker finding
+
+**Deferred finding**:
+A finding of a ticket's own review that waits for the whole-spec fix round instead: a sentence the tip doesn't bear out, a duplicated fact, a stale docstring, or a Standards judgement call.
+_Avoid_: parked finding, postponed finding

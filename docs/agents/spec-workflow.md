@@ -42,6 +42,7 @@ The orchestrator keeps where the spec stands in one comment on the spec issue, i
 - **Created at step 2** (Start), **updated after every numbered step and every squash**, by the orchestrator only: `scripts/spec-log <spec> --body-file <file>` creates it or replaces it in place. Never post it with `gh issue comment` or edit it with `--edit-last`, which can hit a hand-back.
 - **Read it first.** Any orchestrator session on the spec runs `scripts/spec-log <spec>` before reading the spec issue's other comments, then checks what it says against the branches and issues before acting.
 - **Contents**: the step above the spec is at, the squash order, tickets squashed, implementers running (ticket, branch, worktree), what's blocked and on what, and the next action. Free-form Markdown; the script doesn't parse it.
+- **Deferred findings**: a list in the Spec log of every per-ticket review finding labelled Deferred, each with its ticket, its axis and one line. When each is added and how the whole-spec fix round takes them: **Squashing into the spec branch** and **Review before the PR to `main`** in `orchestrating.md`.
 
 ## Keeping branches current
 

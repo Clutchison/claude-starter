@@ -310,10 +310,20 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94); retro of claude-starter spec #104, #108 (spec #116, #127).
 - **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
 
-### From 80% of the usage window, per-ticket reviews may use a smaller model; the whole-spec review always uses the session's model
-- **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength.
-- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94).
-- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
+### A reviewer's model is chosen by its job: the per-ticket Spec review on Sonnet; the per-ticket Correctness review, the whole-spec review and its fixer on the session's model
+- **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength. Choosing the model by usage pressure tied review quality to the clock; the job decides instead: the criterion-by-criterion Spec check runs on Sonnet, and the reviews whose misses cost the most rounds never weaken (`docs/research/process-patterns-evidence.md`, recommendation 4).
+- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94); chosen by job, not usage, in spec #171 (claude-starter#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch** and **Review before the PR to `main`**; core skill patch 0001 (`code-review` takes a model per axis), which `check.d/20-skill-patches` proves applies. The choice of model is doc only.
+
+### Per-ticket review is Spec and Correctness; Standards waits for the whole-spec review
+- **Why:** Each ticket got all three axes and the whole spec got all three again, so Standards was reviewed twice, and Standards findings on one ticket were usually reworked at the whole-spec review anyway. Per-ticket Spec review catches a ticket that drifts from its criteria before it lands; per-ticket Standards review overlaps most with the checks and the whole-spec Standards pass (`docs/research/process-patterns-evidence.md`, section 5 and recommendation 7). The fix-round Standards review stays, for structure a fix adds.
+- **Origin:** claude-starter spec #171 (#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**; core skill patch 0001 (`code-review` runs the axes it is given) and 0005 (`implement-spec` step 5 points to that section), which `check.d/20-skill-patches` proves apply. Which axes run is doc only.
+
+### Only a Blocking finding sends a ticket back; Deferred findings wait for the whole-spec fix round, and a prose-only fix round is checked by the orchestrator
+- **Why:** Spec #170 (10 tickets) took about 7¼ hours, with about 12 fix rounds, most of them fixing nits, each waiting about 13 minutes for CI. A bug or a spec gap is worth a round before the squash; a wording or Standards point is fixed as well in the whole-spec fix round, which takes every Deferred finding from the Spec log, so deferring is never dropping. A fix round that changes only prose needs no fresh reviewer: its fix list is the check.
+- **Origin:** claude-starter spec #171 (#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch** and **Review before the PR to `main`**, `spec-workflow.md` › **Spec log**; core skill patch 0005 (`implement-spec` step 5 sends only Blocking findings back), which `check.d/20-skill-patches` proves applies. The labels are doc only.
 
 ### Implementers read `CODING_STANDARDS.md` before writing code
 - **Why:** User decision 2026-12-02: catching a known rule in review means rework.
@@ -618,9 +628,9 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** full `docs/agents/orchestrating.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
 
 ### A Correctness review of process, timing or outside-call code runs its scenarios, on the session's model
-- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer near the usage gate would miss the bugs that cost the most rounds.
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer would miss the bugs that cost the most rounds.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch (the per-ticket review bullet puts the Correctness reviewer on the session's model). Doc only.
 
 ### A lesson that needs a new script with process or timing behaviour goes in a spec of its own
 - **Why:** In claude-starter spec #116 the prose tickets were done in about 40 minutes, while its three process and timing tickets took about five hours and three or four review rounds each; in one spec, the hard code held up the rules that could land at once.

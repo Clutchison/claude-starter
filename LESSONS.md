@@ -782,6 +782,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #170 (#175).
 - **Enforced:** full `docs/agents/writing-tickets.md` (the orchestrator, when it slices), `docs/agents/building-a-ticket.md` (the implementer) and `docs/agents/orchestrating.md` (the orchestrator), which replace the one implementing doc; `tests/test_agent_docs.py` pins each doc's `## ` sections, run by `80-starter-tests`. That each agent reads only its own: doc only.
 
+### Each retro proposes retiring doc-only lessons in the sections it touches; the user decides
+- **Why:** Lessons were added and never retired: `LESSONS.md` grew from 38 lessons to 174 in 13 days with no pruning step, while instruction-following drops as instructions pile up. The research's first recommendation is to stop adding rules without retiring any (`docs/research/process-patterns-evidence.md`, rows 35 and 37, recommendation 1).
+- **Origin:** claude-starter spec #170 (#178).
+- **Enforced:** code `retro-for-spec` skill, step 4 (each section a row changes, its doc-only lessons, keep, merge or retire; the table's kind column); full `docs/agents/orchestrating.md` → Retro (an accepted retirement lands as a Retired lesson). Doc only.
+
 ## Editing
 
 ### Patch with Edit after Read; run formatters only right before committing

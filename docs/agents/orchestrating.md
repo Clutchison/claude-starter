@@ -64,6 +64,7 @@ Read by the orchestrator, which plans a spec, starts its implementers, squashes 
   - a rule about writing tickets, building, squashing or reviewing in this project: a project-owned doc, or upstream when it is in a managed file;
   - a rule that would help every project: a `lesson` issue on claude-starter, filed by one ticket of the retro's spec;
   - a mechanical check, a tool or a fix: its own small ticket.
+- **Each accepted retirement lands as a Retired lesson** (the retro proposes one beside its new rows; the user decides): its rule comes out of every doc that stated it, and its `LESSONS.md` entry moves to `## Retired`, in the format the entries under `## Retired` in `LESSONS.md` show. In a project other than the starter, step 4 of `/retro-for-spec` says where a retirement goes.
 - **An accepted lesson that needs a new script with process or timing behaviour goes in a spec of its own**, sliced with the failure paths under **Writing tickets** in `writing-tickets.md` (the bullet on a ticket that starts a process). The prose rules then land quickly, and the hard code gets its own slicing and review.
 - **The retro's edits reach `main` like any change**, on their own branch and PR (**Branch rules**).
 - **Every few specs, the retro adds a repo-wide sweep** for duplication and shallow modules (`/improve-codebase-architecture`), filed as tickets. A sweep ticket that changes what the user sees is grilled on that behaviour first (**Planning a spec**).

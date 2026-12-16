@@ -13,6 +13,8 @@ Slots:
 
 ## Steps
 
+**Send a decision question at once, every step.** When you need a decision from the orchestrator or the user, send the question to the orchestrator at once with SendMessage, `to: "main"` (when SendMessage is deferred, load it first with ToolSearch `select:SendMessage`; it reaches `main` because you run in the background, as **Building a ticket** in `implementing.md` says). Name the work that depends on the answer, and go on with the work that doesn't. Don't hold the question for your final report; send it first: the report reaches the orchestrator only when you end, which may be never. When only work that depends on the answer is left, report "waiting on my question to the orchestrator: <question>" and stop; the orchestrator answers by SendMessage, which resumes you.
+
 1. **Work only in `<worktree>`.** Rule: **Branches** in `spec-workflow.md`. Done when `git -C <worktree> branch --show-current` prints `<PREFIX>-<ticket>` and every repo path you edit is under `<worktree>`.
 2. **Run `scripts/setup` in `<worktree>`.** Rule: **The loop** in `git-workflow.md`. Done when it exits 0.
 3. **Confirm the branch is based on the spec branch.** Done when, after `git fetch origin`, `git merge-base --is-ancestor origin/<PREFIX>-<spec> HEAD` exits 0. If it doesn't and the branch has no commits of its own, reset it onto `origin/<PREFIX>-<spec>`; once it has work, merge the tip in instead.

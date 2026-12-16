@@ -1,7 +1,9 @@
 """scripts/check, copied into a scratch project: it runs every step, and skips only
 the steps .claude/starter.json names in skip_checks, and the CI-only steps in
 scripts/check.d/ci/ unless CI is set. With .githooks/pre-commit in a git sandbox: the
-green stamp a pass writes, and the hook's skip of the exact tree that passed."""
+green stamp a pass writes, and the hook's skip of the exact tree that passed; and the
+docs-only run, which keeps only the steps that declare `# reads: docs` when CI is unset
+and every changed path is a doc, and writes no stamp."""
 import json
 import os
 import shutil
@@ -17,7 +19,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox, command  # noqa: E402  (start a script on any OS)
+from gitsandbox import GitSandbox, command, stub_step  # noqa: E402
 
 CHECK = Path(__file__).resolve().parents[1] / "check"
 HOOK = Path(__file__).resolve().parents[2] / ".githooks/pre-commit"
@@ -116,9 +118,10 @@ class CiOnly(Project):
         self.assertIn("ci/90-heavy: skipped (skip_checks", out.stdout)
 
 
-class GreenStamp(unittest.TestCase):
-    """#120: a pass stamps the tracked tree it checked, per worktree; the pre-commit hook
-    skips scripts/check when the tree being committed equals it, and runs it otherwise."""
+class HookRepo(unittest.TestCase):
+    """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), a step
+    10-record counting its runs outside the repo, a step 05-wait that can hold a run, and
+    a commit of a.txt and b.txt; no tests of its own."""
 
     def setUp(self):
         self.sb = GitSandbox()
@@ -150,8 +153,10 @@ class GreenStamp(unittest.TestCase):
         out.ran = self.count() - before
         return out
 
-    def count(self):
-        return len(self.runs.read_text().splitlines()) if self.runs.exists() else 0
+    def count(self, path=None):
+        """How many times 10-record ran, or the step counting into path."""
+        path = path or self.runs
+        return len(path.read_text().splitlines()) if path.exists() else 0
 
     def stamp(self, cwd=None):
         return Path(cwd or self.sb.repo,
@@ -160,10 +165,11 @@ class GreenStamp(unittest.TestCase):
     def write(self, name, text, cwd=None):
         (Path(cwd or self.sb.repo) / name).write_text(text)
 
-    def check_in_background(self):
+    def check_in_background(self, env=None):
         """Start scripts/check, held in step 05-wait until self.go exists; return the
-        process once that step has started."""
-        env = {**self.sb.env, "WAIT": str(self.go), "STARTED": str(self.started)}
+        process once that step has started. env: more variables for that run."""
+        env = {**self.sb.env, **(env or {}), "WAIT": str(self.go),
+               "STARTED": str(self.started)}
         proc = subprocess.Popen(command([self.sb.repo / "scripts/check"]), cwd=self.sb.repo,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True)
@@ -187,6 +193,11 @@ class GreenStamp(unittest.TestCase):
     def assertChecked(self, out):
         self.assertNotIn(SKIP, out.stdout + out.stderr)
         self.assertEqual(out.ran, 1)
+
+
+class GreenStamp(HookRepo):
+    """#120: a pass stamps the tracked tree it checked, per worktree; the pre-commit hook
+    skips scripts/check when the tree being committed equals it, and runs it otherwise."""
 
     def test_an_unchanged_fully_staged_tree_is_checked_once(self):
         self.write("a.txt", "a2\n")
@@ -358,6 +369,466 @@ class GreenStamp(unittest.TestCase):
     def test_a_pass_with_ci_set_writes_the_stamp_too(self):
         self.passes(env={"CI": "1"})
         self.assertTrue(self.stamp().is_file())
+
+
+DOCS_ONLY = "skipped (docs-only change)"
+DOCS_PASSED = "check passed (docs-only change; CI runs every step)"
+
+
+class DocsOnly(HookRepo):
+    """#150: with CI unset and every path that differs from the merge base with the
+    default branch a doc, scripts/check runs only the steps whose leading comment block
+    holds `# reads: docs`, names every other one as skipped, and writes no stamp.
+    "Short" is that run; "full" runs 10-record and names no step skipped for docs."""
+
+    def setUp(self):
+        super().setUp()
+        self.doc_runs = self.sb.root / "doc-runs"
+        self.doc_fail = self.sb.root / "doc-fail"  # outside the repo: no path changes
+        self.sb.env.update(CI="", DOC_RUNS=str(self.doc_runs), DOC_FAIL=str(self.doc_fail))
+        add_step(self.sb.repo, "30-docs", '# reads: docs\necho run >> "$DOC_RUNS"\n'
+                 '[ ! -e "$DOC_FAIL" ]')
+        self.on_base({"README.md": "readme\n", ".gitignore": "__pycache__/\n*.log\n"})
+
+    def commit(self, message, files=None, cwd=None):
+        """The test's own commits run no hook, so no check."""
+        return self.sb.commit(message, files, cwd, verify=False)
+
+    def on_base(self, files=None):
+        """Commit what is on disk, with files, and push it: the merge base moves to it."""
+        self.commit("base", files)
+        self.sb.git("push", "--quiet", "origin", "HEAD:main")
+
+    def run_check(self, cwd=None, env=None):
+        """scripts/check's result, with how many times 10-record ran (`ran`) and 30-docs
+        ran (`docs_ran`)."""
+        before = self.count(), self.count(self.doc_runs)
+        out = self.check(cwd, env)
+        out.ran, out.docs_ran = self.count() - before[0], self.count(self.doc_runs) - before[1]
+        return out
+
+    def assertShort(self, out):
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual((out.ran, out.docs_ran), (0, 1), out.stdout)
+        self.assertIn(f"==> 10-record: {DOCS_ONLY}", out.stdout)
+        self.assertEqual(out.stdout.strip().splitlines()[-1], DOCS_PASSED)
+
+    def assertFull(self, out):
+        self.assertEqual(out.ran, 1, out.stdout + out.stderr)
+        self.assertNotIn(DOCS_ONLY, out.stdout)
+
+    def short(self, cwd=None, env=None):
+        self.assertShort(self.run_check(cwd, env))
+
+    def full(self, cwd=None, env=None):
+        self.assertFull(self.run_check(cwd, env))
+
+    def test_a_markdown_only_change_runs_only_the_steps_that_read_docs(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        self.assertEqual([line for line in out.stdout.splitlines() if "skipped" in line],
+                         [f"==> 05-wait: {DOCS_ONLY}", f"==> 10-record: {DOCS_ONLY}"])
+        self.assertIn("==> 30-docs\n", out.stdout)
+
+    def reset(self):
+        """Back to origin/main, with no untracked file."""
+        self.sb.git("checkout", "--quiet", "main")
+        self.sb.git("reset", "--quiet", "--hard", "origin/main")
+        self.sb.git("clean", "--quiet", "-fd")
+
+    def test_staged_and_unstaged_markdown_changes_are_counted(self):
+        self.write("README.md", "unstaged\n")
+        self.short()
+        self.sb.git("checkout", "--", "README.md")
+        self.write("notes.md", "staged\n")
+        self.sb.git("add", "notes.md")
+        self.short()
+
+    def test_an_untracked_doc_counts(self):
+        self.write("notes.md", "untracked\n")
+        self.short()
+
+    def test_an_untracked_code_file_runs_every_step(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.write("helper.py", "x = 1\n")
+        self.full()
+
+    def test_an_ignored_file_does_not_count(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.write("build.log", "noise\n")
+        self.short()
+
+    def test_no_changed_path_runs_every_step(self):
+        self.full()
+
+    def test_markdown_under_dot_claude_runs_every_step(self):
+        self.commit("notes", {".claude/notes.md": "notes\n"})
+        self.full()
+
+    def test_markdown_under_dot_agents_runs_every_step(self):
+        self.commit("skill", {".agents/skills/x/SKILL.md": "skill\n"})
+        self.full()
+
+    def test_markdown_under_scripts_runs_every_step(self):
+        # A file in scripts/check.d is a step: this one fails as not executable.
+        for path in ("scripts/check.d/README.md", "scripts/notes.md"):
+            with self.subTest(path):
+                self.commit("notes", {path: "notes\n"})
+                self.full()
+                self.reset()
+
+    def test_triage_labels_runs_every_step(self):
+        self.commit("labels", {"docs/agents/triage-labels.md": "labels\n"})
+        self.full()
+
+    # #151 review, 10: the upper-case name is one neither the base (README.md) nor
+    # notes.md holds in any case, since Windows' file system ignores case.
+    def test_a_non_markdown_change_runs_every_step(self):
+        for path in ("a.txt", "GUIDE.MD"):
+            with self.subTest(path):
+                self.commit("change", {"notes.md": "notes\n", path: "changed\n"})
+                self.full()
+                self.reset()
+
+    def test_ci_set_runs_every_step(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.full(env={"CI": "1"})
+
+    def test_a_docs_only_pass_writes_no_stamp_and_removes_an_earlier_one(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.passes(env={"CI": "1"})
+        self.assertTrue(self.stamp().is_file())
+        self.short()
+        self.assertFalse(self.stamp().exists())
+        out = self.hook("--allow-empty")
+        self.assertNotIn(SKIP, out.stdout + out.stderr)
+        self.assertEqual((out.ran, out.docs_ran), (0, 1))
+
+    def test_a_full_run_overtaken_by_a_docs_only_run_writes_no_stamp(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        full = self.check_in_background(env={"CI": "1"})
+        self.short()
+        rc, out = self.finish(full)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("==> 10-record\n", out)
+        self.assertFalse(self.stamp().exists())
+
+    def test_a_failing_doc_step_fails_the_docs_only_run(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.doc_fail.touch()
+        out = self.run_check()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("check FAILED: 30-docs", out.stderr)
+        self.assertEqual(out.ran, 0)
+        self.assertFalse(self.stamp().exists())
+
+    @unittest.skipIf(os.name == "nt", "a #! shim on PATH isn't started as git on Windows")
+    def test_a_failing_git_read_runs_every_step(self):
+        git = shutil.which("git", path=self.sb.env["PATH"])
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.short()
+        # --cached: the staged read; --others: the untracked one (tree_id's too).
+        for flag in ("--cached", "--others"):
+            with self.subTest(flag):
+                shim = self.sb.root / flag.strip("-") / "git"
+                shim.parent.mkdir()
+                shim.write_text(f'#!/bin/sh\ncase " $* " in *" {flag} "*) exit 128 ;; esac\n'
+                                f'exec "{git}" "$@"\n')
+                shim.chmod(0o755)
+                self.full(env={"PATH": f"{shim.parent}{os.pathsep}{self.sb.env['PATH']}"})
+
+    def test_a_project_step_with_the_header_runs(self):
+        add_step(self.sb.repo, "88-project-docs", "# reads: docs\necho project docs ran")
+        py = self.sb.repo / "scripts/check.d/87-py-docs"
+        py.write_text('#!/usr/bin/env python3\n# reads: docs\n"""A doc step."""\n'
+                      'print("py docs ran")\n')
+        py.chmod(0o755)
+        self.on_base()
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        self.assertIn("project docs ran", out.stdout)
+        self.assertIn("py docs ran", out.stdout)
+
+    def test_only_the_exact_line_in_the_leading_comment_block_counts(self):
+        steps = {"40-none": "# a step", "41-no-space": "#reads: docs",
+                 "42-more": "# reads: docs, code", "43-trailing": "# reads: docs  ",
+                 "44-late": "echo late\n# reads: docs"}
+        for name, head in steps.items():
+            add_step(self.sb.repo, name, f"{head}\necho {name} ran")
+        self.on_base()
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        for name in steps:
+            self.assertIn(f"==> {name}: {DOCS_ONLY}", out.stdout)
+            self.assertNotIn(f"{name} ran", out.stdout)
+
+    def stub_of(self, name, as_name=None):
+        """Write step as_name (default name): the real managed step name's leading
+        comment block under #!/bin/sh, then `echo <as_name> ran`. Found in the
+        project's scripts/check.d or, in the starter, in its TypeScript overlay; skips
+        the test when this project has no such step."""
+        real = next((p for a in Path(__file__).resolve().parents
+                     for p in (a / "scripts/check.d" / name,
+                               a / "overlays/typescript/scripts/check.d" / name,
+                               a / "template/overlays/typescript/scripts/check.d" / name)
+                     if p.is_file()), None)
+        if real is None:
+            self.skipTest(f"this project has no {name}")
+        as_name = as_name or name
+        add_step(self.sb.repo, as_name, stub_step(real, as_name))
+
+    def test_the_managed_doc_steps_declare_the_header(self):
+        for name in ("25-glossary-avoid", "26-doc-pointers", "52-prettier-check"):
+            with self.subTest(name):
+                self.stub_of(name)
+                self.on_base()
+                self.commit("notes", {f"{name}.md": "notes\n"})
+                out = self.run_check()
+                self.assertShort(out)
+                self.assertIn(f"{name} ran", out.stdout)
+
+    def test_the_runner_holds_no_step_names(self):
+        # A step takes part by its own header: renamed, it still runs; a step bearing
+        # a doc step's name but not its header is skipped.
+        self.stub_of("25-glossary-avoid", "77-renamed-docs")
+        add_step(self.sb.repo, "25-glossary-avoid", "echo 25-glossary-avoid ran")
+        self.on_base()
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        self.assertIn("77-renamed-docs ran", out.stdout)
+        self.assertIn(f"==> 25-glossary-avoid: {DOCS_ONLY}", out.stdout)
+        self.assertNotIn("25-glossary-avoid ran", out.stdout)
+
+    def test_skip_checks_and_ci_only_reasons_win_in_a_docs_only_run(self):
+        manifest = self.sb.repo / ".claude/starter.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()),
+                                        "skip_checks": ["10-record"]}))
+        add_step(self.sb.repo, "ci/90-heavy", "exit 0")
+        self.on_base()
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.strip().splitlines()[-1], DOCS_PASSED)
+        self.assertIn("==> 10-record: skipped (skip_checks in .claude/starter.json)",
+                      out.stdout)
+        self.assertIn("==> ci/90-heavy: skipped (CI-only; CI is not set)", out.stdout)
+        self.assertIn(f"==> 05-wait: {DOCS_ONLY}", out.stdout)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no mode bit: Git Bash takes any file "
+                     "with a #! line as executable")
+    def test_a_non_executable_step_fails_a_docs_only_run(self):
+        add_step(self.sb.repo, "40-plain", "exit 0")
+        (self.sb.repo / "scripts/check.d/40-plain").chmod(0o644)
+        self.on_base()
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("40-plain: not an executable file", out.stderr)
+        self.assertEqual((out.ran, out.docs_ran), (0, 1))
+
+    def test_a_branch_with_no_commits_runs_every_step(self):
+        self.sb.git("checkout", "--quiet", "--orphan", "new")
+        self.write("notes.md", "notes\n")
+        self.sb.git("add", "notes.md")
+        self.full()
+
+    def test_unrelated_history_runs_every_step(self):
+        # The orphan commit holds every file, so only the missing base can force full.
+        self.sb.git("checkout", "--quiet", "--orphan", "new")
+        self.commit("unrelated", {"notes.md": "notes\n"})
+        self.full()
+
+    def test_a_shallow_clone_runs_every_step(self):
+        shallow = self.sb.root / "shallow"
+        self.sb.git("clone", "--quiet", "--depth", "1", self.sb.origin.as_uri(),
+                    str(shallow), cwd=self.sb.root)
+        self.commit("notes", {"notes.md": "notes\n"}, cwd=shallow)
+        self.full(cwd=shallow)
+
+    def test_several_merge_bases_run_every_step(self):
+        # Criss-cross: x and y each merge the other's first commit, so HEAD and
+        # origin/main share two merge bases; either alone would leave only docs.
+        self.sb.git("checkout", "--quiet", "-b", "x")
+        x1 = self.commit("x", {"x.md": "x\n"})
+        self.sb.git("checkout", "--quiet", "-b", "y", "main")
+        self.commit("y", {"y.md": "y\n"})
+        self.sb.git("checkout", "--quiet", "x")
+        self.sb.git("merge", "--quiet", "--no-edit", "y")
+        self.sb.git("push", "--quiet", "origin", "x:main")
+        self.sb.git("checkout", "--quiet", "y")
+        self.sb.git("merge", "--quiet", "--no-edit", x1)
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.assertEqual(len(self.sb.git("merge-base", "--all", "HEAD",
+                                         "origin/main").split()), 2)
+        self.full()
+
+    def test_origin_head_names_the_default_branch_when_it_resolves(self):
+        self.sb.git("checkout", "--quiet", "-b", "dev")
+        self.commit("code", {"code.py": "x = 1\n"})
+        self.sb.git("push", "--quiet", "origin", "dev")
+        self.sb.git("remote", "set-head", "origin", "dev")
+        self.sb.git("checkout", "--quiet", "-b", "feat")
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.short()
+        self.sb.git("update-ref", "-d", "refs/remotes/origin/dev")  # origin/HEAD dangles
+        self.full()
+        self.reset()
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.short()
+
+    def test_without_origin_head_or_origin_main_every_step_runs(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.sb.git("remote", "remove", "origin")
+        self.full()
+
+    def test_a_detached_head_takes_the_docs_only_run(self):
+        self.sb.git("checkout", "--quiet", "--detach")
+        self.commit("notes", {"notes.md": "notes\n"})
+        self.short()
+
+    def test_a_rename_counts_both_paths(self):
+        self.on_base({"code.py": "x = 1\n", "a.md": "a\n"})
+        self.sb.git("mv", "code.py", "notes.md")
+        self.commit("rename code")
+        self.full()
+        self.reset()
+        self.sb.git("mv", "a.md", "b.md")
+        self.commit("rename doc")
+        self.short()
+
+    def test_a_deleted_path_counts(self):
+        self.on_base({"old.md": "old\n", "old.py": "x = 1\n"})
+        self.sb.git("rm", "--quiet", "old.md")
+        self.commit("delete doc")
+        self.short()
+        self.reset()
+        (self.sb.repo / "old.md").unlink()
+        self.short()
+        self.reset()
+        self.sb.git("rm", "--quiet", "old.py")
+        self.commit("delete code")
+        self.full()
+
+    def test_paths_with_spaces_are_read_whole(self):
+        self.commit("notes", {"a doc.md": "notes\n"})
+        self.write("my notes.md", "notes\n")
+        self.short()
+        self.write("my file.py", "x = 1\n")
+        self.full()
+
+    @unittest.skipIf(os.name == "nt", "Windows allows no newline in a file name")
+    def test_a_path_holding_a_newline_runs_every_step(self):
+        self.write("a\nb.md", "notes\n")
+        self.full()
+
+    def submodule(self, path):
+        """Add a submodule at path on the base; return its source repo, holding one
+        more commit the submodule can move to."""
+        src = self.sb.root / "subsrc"
+        self.sb.git("init", "--quiet", "--initial-branch=main", str(src))
+        self.commit("sub", {"s.txt": "s\n"}, cwd=src)
+        self.sb.git("-c", "protocol.file.allow=always", "submodule", "add", "--quiet",
+                    str(src), path)
+        self.on_base()
+        self.commit("sub 2", {"s.txt": "s2\n"}, cwd=src)
+        return src
+
+    def move(self, path):
+        """Move the submodule at path to its source's newest commit and stage it."""
+        self.sb.git("fetch", "--quiet", "origin", "main", cwd=self.sb.repo / path)
+        self.sb.git("checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=self.sb.repo / path)
+        # Not `git add`: a newer git won't stage a submodule whose ignore is all.
+        sha = self.sb.git("rev-parse", "HEAD", cwd=self.sb.repo / path)
+        self.sb.git("update-index", "--cacheinfo", f"160000,{sha},{path}")
+        self.assertIn(path, self.sb.git("diff", "--cached", "--ignore-submodules=none",
+                                        "--name-only", "-z").split("\0"))
+
+    def test_a_submodule_change_hidden_by_an_ignore_setting_runs_every_step(self):
+        # A change that isn't only docs never takes the short run, whatever git is
+        # told to hide from its own diffs.
+        self.submodule("sub")
+        with self.subTest("diff.ignoreSubmodules"):
+            self.sb.git("config", "diff.ignoreSubmodules", "all")
+            self.move("sub")
+            self.write("README.md", "edited\n")
+            self.full()
+            self.reset()
+            self.sb.git("submodule", "--quiet", "update", "sub")
+            self.sb.git("config", "--unset", "diff.ignoreSubmodules")
+        with self.subTest(".gitmodules"):
+            self.sb.git("config", "-f", ".gitmodules", "submodule.sub.ignore", "all")
+            self.on_base()
+            self.move("sub")
+            self.write("README.md", "edited\n")
+            self.full()
+
+    def test_a_submodule_named_like_a_doc_runs_every_step(self):
+        # A gitlink is never a doc, whatever its path ends in.
+        self.submodule("vendor.md")
+        with self.subTest("moved"):
+            self.move("vendor.md")
+            self.commit("moved")
+            self.full()
+            self.reset()
+            self.sb.git("submodule", "--quiet", "update", "vendor.md")
+        with self.subTest("dirty"):
+            self.write("vendor.md/s.txt", "dirty\n")
+            self.full()
+
+    def test_a_local_ref_named_like_the_remote_ref_is_never_the_base(self):
+        # rev-parse prefers a tag or local branch named origin/... to the remote ref.
+        self.commit("code", {"code.py": "x = 1\n"})
+        for make in (("branch", "origin/main", "HEAD"), ("tag", "origin/HEAD", "HEAD")):
+            with self.subTest(make[0]):
+                self.sb.git(*make)
+                self.commit("notes", {"notes.md": f"notes {make[0]}\n"})
+                self.full()
+                self.sb.git(make[0], "-d", make[1])
+
+    def hook(self, *args):
+        """commit_with_hook, with how many times 30-docs ran as `docs_ran`."""
+        before = self.count(self.doc_runs)
+        out = self.commit_with_hook(*args)
+        out.docs_ran = self.count(self.doc_runs) - before
+        return out
+
+    def test_the_hook_takes_the_docs_only_run(self):
+        self.write("notes.md", "notes\n")
+        self.sb.git("add", "notes.md")
+        out = self.hook()
+        self.assertNotIn(SKIP, out.stdout + out.stderr)
+        self.assertEqual((out.ran, out.docs_ran), (0, 1))
+
+    def test_the_hook_runs_every_step_for_staged_code_reverted_on_disk(self):
+        self.write("a.txt", "a2\n")
+        self.write("notes.md", "notes\n")
+        self.sb.git("add", "a.txt", "notes.md")
+        self.write("a.txt", "a\n")
+        self.assertEqual(self.hook().ran, 1)
+        self.assertEqual(self.sb.git("show", "HEAD:a.txt"), "a2")
+
+    def test_the_hook_runs_every_step_for_a_staged_file_deleted_from_disk(self):
+        self.write("new.py", "x = 1\n")
+        self.write("notes.md", "notes\n")
+        self.sb.git("add", "new.py", "notes.md")
+        (self.sb.repo / "new.py").unlink()
+        self.assertEqual(self.hook().ran, 1)
+        self.assertEqual(self.sb.git("show", "HEAD:new.py"), "x = 1")
+
+    def test_the_hook_runs_every_step_for_commit_only_over_committed_code(self):
+        # HEAD holds a code change the index and the work tree revert; --only keeps it.
+        for how in (("--only", "notes.md"), ("-a",)):
+            with self.subTest(how):
+                self.commit("code", {"a.txt": "a2\n"})
+                self.write("a.txt", "a\n")
+                self.write("notes.md", f"notes {how}\n")
+                self.sb.git("add", "a.txt", "notes.md")
+                self.assertEqual(self.hook(*how).ran, 1)
+                self.reset()
 
 
 if __name__ == "__main__":

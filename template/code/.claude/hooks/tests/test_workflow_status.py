@@ -1,5 +1,6 @@
 """workflow.status(), called directly: each `git status --porcelain` entry read
 with -z, so a path is named as git stores it, never quoted (#89 review, 2)."""
+import os
 import sys
 import unittest
 
@@ -18,6 +19,7 @@ class Status(unittest.TestCase):
     def status(self):
         return workflow.status(str(self.s.repo), "--untracked-files=all")
 
+    @unittest.skipIf(os.name == "nt", "Windows file names can't hold a double quote")
     def test_a_path_with_a_double_quote_is_named_unquoted(self):
         (self.s.repo / 'say "hi".md').write_text("x")
         self.assertEqual(self.status(), ['?? say "hi".md'])

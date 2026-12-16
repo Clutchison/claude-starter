@@ -1,6 +1,10 @@
 """workflow.tee(), called directly: a log that can't be written stops the command it
 runs, so nothing keeps running in a worktree the caller is about to reset or remove
-(#119 review, 1)."""
+(#119 review, 1). ClosedPipe drives say(), warn() and tee() on a stream that fails as
+Windows reports a gone reader, OSError EINVAL, which Linux's pipes never give (#147).
+"""
+import errno
+import io
 import os
 import sys
 import tempfile
@@ -74,7 +78,8 @@ class BackgroundChild(unittest.TestCase):
         """A slow reader of tee's stdout leaves output queued past TEE_DRAIN; the
         command itself wrote it, so none of it is dropped (#116 review, 1a)."""
         lines = 50000  # 4 MB, read in chunks of at most 64 KiB: 60 or more
-        script = (f"import sys\nfor _ in range({lines}): sys.stdout.write('x' * 79 + '\\n')\n"
+        script = ("import sys\nsys.stdout.reconfigure(newline='\\n')\n"  # \n on Windows too
+                  f"for _ in range({lines}): sys.stdout.write('x' * 79 + '\\n')\n"
                   "print('LAST LINE: 3 tests failed')")
         echoed = []
 
@@ -91,6 +96,107 @@ class BackgroundChild(unittest.TestCase):
         self.assertEqual(len(self.log.read_bytes()), len(want))
         self.assertTrue(self.log.read_bytes().endswith(b"LAST LINE: 3 tests failed\n"))
         self.assertEqual(b"".join(echoed), want)
+
+
+def fail(code):
+    """Raise OSError(code), as a write to a stream fails."""
+    raise OSError(code, os.strerror(code))
+
+
+class Raw:
+    """A stand-in for a text stream's binary buffer: its write and flush fail with
+    OSError(code), or with code None, succeed."""
+
+    def __init__(self, code=None):
+        self.code = code
+
+    def write(self, b):
+        if self.code is not None:
+            fail(self.code)
+        return len(b)
+
+    def flush(self):
+        if self.code is not None:
+            fail(self.code)
+
+
+class Stream(io.TextIOBase):
+    """A text stream whose write and flush fail with OSError(code), or with code None,
+    succeed; buffer is a Raw failing with buffer_code."""
+
+    def __init__(self, code=None, buffer_code=None):
+        super().__init__()
+        self.code = code
+        self.buffer = Raw(buffer_code)
+
+    def write(self, s):
+        if self.code is not None:
+            fail(self.code)
+        return len(s)
+
+    def flush(self):
+        if self.code is not None:
+            fail(self.code)
+
+
+class ClosedPipe(unittest.TestCase):
+    """On Windows a write to a pipe whose reader has gone (`squash-ticket | head`)
+    raises OSError EINVAL, not BrokenPipeError; without muting it the script crashed
+    with exit 120 (#147). Elsewhere EINVAL is a real write error (an O_DIRECT file,
+    procfs) and still raises. The EINVAL tests run on any OS as on Windows, through
+    workflow.CLOSED_PIPE_ERRNOS."""
+
+    def setUp(self):
+        self.muted = []
+        patcher = mock.patch.object(workflow, "mute", self.muted.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def as_on_windows(self):
+        return mock.patch.object(workflow, "CLOSED_PIPE_ERRNOS", frozenset({errno.EINVAL}))
+
+    def test_say_mutes_stdout_when_its_reader_is_gone_as_windows_reports_it(self):
+        stdout = Stream(errno.EINVAL)
+        with self.as_on_windows(), mock.patch.object(sys, "stdout", stdout):
+            workflow.say("x")
+        self.assertEqual(self.muted, [stdout])
+
+    def test_warn_mutes_stderr_when_its_reader_is_gone_as_windows_reports_it(self):
+        stderr = Stream(errno.EINVAL)
+        with self.as_on_windows(), mock.patch.object(sys, "stderr", stderr):
+            workflow.warn("x")
+        self.assertEqual(self.muted, [stderr])
+
+    def test_tee_runs_its_command_to_the_end_when_stdouts_reader_is_gone(self):
+        streams = {"tee's first flush": Stream(errno.EINVAL),
+                   "_echo's write": Stream(buffer_code=errno.EINVAL)}
+        for where, stdout in streams.items():
+            with self.subTest(where), tempfile.TemporaryDirectory() as tmp:
+                self.muted.clear()
+                log = Path(tmp) / "log"
+                with self.as_on_windows(), mock.patch.object(sys, "stdout", stdout):
+                    code = workflow.tee(["sh", "-c", "echo one; echo two; exit 3"],
+                                        tmp, str(log))
+                self.assertEqual(code, 3)
+                self.assertEqual(log.read_bytes(), b"one\ntwo\n")
+                self.assertIn(stdout, self.muted)
+
+    def test_another_write_error_still_raises(self):
+        with self.as_on_windows(), mock.patch.object(sys, "stdout", Stream(errno.EIO)):
+            with self.assertRaises(OSError) as caught:
+                workflow.say("x")
+        self.assertEqual(caught.exception.errno, errno.EIO)
+        self.assertEqual(self.muted, [])
+
+    @unittest.skipIf(os.name == "nt", "there EINVAL is how a gone reader shows up")
+    def test_einval_off_windows_is_a_real_write_error_and_still_raises(self):
+        """An O_DIRECT file or a procfs file refuses a write with EINVAL; muting it
+        would drop the script's output and its children's without a word."""
+        with mock.patch.object(sys, "stdout", Stream(errno.EINVAL)):
+            with self.assertRaises(OSError) as caught:
+                workflow.say("x")
+        self.assertEqual(caught.exception.errno, errno.EINVAL)
+        self.assertEqual(self.muted, [])
 
 
 if __name__ == "__main__":

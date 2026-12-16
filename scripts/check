@@ -21,6 +21,10 @@
 # A pass stamps the tracked tree it checked, and the pre-commit hook skips the check
 # for a commit of exactly that tree: such a commit right after a pass is not checked
 # again (the green stamp, below).
+#
+# The docs-only run (below): with CI unset and every changed path a doc, only the steps
+# whose header holds `# reads: docs` run, each other one is named as skipped, and a pass
+# writes no stamp. With CI set every step runs, so CI stays the full gate.
 
 # A git hook runs with these set; left set they point every git call at the wrong repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -60,7 +64,8 @@ tree_id() (
 # depend on a file the commit leaves out. Nor when an index entry is assume-unchanged
 # or skip-worktree (git add -u would not see its edits), when the index holds a
 # submodule (an edit inside one leaves this tree id unchanged), when the tree changed while
-# the steps ran, outside a git repo, or when a later run has started in this worktree:
+# the steps ran, after a docs-only run (it ran only some steps), outside a git repo, or
+# when a later run has started in this worktree:
 # each run writes its token to $(git rev-parse --git-path starter-check-run), beside
 # the stamp, and a pass stamps only while that token is still its own. Every run
 # removes the stamp at its start, and a failed run again at its end (or empties it,
@@ -87,6 +92,61 @@ if [ -n "$stamp" ]; then
 		tree_before=$(tree_id 2>/dev/null) || tree_before=""
 fi
 
+# The docs-only run: docs_only succeeds only when CI is unset and every path that
+# differs from the merge base with the default branch (refs/remotes/origin/HEAD when it
+# resolves, else refs/remotes/origin/main, workflow.MAIN; never a local branch or tag)
+# is a doc. Anything it can't decide (not a git work tree, a shallow clone, no commit at
+# HEAD, no default branch, not exactly one merge base, no changed path, a git read
+# failing) means the full run. The changed paths: committed, staged and unstaged
+# (--no-renames: a rename lists both names; --ignore-submodules=none: no setting hides a
+# submodule) and untracked, not-ignored. A submodule (mode 160000 at either end of a
+# diff, read from --raw) forces the full run, whatever its path. Each git read goes to a
+# temp file, never into a pipe (sh has no pipefail), with its status checked, so a
+# failed read means the full run. A doc: a path ending in `.md` (case-sensitive) with no
+# component named .claude, .agents (skills, settings, patches) or scripts (a file in
+# scripts/check.d is a step), and not docs/agents/triage-labels.md (scripts parse it).
+# The -z lists are read one path per line after `tr`: a path holding a newline reads as
+# several, and an empty line or a non-doc piece forces the full run. A step reads docs
+# when its leading comment block (after the #! line, up to the first line not starting
+# with #; a Python step's line 2, before its docstring) holds the exact line
+# `# reads: docs`; a project whose tests read Markdown (doctest over *.md) declares that
+# test step too. A docs-only run names every other step `skipped (docs-only change)`, and
+# a pass writes no green stamp and ends `check passed (docs-only change; CI runs every
+# step)`.
+docs_only() (
+	[ -z "${CI:-}" ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] &&
+		git rev-parse -q --verify 'HEAD^{commit}' >/dev/null || exit 1
+	main=$(git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null) ||
+		main=$(git rev-parse -q --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null) ||
+		exit 1
+	base=$(git merge-base --all HEAD "$main") || exit 1
+	case $base in "" | *[!0-9a-f]*) exit 1 ;; esac # none, or several on their own lines
+	# diffs <format>: the committed, staged and unstaged diffs against the base.
+	diffs() {
+		set -- "$1" --no-renames --ignore-submodules=none -z
+		git diff "$@" "$base" HEAD && git diff --cached "$@" "$base" && git diff "$@" "$base"
+	}
+	tmp=$(mktemp -d) || exit 1
+	{ diffs --name-only && git ls-files --others --exclude-standard -z; } >"$tmp/z" &&
+		diffs --raw >"$tmp/raw" && tr '\0' '\n' <"$tmp/raw" >"$tmp/modes" &&
+		{ LC_ALL=C grep -E '^:(160000 [0-7]+|[0-7]+ 160000) ' "$tmp/modes" >/dev/null
+			[ $? -eq 1 ]; } &&
+		tr '\0' '\n' <"$tmp/z" >"$tmp/paths" && [ -s "$tmp/paths" ] &&
+		{ LC_ALL=C grep -v '\.md$' "$tmp/paths" >/dev/null; [ $? -eq 1 ]; } &&
+		{ LC_ALL=C grep -E '(^|/)(\.claude|\.agents|scripts)/|(^|/)docs/agents/triage-labels\.md$' \
+			"$tmp/paths" >/dev/null; [ $? -eq 1 ]; }
+	rc=$?
+	rm -rf "$tmp"
+	exit $rc
+)
+# reads_docs <path>: the step's leading comment block holds the line `# reads: docs`.
+reads_docs() {
+	awk 'NR == 1 { next } !/^#/ { exit } $0 == "# reads: docs" { found = 1; exit }
+		END { exit !found }' "$1"
+}
+docs=""
+docs_only && docs=1
+
 # One step name per line; none when there is no manifest or no skip_checks.
 skips=$(python3 -c 'import json,sys
 try: m=json.load(open(".claude/starter.json"))
@@ -103,6 +163,10 @@ run_step() {
 	if [ ! -f "$1" ] || [ ! -x "$1" ]; then
 		echo "==> $2: not an executable file" >&2
 		failed="$failed $2"
+		return
+	fi
+	if [ -n "$docs" ] && ! reads_docs "$1"; then
+		echo "==> $2: skipped (docs-only change)"
 		return
 	fi
 	echo "==> $2"
@@ -132,6 +196,10 @@ if [ -n "$failed" ]; then
 	[ -z "$stamp" ] || drop_stamp # a pass that stamped after this run started
 	echo "check FAILED:$failed" >&2
 	exit 1
+fi
+if [ -n "$docs" ]; then
+	echo "check passed (docs-only change; CI runs every step)"
+	exit 0
 fi
 if [ -n "$tree_before" ] && [ "$(tree_id 2>/dev/null)" = "$tree_before" ] &&
 	[ "$(cat "$run_file" 2>/dev/null)" = "$run_token" ]; then

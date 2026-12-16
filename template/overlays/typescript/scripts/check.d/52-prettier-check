@@ -1,4 +1,5 @@
 #!/bin/sh
+# reads: docs
 # Confirm formatting. Format with `pnpm exec prettier . --write` right before
 # committing, never mid-task.
 set -eu

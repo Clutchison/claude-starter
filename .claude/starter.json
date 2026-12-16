@@ -54,6 +54,7 @@
     ".claude/skill-patches/0025-setup-pre-commit-scripts-check.patch",
     ".claude/skill-patches/0026-prototype-capture-on-issue.patch",
     ".claude/skill-patches/0027-ask-matt-prototype-capture.patch",
+    ".claude/skill-patches/0028-to-tickets-checklist-triggers.patch",
     ".claude/skills/ask-matt",
     ".claude/skills/chief-of-staff",
     ".claude/skills/claude-handoff",

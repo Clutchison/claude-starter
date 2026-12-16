@@ -483,6 +483,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 13), from bean-gpt#31 review item 1, bean-gpt#35 and bean-gpt spec #1 review item 7 (claude-starter #66).
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
+### A conditional ticket checklist applies only when its trigger matches, and its criteria go into the ticket
+- **Why:** The ticket-writing checklists (background saves and moved state, a new state, an async call, process failure paths) are good risk checklists, but the Writing tickets section that holds them ran past 2,100 words, loaded for every ticket in every project, and many of its rules came from one spec (`docs/research/process-patterns-evidence.md`, row 4 and recommendation 6). Instruction-following drops as instructions pile up (IFScale, same note), so each checklist opens with a one-line trigger, a ticket that matches gets the checklist's items as its own criteria, and the implementer never reads the checklist.
+- **Origin:** claude-starter spec #170 (#177).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (each checklist's "Applies when" line); core skill patch `0028-to-tickets-checklist-triggers.patch` (`to-tickets` checks the triggers before it writes criteria), proved to apply by `check.d/20-skill-patches`; `tests/test_agent_docs.py` pins the four triggers in their leads' words and the `to-tickets` step inside its step 5 in a built project, run by `80-starter-tests`. That a checklist reaches exactly the matching tickets: doc only.
+
 ### "As X does" names the helper to extract and the module it moves to
 - **Why:** "As X does" read as prior art to copy, so the implementer copied it and review asked for the extraction, a second round per ticket.
 - **Origin:** over-notes spec #21, tickets #22, #23 (claude-starter #22).

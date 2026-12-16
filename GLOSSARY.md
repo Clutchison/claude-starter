@@ -77,7 +77,7 @@ The run `scripts/check` takes when `CI` is unset and every changed path is a doc
 _Avoid_: quick check, fast check
 
 **Usage gate**:
-The rule that no new subagent or spec run starts once the five-hour usage window is past the thresholds in the docstring of the user layer's hook `user/hooks/usage-gate`, and that hook, which denies the subagent tool past them.
+The user layer's hook `user/hooks/usage-gate` and the rule it enforces on the subagent tool, while the five-hour usage window is open: it denies a new subagent at the deny threshold or above, and from the warn threshold unless the prompt's stated projected cost keeps the window under the deny threshold. The thresholds and the line's form are in its docstring.
 _Avoid_: usage guard, quota gate
 
 **Retro**:
@@ -85,7 +85,7 @@ A look back at a session, or at a spec after it merges, for what to change in th
 _Avoid_: review meeting, post-mortem
 
 **Check-in**:
-The two-line comment the orchestrator posts on a spec issue when no retro trigger fired: what surprised it, and a rule to retire or none. It finishes the spec in place of a **Retro**.
+The comment the orchestrator posts on a spec issue when no retro trigger fired, finishing the spec in place of a **Retro**. Its two lines: `docs/agents/orchestrating.md` › Retro.
 _Avoid_: mini-retro, retro summary
 
 **Spec branch**:

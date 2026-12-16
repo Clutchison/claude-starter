@@ -23,6 +23,7 @@
     ".claude/hooks/tests/test_catch_up.py",
     ".claude/hooks/tests/test_git_guardrails.py",
     ".claude/hooks/tests/test_workflow_can_pass.py",
+    ".claude/hooks/tests/test_workflow_ci_os.py",
     ".claude/hooks/tests/test_workflow_deadline.py",
     ".claude/hooks/tests/test_workflow_gh_out.py",
     ".claude/hooks/tests/test_workflow_status.py",

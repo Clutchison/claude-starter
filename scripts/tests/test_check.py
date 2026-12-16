@@ -812,6 +812,16 @@ class DocsOnly(HookRepo):
         self.write("my file.py", "x = 1\n")
         self.full()
 
+    def test_a_root_module_shadowing_the_stdlib_never_takes_the_docs_only_run(self):
+        # #171 review, 6: the inline python3 runs isolated (-I), so a root json.py that
+        # would end the import of workflow with exit 0 is never imported; one that
+        # breaks the import means the full run.
+        for body in ("raise SystemExit(0)\n", "raise ImportError('shadow')\n"):
+            with self.subTest(body=body):
+                self.reset()
+                self.commit("shadow", {"json.py": body, "notes.md": "notes\n"})
+                self.full()
+
     @unittest.skipIf(os.name == "nt", "Windows allows no newline in a file name")
     def test_a_path_holding_a_newline_runs_every_step(self):
         self.write("a\nb.md", "notes\n")

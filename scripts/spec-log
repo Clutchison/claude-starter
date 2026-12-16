@@ -21,16 +21,27 @@ reports failed may still have landed, so the comments are listed once more befor
 one retry, which runs only when that look finds no Spec log. A create that lands only
 after that look can still leave two marked comments; the next run warns about them.
 
-The script parses only the ## Usage section: from the first line that is `## Usage`
-(trailing whitespace allowed) to the line before the next `# ` or `## ` heading, or the
-end. It doesn't read a setext heading, an indented one, or a fenced code block: a
-`## Usage` line inside a fence counts as the heading. The section is owned by --usage:
-a --body-file write drops every such section from its body and appends the current Spec
-log's unchanged, so no full rewrite, a stale copy included, changes a usage row.
+The script parses only the ## Usage section: from a line that is `## Usage` (trailing
+whitespace allowed) to the line before the next `# ` or `## ` heading, or the end. A
+heading inside a fenced code block is text, not a heading, by the fence rule of
+scripts/lib/check_step.py (fenced()); a --body-file body with a fence that never closes
+is refused, exit 1, naming its line, since the table appended after it would read as
+code. A setext heading or an indented one isn't read. A heading outside a fence whose
+text is `usage` in another case or at another level (`## usage`, `### Usage`) is
+refused, exit 1, in a --body-file body and in the Spec log --usage reads: rename it. The
+usage table is the section's first table outside a fence. When the Spec log holds more
+than one ## Usage section, a write merges them into the first, moving the rows of each
+later section's usage table below its table and dropping that heading and table, the
+section's other text kept, so after any write there is one. The section is owned by
+--usage: a --body-file write drops every such section from its body and appends the
+current Spec log's (merged), so no full rewrite, a stale copy included, changes a usage
+row.
 
 --usage records one subagent's or squash's share of the five-hour usage window and its
 wall-clock time. The role is one of ROLES; the label names what it worked on, such as
-`#<ticket>` or `#<ticket> fix <k>`, and holds no `|` or line break.
+`#<ticket>` or `#<ticket> fix <k>`, holds no `|` or line break and doesn't end in `\\`
+(exit 2). A row of the usage table whose cell count isn't the header's is refused,
+exit 1, naming the row, to fix by hand in the comment.
 
 - `before` adds a row with the label, the role, the start time and the used percentage.
   When an open row (no After % value) with that role and label already exists, it
@@ -38,13 +49,14 @@ wall-clock time. The role is one of ROLES; the label names what it worked on, su
   subagent left open shows) and exits 0, so rerunning a `before` that landed is safe.
   The first creates the section at the end of the body: the heading, one line saying a
   difference is an upper bound because other agents share the window, and the column
-  header (COLUMNS). A row goes below the section's last table line, on a line of its own.
+  header (COLUMNS). A row goes below the usage table's last line, on a line of its own.
 - `after` completes the latest row with that role and label and no After % value: the
   end time, the whole minutes since its start, the used percentage and the difference.
   With no such row it exits 1, naming the role and label.
 
-Times are UTC, from the clock or SPEC_LOG_NOW (Unix seconds, for tests; anything else
-exits 2). The used percentage is `rate_limits.five_hour.used_percentage` from the status
+Times are UTC, from the clock or SPEC_LOG_NOW (Unix seconds, for tests; anything else,
+or a time out of range, exits 2). A figure or difference that rounds to zero prints
+`0`, never `-0`. The used percentage is `rate_limits.five_hour.used_percentage` from the status
 file the usage gate reads: USAGE_GATE_STATUS_FILE when set and not empty, else
 ~/.claude/statusline-input.json. A figure it can't read (a missing or unreadable file,
 not JSON, a percentage missing, not a number, not finite or negative) is recorded as `?`
@@ -57,13 +69,14 @@ Every gh call is bounded by workflow.gh_timeout() (STARTER_GH_TIMEOUT replaces e
 bound). A create that times out is treated as one gh reported failed; an update that
 times out may have landed, and running it again replaces it in place; for --usage it
 says to print the Spec log and check the table before running it again. Exit: 0 done,
-1 refused or failed, 2 usage, an unknown role, a bad SPEC_LOG_NOW or a bad
+1 refused or failed, 2 usage, an unknown role, a bad label, a bad SPEC_LOG_NOW or a bad
 STARTER_GH_TIMEOUT.
 """
 
 import json
 import math
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -71,7 +84,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".claude" / "hooks"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import workflow  # noqa: E402
+from check_step import ATX_HEADING, fenced, unclosed_fence  # noqa: E402
 
 MARKER = "<!-- spec-log -->"
 LABEL = "spec"
@@ -89,6 +104,7 @@ STATUS_SETTING = "USAGE_GATE_STATUS_FILE"
 DEFAULT_STATUS_FILE = "~/.claude/statusline-input.json"
 NOW_SETTING = "SPEC_LOG_NOW"
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+SEPARATOR_CELL = re.compile(r":?-+:?")
 UNREAD = "?"
 
 
@@ -154,16 +170,21 @@ def write(cwd, spec, text, usage=False):
     --usage: with usage false, any such section in text is dropped and the current Spec
     log's is kept. Return its URL."""
     text = after_marker(text) if is_spec_log(text) else text
+    if not usage:
+        opener = unclosed_fence(text)
+        if opener is not None:
+            raise Refused(f"the body's fenced code block opened at its line {opener} "
+                          "never closes, so the usage table appended after it would be "
+                          "read as code: close it, then run this again")
+        refuse_stray_heading(lines_of(text), "the body")
     found = spec_logs(cwd, spec)
     warn_if_several(found)
     if not usage:
         lines = lines_of(text)
-        mine = section(lines)
-        while mine is not None:
-            lines = lines[:mine[0]] + lines[mine[1]:]
-            mine = section(lines)
+        for first, end in reversed(sections(lines)):
+            del lines[first:end]
         text = "".join(lines)
-        old = lines_of(after_marker(found[-1]["body"])) if found else []
+        old = lines_of(one_section(after_marker(found[-1]["body"]))) if found else []
         kept = section(old)
         if kept is not None:
             text = append_section(text, "".join(old[kept[0]:kept[1]]))
@@ -201,20 +222,81 @@ def write(cwd, spec, text, usage=False):
 
 
 def lines_of(text):
-    return text.splitlines(keepends=True)
+    """text's lines with their endings, split on "\\n" only, as check_step numbers
+    them."""
+    parts = text.split("\n")
+    return [part + "\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+
+
+def code(lines):
+    """The indexes of lines in a fenced code block (check_step.fenced()), its fence
+    lines included."""
+    return {number - 1 for number, _, opener in fenced("".join(lines))
+            if opener is not None}
+
+
+def headings(lines):
+    """(index, line without its ending) for each line of lines outside a fenced code
+    block that starts with `#`."""
+    inside = code(lines)
+    for i, line in enumerate(lines):
+        bare = line.rstrip("\r\n")
+        if i not in inside and bare.startswith("#"):
+            yield i, bare
+
+
+def sections(lines):
+    """[(first, end)] line indexes of each ## Usage section in lines, in order."""
+    found, first = [], None
+    for i, bare in headings(lines):
+        if bare in ("#", "##") or bare.startswith(("# ", "## ")):
+            if first is not None:
+                found.append((first, i))
+                first = None
+            if bare.rstrip() == SECTION:
+                first = i
+    if first is not None:
+        found.append((first, len(lines)))
+    return found
 
 
 def section(lines):
-    """(first, end) line indexes of the ## Usage section in lines, or None."""
-    first = None
-    for i, line in enumerate(lines):
-        bare = line.rstrip("\r\n")
-        if first is None:
-            if bare.rstrip() == SECTION:
-                first = i
-        elif bare in ("#", "##") or bare.startswith(("# ", "## ")):
-            return first, i
-    return None if first is None else (first, len(lines))
+    """(first, end) line indexes of the first ## Usage section in lines, or None."""
+    found = sections(lines)
+    return found[0] if found else None
+
+
+def refuse_stray_heading(lines, where):
+    """Refuse a heading outside a fence whose text is `usage` in any case, at any level,
+    that isn't SECTION itself: the script would take it for no section at all."""
+    for _, bare in headings(lines):
+        named = ATX_HEADING.fullmatch(bare)
+        if (named and (named.group(2) or "").casefold() == "usage"
+                and bare.rstrip() != SECTION):
+            raise Refused(f"{where} has the heading {bare!r}: the usage table's heading is "
+                          f"exactly `{SECTION}`; rename it to that or to another title, "
+                          "then run this again")
+
+
+def one_section(text):
+    """text with every later ## Usage section's heading and usage table (table_of())
+    removed and that table's rows (neither a header nor a separator) added below the
+    first section's table, in order, so no row is dropped; the later sections' other
+    text stays where it was."""
+    lines = lines_of(text)
+    found = sections(lines)
+    if len(found) < 2:
+        return text
+    moved, gone = [], set()
+    for first, end in found[1:]:
+        gone.add(first)
+        where = table_of(lines, first, end)
+        if where:
+            gone.update(range(*where))
+            moved += [lines[i].rstrip("\r\n") for i in range(*where)
+                      if not is_head(cells(lines[i]))]
+    lines = [line for i, line in enumerate(lines) if i not in gone]
+    return insert_rows(lines, moved)
 
 
 def append_section(text, block):
@@ -227,16 +309,59 @@ def append_section(text, block):
 
 
 def cells(line):
-    """A table line's cells, or None for a line that isn't one of the table's rows."""
-    bare = line.strip()
-    if not bare.startswith("|"):
-        return None
-    found = [c.strip() for c in bare[1:].removesuffix("|").split("|")]
-    return found if len(found) == len(COLUMNS) and tuple(found) != COLUMNS else None
+    """A table line's cells, stripped."""
+    return [c.strip() for c in line.strip()[1:].removesuffix("|").split("|")]
+
+
+def is_head(values):
+    """Whether a table line's cells are the usage table's header or a separator."""
+    return tuple(values) == COLUMNS or all(SEPARATOR_CELL.fullmatch(v) for v in values)
 
 
 def row(values):
     return "| " + " | ".join(values) + " |"
+
+
+def table_head():
+    """The usage table's header and separator lines."""
+    return f"{row(COLUMNS)}\n{row(['---'] * len(COLUMNS)).replace(' ', '')}\n"
+
+
+def table_of(lines, first, end):
+    """(start, stop) line indexes of the first table (a run of lines outside a fenced
+    code block that start with `|`) in the section lines[first:end], or None."""
+    inside = code(lines)
+
+    def in_table(i):
+        return i not in inside and lines[i].lstrip().startswith("|")
+    start = next((i for i in range(first + 1, end) if in_table(i)), None)
+    if start is None:
+        return None
+    stop = start
+    while stop < end and in_table(stop):
+        stop += 1
+    return start, stop
+
+
+def usage_rows(lines):
+    """[(index, cells)] of each row of the usage table (the first table of the first
+    ## Usage section); raise Refused naming a row whose cell count isn't the header's."""
+    found = section(lines)
+    where = found and table_of(lines, *found)
+    if not where:
+        return []
+    found = []
+    for i in range(*where):
+        values = cells(lines[i])
+        if is_head(values):
+            continue
+        if len(values) != len(COLUMNS):
+            raise Refused(f"a row of the {SECTION} table has {len(values)} cells, not the "
+                          f"header's {len(COLUMNS)}: {lines[i].rstrip()!r}; a --body-file "
+                          "write keeps the table as it is, so fix that row by editing the "
+                          "Spec log comment on GitHub, then run this again")
+        found.append((i, values))
+    return found
 
 
 def ending(line):
@@ -244,7 +369,8 @@ def ending(line):
 
 
 def figure(value):
-    return UNREAD if value is None else f"{round(value, 1):g}"
+    # + 0.0 turns a -0.0 into 0.0, so a difference that rounds to zero prints `0`
+    return UNREAD if value is None else f"{round(value, 1) + 0.0:g}"
 
 
 def used_percentage():
@@ -270,37 +396,42 @@ def now():
         return datetime.now(timezone.utc)
     if not (raw.isascii() and raw.isdigit()):
         raise BadUsage(f"{NOW_SETTING} must be Unix seconds (digits only), not {raw!r}")
-    return datetime.fromtimestamp(int(raw), timezone.utc)
+    try:
+        return datetime.fromtimestamp(int(raw), timezone.utc)
+    except (OverflowError, OSError, ValueError) as why:
+        raise BadUsage(f"{NOW_SETTING} is out of range ({why}): {raw[:24]!r}") from why
+
+
+def insert_rows(lines, rows):
+    """lines, joined, with rows (table lines without their endings) below the last line
+    of the usage table: the first table of the first ## Usage section. The table's
+    header, and the section, are made when missing."""
+    body = "".join(f"{r}\n" for r in rows)
+    found = section(lines)
+    if found is None:
+        return append_section("".join(lines), f"{SECTION}\n\n{NOTE}\n\n{table_head()}{body}")
+    where = table_of(lines, *found)
+    if where is None:
+        end = found[1]
+        return (append_section("".join(lines[:end]), table_head() + body)
+                + "".join(lines[end:]))
+    last = where[1] - 1
+    if not lines[last].endswith("\n"):
+        lines[last] += "\n"
+    lines[last + 1:last + 1] = [r + ending(lines[last]) for r in rows]
+    return "".join(lines)
 
 
 def add_row(text, label, role, start, used):
-    """text with a `before` row in its ## Usage section, which is made when missing."""
+    """text with a `before` row in its usage table."""
     new = [label, role, start.strftime(TIME_FORMAT), "", "", figure(used), "", ""]
-    lines = lines_of(text)
-    found = section(lines)
-    if found is None:
-        return append_section(text, f"{SECTION}\n\n{NOTE}\n\n{row(COLUMNS)}\n"
-                                    f"{row(['---'] * len(COLUMNS)).replace(' ', '')}\n"
-                                    f"{row(new)}\n")
-    first, end = found
-    table = [i for i in range(first + 1, end) if lines[i].lstrip().startswith("|")]
-    if not table:
-        block = (f"{row(COLUMNS)}\n{row(['---'] * len(COLUMNS)).replace(' ', '')}\n"
-                 f"{row(new)}\n")
-        return append_section("".join(lines[:end]), block) + "".join(lines[end:])
-    last = table[-1]
-    if not lines[last].endswith("\n"):
-        lines[last] += "\n"
-    lines.insert(last + 1, row(new) + ending(lines[last]))
-    return "".join(lines)
+    return insert_rows(lines_of(text), [row(new)])
 
 
 def open_row(lines, label, role):
     """The index of the latest row of role and label with no After % value, or None."""
-    found = section(lines) or (0, 0)
-    for i in range(found[1] - 1, found[0], -1):
-        values = cells(lines[i])
-        if values and values[SUBAGENT] == label and values[ROLE] == role and not values[AFTER]:
+    for i, values in reversed(usage_rows(lines)):
+        if values[SUBAGENT] == label and values[ROLE] == role and not values[AFTER]:
             return i
     return None
 
@@ -335,6 +466,8 @@ def record(cwd, spec, role, label, phase):
     used = used_percentage()
     require_spec(cwd, spec)
     text = read(cwd, spec)
+    refuse_stray_heading(lines_of(text), f"#{spec}'s Spec log")
+    text = one_section(text)
     if phase == "before":
         lines = lines_of(text)
         i = open_row(lines, label, role)
@@ -360,8 +493,9 @@ def usage_args(argv):
                        f"{ROLES[-1]}")
     if phase not in PHASES:
         raise BadUsage(f"the last argument is before or after, not {phase!r}\n{USAGE}")
-    if not label or "|" in label or "\n" in label or "\r" in label:
-        raise BadUsage(f"a label is not empty and holds no `|` or line break: {label!r}")
+    if not label or "|" in label or "\n" in label or "\r" in label or label.endswith("\\"):
+        raise BadUsage(f"a label is not empty, holds no `|` or line break and doesn't end "
+                       f"in `\\`: {label!r}")
     return role, label, phase
 
 

@@ -29,7 +29,8 @@ class SpecLog(unittest.TestCase):
     def setUp(self):
         s = self.s = GitSandbox()
         self.addCleanup(s.close)
-        s.install(".claude/hooks/workflow.py", "scripts/spec-log")
+        s.install(".claude/hooks/workflow.py", "scripts/lib/check_step.py",
+                  "scripts/spec-log")
         self.issues(comments=[])
 
     def issues(self, comments, labels=("spec",)):
@@ -400,12 +401,12 @@ class UsageBefore(Usage):
         self.ok(self.usage("squash", "#59", "before"))
         self.assertTrue(self.body().startswith("## Spec log\n\n## Usage\n\n"), self.body())
 
-    def test_only_a_level_two_usage_heading_is_the_section(self):
-        self.issues([comment(8, f"{MARKER}\n### Usage\n\nnot it\n## Usage  \n\n{HEADER}\n"
+    def test_a_level_two_usage_heading_with_trailing_space_is_the_section(self):
+        self.issues([comment(8, f"{MARKER}\n## Usage  \n\n{HEADER}\n"
                                  "|---|---|---|---|---|---|---|---|\n")])
         self.used(3)
         self.ok(self.usage("retro", "#54", "before"))
-        self.assertEqual(self.body().count("## Usage"), 2)
+        self.assertEqual(self.body().count("## Usage"), 1)
         self.assertTrue(self.body().endswith(
             f"|---|---|---|---|---|---|---|---|\n| #54 | retro | {T0_TEXT} |  |  | 3 |  |  |\n"),
             self.body())
@@ -720,6 +721,165 @@ class UsageReviewFixes(GhTimedOut, Usage):
         self.ok(out)
         self.assertIn(T0_TEXT, out.stderr)
         self.assertIn("41%", out.stderr)
+
+
+class UsageRobustness(Usage):
+    """The whole-spec review of #171, item 17: after any write the Spec log has exactly
+    one `## Usage` section, no --body-file write changes a usage row, and no row is ever
+    dropped."""
+
+    SEP = "|---|---|---|---|---|---|---|---|"
+    ROW_A = f"| #59 | implementer | {T0_TEXT} |  |  | 41 |  |  |"
+    ROW_B = f"| #60 | review | {T0_TEXT} | {T1_TEXT} | 47 | 41 | 45 | 4 |"
+
+    def table(self, *rows):
+        return f"## Usage\n\nNote.\n\n{HEADER}\n{self.SEP}\n" + "".join(r + "\n" for r in rows)
+
+    # (a)
+    def test_a_usage_heading_inside_a_fence_in_a_body_file_is_kept_whole(self):
+        fenced = ("## Spec log\n\n```md\n## Usage\n\n| a | b |\n```\n\n"
+                  "~~~\n## Usage\n~~~\n\n## Next\n\nsquash\n")
+        self.ok(self.write(fenced))
+        self.assertEqual(self.body(), fenced)
+
+    def test_a_fenced_usage_heading_in_the_live_log_is_not_the_section(self):
+        fenced = "## Spec log\n\n```\n## Usage\n```\n"
+        self.issues([comment(8, f"{MARKER}\n{fenced}")])
+        self.used(3)
+        self.ok(self.usage("squash", "#59", "before"))
+        self.assertTrue(self.body().startswith(fenced + "\n## Usage\n"), self.body())
+
+    # (b)
+    def test_two_live_usage_sections_merge_into_one_keeping_every_row_on_usage(self):
+        two = (f"## Spec log\n\n{self.table(self.ROW_A)}\n## Next\n\nsquash\n\n"
+               f"{self.table(self.ROW_B)}")
+        self.issues([comment(8, f"{MARKER}\n{two}")])
+        self.used(50)
+        self.ok(self.usage("fixer", "#54", "before", at=T1))
+        self.assertEqual(self.body().count("## Usage"), 1, self.body())
+        self.assertEqual(self.rows(), [self.ROW_A, self.ROW_B,
+                                       f"| #54 | fixer | {T1_TEXT} |  |  | 50 |  |  |"])
+        self.assertIn("## Next\n\nsquash\n", self.body())
+
+    def test_two_live_usage_sections_merge_into_one_keeping_every_row_on_body_file(self):
+        two = f"{self.table(self.ROW_A)}\n## Next\n\nx\n\n{self.table(self.ROW_B)}"
+        self.issues([comment(8, f"{MARKER}\n## Spec log\n\n{two}")])
+        self.ok(self.write("## Spec log\n\n**Step:** 5.\n"))
+        self.assertEqual(self.body().count("## Usage"), 1, self.body())
+        self.assertEqual(self.rows(), [self.ROW_A, self.ROW_B])
+
+    # Round 2, R1: a fence the body never closes would swallow the appended table.
+    def test_a_body_whose_fence_never_closes_is_refused_and_no_row_is_lost(self):
+        self.issues([comment(8, f"{MARKER}\n## Spec log\n\n{self.table(self.ROW_A)}")])
+        before = self.body()
+        out = self.write("## Spec log\n\n```sh\nscripts/check\n")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("line 3", out.stderr)
+        self.assertIn("never closes", out.stderr)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.body(), before)
+        self.used(47)
+        self.ok(self.usage("implementer", "#59", "after", at=T1))
+        self.ok(self.write("## Spec log\n\n```sh\nscripts/check\n```\n"))
+        self.assertEqual(self.body().count("## Usage"), 1, self.body())
+        self.assertEqual(self.rows(),
+                         [f"| #59 | implementer | {T0_TEXT} | {T1_TEXT} | 47 | 41 | 47 | 6 |"])
+
+    # Round 2, R2: fences are read by check_step's one rule, info string and quotes too.
+    def test_fences_follow_the_shared_rule_in_a_body_file(self):
+        # a backtick run with a backtick after it opens no fence, so the heading is
+        # read (and refused); a fence in a blockquote holds the heading as text
+        out = self.write("## Spec log\n\n``` a ` b\n## usage\n")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("'## usage'", out.stderr)
+        quoted = "## Spec log\n\n> ```\n## usage\n> ```\n"
+        self.ok(self.write(quoted))
+        self.assertTrue(self.body().startswith(quoted), self.body())
+
+    # Round 2, R3: a merge moves only the later usage table's rows, keeping its text.
+    def test_merging_keeps_the_later_sections_text_and_moves_only_its_usage_rows(self):
+        later = (f"## Usage\n\nKept note.\n\n{HEADER}\n{self.SEP}\n{self.ROW_B}\n\n"
+                 "```\n| fenced | line |\n```\n\n### Sub\n\n| Sub | table |\n|---|---|\n"
+                 "| s | t |\n")
+        self.issues([comment(8, f"{MARKER}\n## Spec log\n\n{self.table(self.ROW_A)}\n"
+                                f"## Next\n\nx\n\n{later}")])
+        self.used(50)
+        self.ok(self.usage("fixer", "#54", "before", at=T1))
+        body = self.body()
+        self.assertEqual(body.count("## Usage"), 1, body)
+        self.assertEqual(self.rows()[:3], [self.ROW_A, self.ROW_B,
+                                           f"| #54 | fixer | {T1_TEXT} |  |  | 50 |  |  |"])
+        for kept in ("Kept note.", "```\n| fenced | line |\n```", "### Sub",
+                     "| Sub | table |\n|---|---|\n| s | t |"):
+            self.assertIn(kept, body)
+
+    # (c)
+    def test_a_difference_that_rounds_to_zero_prints_0_not_minus_0(self):
+        self.used(41)
+        self.ok(self.usage("implementer", "#59", "before"))
+        self.used(40.98)  # 40.98 - 41 rounds to -0.0
+        self.ok(self.usage("implementer", "#59", "after", at=T1))
+        self.assertEqual(self.rows(), [
+            f"| #59 | implementer | {T0_TEXT} | {T1_TEXT} | 47 | 41 | 41 | 0 |"])
+
+    # (d)
+    def test_a_row_goes_into_the_first_table_never_a_later_subsection_table(self):
+        later = "### Notes\n\n| Note | Who |\n|---|---|\n| x | y |\n"
+        self.issues([comment(8, f"{MARKER}\n## Spec log\n\n{self.table(self.ROW_A)}\n{later}")])
+        self.used(50)
+        self.ok(self.usage("review", "#59", "before", at=T1))
+        new = f"| #59 | review | {T1_TEXT} |  |  | 50 |  |  |"
+        self.assertEqual(self.body(),
+                         f"## Spec log\n\n{self.table(self.ROW_A, new)}\n{later}")
+
+    # (e)
+    def test_a_row_whose_column_count_does_not_match_the_header_is_named(self):
+        short = f"| #59 | implementer | {T0_TEXT} |  |  | 41 |"
+        self.issues([comment(8, f"{MARKER}\n## Spec log\n\n{self.table(short)}")])
+        self.used(50)
+        for phase in ("after", "before"):
+            with self.subTest(phase=phase):
+                out = self.usage("implementer", "#59", phase, at=T1)
+                self.assertEqual(out.returncode, 1, out.stderr)
+                self.assertIn("6 cells", out.stderr)
+                self.assertIn(short, out.stderr)
+                self.assertNotIn("before` first", out.stderr)
+                self.assertEqual(self.writes(), [])
+
+    # (f): refused, not normalised
+    def test_a_usage_heading_of_another_level_or_case_is_refused(self):
+        for heading in ("## usage", "### Usage", "# Usage", "## USAGE  "):
+            with self.subTest(heading=heading):
+                log = f"## Spec log\n\n{heading}\n\nrows\n"
+                self.issues([comment(8, f"{MARKER}\n{log}")])
+                self.used(3)
+                out = self.usage("squash", "#59", "before")
+                self.assertEqual(out.returncode, 1, out.stderr)
+                self.assertIn(repr(heading), out.stderr)
+                self.assertIn("## Usage", out.stderr)
+                self.assertEqual(self.writes(), [])
+                out = self.write(log)
+                self.assertEqual(out.returncode, 1, out.stderr)
+                self.assertIn(repr(heading), out.stderr)
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.body(), log)
+
+    # (g)
+    def test_a_label_ending_in_a_backslash_exits_2(self):
+        out = self.usage("implementer", "#59\\", "before")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("\\", out.stderr)
+        self.assertEqual(self.s.gh_calls(), [])
+
+    # (h)
+    def test_an_out_of_range_fake_clock_exits_2_naming_it(self):
+        for bad in ("99999999999999999999", "9" * 400):
+            with self.subTest(bad=bad[:24]):
+                out = self.usage("implementer", "#59", "before", env={"SPEC_LOG_NOW": bad})
+                self.assertEqual(out.returncode, 2, out.stderr)
+                self.assertIn("SPEC_LOG_NOW", out.stderr)
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertEqual(self.s.gh_calls(), [])
 
 
 if __name__ == "__main__":

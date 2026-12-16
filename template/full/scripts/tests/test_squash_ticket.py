@@ -211,6 +211,17 @@ class Refusals(SquashTicket):
         self.assertEqual(self.s.git("rev-parse", "XX-17"), base)
         self.assertTrue(self.ticket_wt.exists())
 
+    def test_a_failed_squash_names_ci_run_only_when_the_tips_ci_was_required(self):
+        # #171 review, 4: the fix's new tip needs CI again before the re-run
+        self.change("FAIL", "x\n")
+        out = self.squash("21")
+        self.refused(out, "scripts/check failed on the squash", "Fix it on XX-21")
+        self.assertNotIn("scripts/ci-run", out.stderr)
+        self.change(".github/workflows/x.yml")
+        out = self.squash("21")
+        self.refused(out, "scripts/check failed on the squash",
+                     "Fix it on XX-21, run `scripts/ci-run` in its worktree")
+
     def test_refuses_a_spec_as_a_ticket_and_bad_arguments(self):
         self.s.set_gh(issues={})
         self.refused(self.squash("21"), "has no parent spec")
@@ -582,6 +593,8 @@ class CiOnTheTicketsTip(SquashTicket):
         out = self.squash("21")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("the check on the squash is the gate", out.stdout)
+        # #171 review round 2, R5: the message names the docstring's three conditions
+        self.assertIn("no path only CI runs or reads changed, ci_os didn't change", out.stdout)
         self.assertEqual(self.run_lists(), ["XX-17"])  # the spec tip's read alone
 
     def test_a_code_diff_squashes_with_no_run_on_its_tip(self):
@@ -632,15 +645,88 @@ class CiOnTheTicketsTip(SquashTicket):
         self.configure({"ci_os": ["ubuntu-latest", "macos-latest"]})
         self.squashes_without_ci()
 
-    def test_a_ticket_changing_starter_json_needs_ci_on_its_tip(self):
+    def test_a_diff_under_github_actions_needs_ci_on_its_tip(self):
+        # #171 review, 3: a workflow's local action is a path CI reads too
+        self.change(".github/actions/setup/action.yml")
+        self.needs_ci()
+
+    # #171 review, 2: what the gate reads of .claude/starter.json is ci_os alone.
+    def test_a_ticket_changing_ci_os_needs_ci_on_its_tip(self):
         for n, settings in enumerate((
                 '{"prefix": "XX", "ci_os": ["ubuntu-latest", "macos-latest"]}\n',
-                '{"prefix": "XX"}\n', "{not json\n")):
+                '{"prefix": "XX", "ci_os": ["ubuntu-22.04"]}\n', "{not json\n")):
             with self.subTest(settings=settings):
                 self.ticket_of(f"feature{n}.py")
                 self.change(".claude/starter.json", settings)
                 self.s.clear_gh_calls()
                 self.needs_ci()
+
+    def test_a_ticket_deleting_starter_json_needs_ci_on_its_tip(self):
+        # CI's os job can't open a missing file, so ci_os changes to malformed
+        self.s.git("rm", "--quiet", ".claude/starter.json", cwd=self.ticket_wt)
+        self.tip = self.s.commit("no manifest", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.needs_ci()
+
+    def test_a_starter_json_change_leaving_ci_os_alone_needs_no_ci(self):
+        for n, ci_os in enumerate(((), (["ubuntu-latest"],))):
+            with self.subTest(ci_os=ci_os):
+                self.ticket_of(f"feature{n}.py")
+                settings = json.loads((self.ticket_wt / ".claude/starter.json").read_text())
+                settings["skip_checks"] = ["30-x"]
+                if ci_os:  # the default, written out: the same runners
+                    settings["ci_os"] = ci_os[0]
+                self.change(".claude/starter.json", json.dumps(settings) + "\n")
+                self.s.clear_gh_calls()
+                self.squashes_without_ci()
+
+    def merge_rule_refusal(self):
+        """The squash is refused, changing nothing, for ci_os differing at the spec's
+        tip, even with green CI on the ticket's tip."""
+        self.ci("success")
+        before = self.state()
+        self.refused(self.squash("21"), "ci_os", "merge XX-17 into XX-21",
+                     "the merge rule", "scripts/ci-run")
+        self.assertEqual(self.state(), before)
+
+    def test_ci_os_moved_on_the_spec_tip_refuses_a_code_diff_until_it_is_merged_in(self):
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])  # after XX-21 was cut
+        self.merge_rule_refusal()
+        # the fix as worded: merge the spec tip in, run CI on it, re-run
+        self.s.git("merge", "--quiet", "--no-edit", "origin/XX-17", cwd=self.ticket_wt)
+        self.tip = self.s.git("rev-parse", "HEAD", cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.needs_ci()
+
+    def test_ci_os_moved_on_the_spec_tip_refuses_a_ci_path_diff_too(self):
+        self.change(".github/workflows/x.yml")
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.merge_rule_refusal()
+
+    def test_ci_os_changed_on_both_tips_refuses(self):
+        self.spec_ci_os(["ubuntu-latest"])
+        self.ticket_of("feature.py")  # base: ubuntu alone, written out
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.change(".claude/starter.json",
+                    '{"prefix": "XX", "ci_os": ["ubuntu-latest", "macos-latest"]}\n')
+        self.merge_rule_refusal()
+
+    def test_ci_os_changed_by_the_ticket_alone_needs_ci_without_the_merge_rule(self):
+        self.change(".claude/starter.json",
+                    '{"prefix": "XX", "ci_os": ["ubuntu-latest", "windows-latest"]}\n')
+        self.needs_ci()
+
+    def test_ci_os_moved_on_the_spec_tip_squashes_a_docs_only_diff_without_ci(self):
+        self.ticket_of("docs/guide.md")
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.squashes_without_ci()
+
+    def test_ci_os_moved_back_to_linux_on_the_spec_tip_squashes_without_ci(self):
+        # the squash's CI runs Linux alone, which the check on the squash covers
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.ticket_of("feature.py")
+        self.spec_ci_os()
+        self.squashes_without_ci()
 
 
 class SpecTip(SquashTicket):
@@ -696,6 +782,51 @@ class SpecTip(SquashTicket):
         before = self.state()
         self.refused(self.squash("21"), "gh run list")
         self.assertEqual(self.state(), before)
+
+    # #171 review, 1: --fixes-red-tip lands a fix over a red tip, gated by the check.
+    def test_fixes_red_tip_squashes_over_a_red_tip_and_says_so_naming_the_run(self):
+        self.on_spec("failure")
+        out = self.squash("--fixes-red-tip", "21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        [comment] = [c for c in self.writes() if c[:2] == ["issue", "comment"]]
+        self.assertIn("over a red spec tip", comment[-1])
+        self.assertIn("https://ci/9", comment[-1])
+
+    def test_fixes_red_tip_on_a_tip_that_is_not_red_says_nothing_of_red(self):
+        self.on_spec("success")
+        out = self.squash("--fixes-red-tip", "21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        [comment] = [c for c in self.writes() if c[:2] == ["issue", "comment"]]
+        self.assertNotIn("red", comment[-1])
+
+    def test_fixes_red_tip_still_lands_nothing_the_check_on_the_squash_fails(self):
+        self.change("FAIL", "x\n")
+        self.on_spec("failure")
+        base = self.origin_tip("XX-17")
+        self.refused(self.squash("--fixes-red-tip", "21"),
+                     "scripts/check failed on the squash")
+        self.assertEqual(self.origin_tip("XX-17"), base)
+
+    def test_fixes_red_tip_still_requires_ci_on_a_tickets_tip_that_needs_it(self):
+        self.change(".github/workflows/x.yml")
+        self.on_spec("failure")  # and no run on the ticket's tip
+        before = self.state()
+        self.refused(self.squash("--fixes-red-tip", "21"), "no CI run", "scripts/ci-run")
+        self.assertEqual(self.state(), before)
+
+    def test_fixes_red_tip_works_with_review(self):
+        review, _ = self.review_worktree()
+        self.on_spec("failure")
+        out = self.squash("--fixes-red-tip", "--review", "17", cwd=review)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        [comment] = [c for c in self.writes() if c[:2] == ["issue", "comment"]]
+        self.assertIn("over a red spec tip", comment[-1])
+
+    def test_fixes_red_tip_with_local_green_is_a_usage_error(self):
+        # --local-green reads no CI, so there is no red tip for the flag to pass over
+        out = self.squash("--fixes-red-tip", "--local-green", "21")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertEqual(self.writes(), [])
 
     def test_local_green_reads_no_ci(self):
         self.on_spec("failure")

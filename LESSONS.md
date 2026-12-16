@@ -212,7 +212,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A product that ships to an OS is checked on it in CI
 - **Why:** An app built and tested only on Linux found its Windows-only bugs (paths, the OS keyring, line endings, process handling) in release tag runs, after the code had merged.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16) → claude-starter #31.
-- **Enforced:** code `.github/workflows/check.yml`: its `os` job reads `ci_os` from `.claude/starter.json` (default `["ubuntu-latest"]`, malformed fails), `checks` runs setup and check once per OS, and the required `check` job passes only when every OS passed; `bin/starter` keeps `ci_os` on update. Tests: `tests/test_e2e.py` `EveryOs`, `tests/test_starter.py`.
+- **Enforced:** code `.github/workflows/check.yml`: its `os` job reads `ci_os` from `.claude/starter.json` through `workflow.ci_os()` (its default; malformed fails), `checks` runs setup and check once per OS, and the required `check` job passes only when every OS passed; `bin/starter` keeps `ci_os` on update. Tests: `tests/test_e2e.py` `EveryOs`, `tests/test_starter.py`.
 
 ### The managed check steps run on every OS a project's CI uses
 - **Why:** On `windows-latest`, `10-hook-tests` (95 errors) and `12-script-tests` started scripts and the fake `gh` by their `#!` line (WinError 193), and a CRLF checkout failed `15-shellcheck` (SC1017) and `52-prettier-check` on every file, so a Windows project skipped whole managed steps. After #40, a probe of `windows-latest` (claude-starter #147) still found 11 failing tests in `10-hook-tests` and `12-script-tests`; among them, `squash-ticket | head` crashed with exit 120, because Windows reports a gone reader as `OSError` `EINVAL`, not `BrokenPipeError`.
@@ -439,7 +439,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** core skill patch 0023 (a pointer to `orchestrating.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
 
 ### Fewer, larger tickets: same-doc tickets are one, a split only past about 200k tokens of implementer context, chains of at most 2 in a medium spec
-- **Why:** Every ticket costs a review, a squash and a check. Spec #170's ten tickets, chained mostly by shared docs, took about 7¼ hours. A split pays off only where one implementer's context would not hold the work (about 8 files, or more than one script with its tests); a long chain runs one ticket at a time. The numbers are estimates, rewritten from the first two specs' `## Usage` tables.
+- **Why:** Every ticket costs a review, a squash and a check. Spec #170's ten tickets, chained mostly by shared docs, took about 7¼ hours. A split pays off only where one implementer's context would not hold the work (about 8 files, or more than one script with its tests); a long chain runs one ticket at a time. The numbers are estimates (when they are rewritten: full `orchestrating.md` › Retro).
 - **Origin:** claude-starter spec #171 (#186).
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (**Fewer, larger tickets**), read at step 3 of `docs/agents/spec-workflow.md`. Doc only.
 
@@ -570,7 +570,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A ticket squashes on the check of the squashed result; CI runs on the spec branch, and a red spec tip refuses the next squash
 - **Why:** Spec #170 (10 tickets) took about 7¼ hours with about 12 fix rounds, and each ticket and each fix round waited about 13 minutes for CI on the ticket's tip before its squash, although `squash-ticket` already ran `scripts/check` on the squashed result. CI's own catch (other OSes, CI-only steps, the workflows themselves) moves to the spec branch, so a ticket whose diff only CI can judge (a CI path, or more than docs under a non-Linux `ci_os`) still needs CI on its tip, and refusing to squash onto a red spec tip keeps a broken tip from being built on.
 - **Origin:** claude-starter spec #171 (#185), from spec #170's timings; `docs/research/process-patterns-evidence.md` (section 4).
-- **Enforced:** full `scripts/squash-ticket` (its docstring's step 3: reads the newest run on the spec tip first and refuses a failed one; requires CI on the ticket's tip only for a CI path (`.claude/starter.json` included) or a non-Linux or malformed `ci_os`, read at the ticket's tip, with a non-doc path, by `workflow.is_doc()`, the rule `scripts/check`'s docs-only run uses). Tests: `test_squash_ticket.py` `SpecTip`, `CiOnTheTicketsTip`, `OneDocRule`, `GhTimeouts`. Waiting on the spec branch's CI after each squash: full `orchestrating.md` › Squashing into the spec branch; doc only.
+- **Enforced:** full `scripts/squash-ticket` (its docstring's step 3, `--fixes-red-tip` included), with `workflow.ci_os()` and `workflow.is_doc()`. Tests: `test_squash_ticket.py` `SpecTip`, `CiOnTheTicketsTip`, `OneDocRule`, `GhTimeouts`; `test_workflow_ci_os.py`; `tests/test_e2e.py` `EveryOs`. Waiting on the spec branch's CI after each squash: full `orchestrating.md` › Squashing into the spec branch; doc only.
 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
@@ -585,7 +585,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### The Spec log records measured usage and time per subagent; cost figures and ticket sizes come from it
 - **Why:** The cost figures in user `CLAUDE.md` › Waiting came from about three runs, and the ticket-size limit was a guess, so the usage gate's projections and the slicing rules rested on estimates. The research's recommendation 15 is to measure, not estimate (`docs/research/process-patterns-evidence.md`, section 9). Spec #170's ten tickets took about 7¼ hours with no record of where the time went; a row per subagent and squash, with its start, end and the window's used percentage before and after, shows each ticket's build, review, fixes and squash. Other agents share the window, so each difference is an upper bound.
 - **Origin:** claude-starter spec #171 (#186).
-- **Enforced:** full `scripts/spec-log --usage` (adds and completes the `## Usage` table's rows; a `--body-file` rewrite always keeps the live table; a rerun `before` adds no row; an unreadable figure is `?` and never blocks), tests: `test_spec_log.py` (`UsageBefore`, `UsageAfter`, `UsageUnreadable`, `UsageArguments`, `UsageGhFailures`, `FullRewriteKeepsUsage`, `UsageReviewFixes`). When to record and the final update's time against the aim: full `docs/agents/spec-workflow.md` › Spec log; doc only.
+- **Enforced:** full `scripts/spec-log --usage` (adds and completes the `## Usage` table's rows; a `--body-file` rewrite always keeps the live table; a rerun `before` adds no row; an unreadable figure is `?` and never blocks), tests: `test_spec_log.py` (`UsageBefore`, `UsageAfter`, `UsageUnreadable`, `UsageArguments`, `UsageGhFailures`, `FullRewriteKeepsUsage`, `UsageReviewFixes`, `UsageRobustness`). When to record and the final update's time against the aim: full `docs/agents/spec-workflow.md` › Spec log; doc only.
 
 ### A predecessor shares a hunk, a helper or a fake, not just a file
 - **Why:** Spec #76's coverage map made every ticket the predecessor of the next only because each appended to `LESSONS.md`: 11 serial rounds of merge, check, CI and squash, about 20 minutes on the critical path, and only 3 of the 12 merges conflicted. `squash-ticket` checks the squashed result, so separate entries in one file need no order; a conflict goes back to the implementer.
@@ -798,10 +798,10 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of spec #116 → spec #134 (claude-starter#136); the 80% band: spec #171 (claude-starter#183).
 - **Enforced:** the usage-gate hook (`user/hooks/usage-gate`, linked by `user/install`, registered by the user in `~/.claude/settings.json` as `user/README.md` shows), `tests/test_usage_gate.py`.
 
-### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%
+### Estimated costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%
 - **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.
 - **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95). Ranges: retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); claude-starter spec #104 (PR #113) → spec #116.
-- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+- **Enforced:** user `CLAUDE.md` › Waiting; when the estimates are rewritten: full `orchestrating.md` › Retro. Doc only.
 
 ### From 80%, a subagent starts only when its stated projected cost keeps usage under 90%
 - **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
@@ -816,7 +816,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Before a spec's first batch, the orchestrator adds up its cost and starts only what fits
 - **Why:** Spec #116 started six implementers at 74% usage with no usage read, and its twelve tickets could never fit in the window. The gate checks each start, not whether the whole run fits, so the run stalled halfway.
 - **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
-- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec, using the estimated costs in user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.

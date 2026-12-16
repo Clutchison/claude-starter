@@ -19,7 +19,7 @@ How a change is built and landed. Branch names, who may merge and what never to 
 7. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting without ci-run**).
 8. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
 
-Never stack work on a red tip, local or CI: fix it on a new branch first.
+Never stack work on a red tip, local or CI: fix it on a new branch first (on a spec branch: `squash-ticket --fixes-red-tip`).
 
 ## Green
 

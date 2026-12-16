@@ -19,8 +19,9 @@ import subprocess  # noqa: E402
 
 from check_d_case import CheckDCase, remove_tree  # noqa: E402  (remove_tree: gitsandbox's)
 from check_step import (ATX_HEADING, CODE_SPAN, LIST_MARKER, added_lines,  # noqa: E402
-                        allowed, git_paths, managed, numbered_lines, prose,
-                        python_files, read_settings, read_text, squeeze, tracked)
+                        allowed, fenced, git_paths, managed, numbered_lines, prose,
+                        python_files, read_settings, read_text, squeeze, tracked,
+                        unclosed_fence)
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -201,6 +202,22 @@ class Prose(unittest.TestCase):
 
     def test_four_spaces_of_indent_open_no_fence(self):
         self.assertEqual(list(prose("    ```\nnext\n")), [(1, "    ```"), (2, "next")])
+
+
+class Fenced(unittest.TestCase):
+    # #171 review round 2, R1-R2: spec-log reads fences through these.
+    def test_each_line_names_the_fence_it_is_part_of(self):
+        text = "one\n```sh\ncode\n```\n> ~~~\n> q\n> ~~~\ntwo\n"
+        self.assertEqual([opener for _, _, opener in fenced(text)],
+                         [None, 2, 2, 2, 5, 5, 5, None])
+
+    def test_unclosed_fence_names_the_line_opening_a_fence_left_open(self):
+        for text, want in (("one\n```sh\ncode\n", 2), ("```\ncode", 1),
+                           ("a\n```\nb\n```\n", None), ("a\n```\nb\n```", None),
+                           ("", None), ("a\n~~~~\n```\n~~~\n", 2),
+                           ("> ```\n> q\n", 1), ("``` a ` b\n", None)):
+            with self.subTest(text=text):
+                self.assertEqual(unclosed_fence(text), want)
 
 
 class MarkdownPatterns(unittest.TestCase):

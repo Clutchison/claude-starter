@@ -41,7 +41,7 @@ header() {
 }
 
 # One step name per line; none when there is no manifest or no skip_checks.
-skips=$(python3 -c 'import json,sys
+skips=$(python3 -I -c 'import json,sys
 try: m=json.load(open(".claude/starter.json"))
 except FileNotFoundError: sys.exit()
 print("\n".join(m.get("skip_checks", [])))') || exit 1
@@ -167,7 +167,8 @@ fi
 # temp file, never into a pipe (sh has no pipefail), with its status checked, so a
 # failed read means the full run. A doc is what workflow.is_doc() (.claude/hooks/
 # workflow.py, the rule's one home) says, asked with python3 of each path of the -z
-# list as git prints it; an empty list, or python3 or the module failing, means the
+# list as git prints it, run isolated (-I) so no module in the checkout's root shadows
+# the standard library; an empty list, or python3 or the module failing, means the
 # full run. A step reads docs
 # when its leading comment block (after the #! line, up to the first line not starting
 # with #; a Python step's line 2, before its docstring) holds the exact line
@@ -193,7 +194,7 @@ docs_only() (
 		diffs --raw >"$tmp/raw" && tr '\0' '\n' <"$tmp/raw" >"$tmp/modes" &&
 		{ LC_ALL=C grep -E '^:(160000 [0-7]+|[0-7]+ 160000) ' "$tmp/modes" >/dev/null
 			[ $? -eq 1 ]; } &&
-		[ -s "$tmp/z" ] && python3 -B -c 'import os, sys
+		[ -s "$tmp/z" ] && python3 -B -I -c 'import os, sys
 sys.path.insert(0, os.path.join(".claude", "hooks"))
 import workflow
 paths = open(sys.argv[1], "rb").read().split(b"\0")[:-1]

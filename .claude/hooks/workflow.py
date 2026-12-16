@@ -45,9 +45,12 @@ runs_on_tip() lists that workflow's runs on a branch's exact tip, newest first:
 scripts/squash-ticket reads the newest on the spec branch's tip, and requires one green
 on a ticket's tip when its step 3 says so; scripts/ci-run starts and waits on one.
 
+ci_os() reads the runners CI's `os` job runs on from .claude/starter.json's text:
+check.yml's `os` job and scripts/squash-ticket both ask it.
+
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
-is_doc() says which paths are docs: scripts/check's docs-only run (which runs it with
-python3 from .claude/hooks) and scripts/squash-ticket both classify paths with it.
+is_doc() says which paths are docs: scripts/check's docs-only run and
+scripts/squash-ticket both classify paths with it.
 
 git_paths() and status() read git's paths with -z, never parsing quoted output.
 
@@ -387,6 +390,33 @@ def ci_workflow(found):
     if found.get("ci") == "own":
         return CiWorkflow(OWN_CI_WORKFLOW, True)
     return CiWorkflow(CI_WORKFLOW, False)
+
+
+STARTER_JSON = ".claude/starter.json"  # its path in the repo, as git names it
+DEFAULT_CI_OS = ["ubuntu-latest"]  # the runners when starter.json has no ci_os
+
+
+def ci_os(text):
+    """The runners CI's `os` job runs scripts/check on, from text, the contents of
+    .claude/starter.json (None when there is no such file): its `ci_os`, or
+    DEFAULT_CI_OS without the key. Raise ValueError naming the problem when the file is
+    missing (the `os` job can't open it), isn't a JSON object, or `ci_os` isn't a
+    non-empty list of non-empty strings. The rule's one home: check.yml's `os` job
+    fails with that message, and scripts/squash-ticket reads it at a commit."""
+    if text is None:
+        raise ValueError(f"there is no {STARTER_JSON}, so CI's os job can't read ci_os")
+    try:
+        found = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"{STARTER_JSON} isn't JSON: {one_line(e)}") from e
+    if not isinstance(found, dict):
+        raise ValueError(f"{STARTER_JSON} holds no JSON object")
+    oses = found.get("ci_os", DEFAULT_CI_OS)
+    if not (isinstance(oses, list) and oses and all(isinstance(o, str) and o for o in oses)):
+        raise ValueError(f"ci_os in {STARTER_JSON} must be a non-empty list of runner "
+                         f"names, e.g. [\"ubuntu-latest\", \"windows-latest\"]; got "
+                         f"{oses!r}")
+    return oses
 
 
 GH_RUN_LIST_COMMIT = "2.40.0"  # the first gh with `run list --commit` (cli/cli#8350)

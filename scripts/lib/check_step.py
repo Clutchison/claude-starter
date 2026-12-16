@@ -20,8 +20,9 @@ The helpers, each documented where it is defined:
   python_file, managed (the Starter manifest's managed list),
   added_lines (the lines added since a ref);
 - reading: read_text, read_json_object, numbered_lines (a text's lines
-  numbered as git numbers them), prose (those lines outside fenced code
-  blocks), the compiled Markdown patterns QUOTED (a line's blockquote
+  numbered as git numbers them), fenced (each line with the fence it is in),
+  prose (those lines outside fenced code blocks), unclosed_fence (a fence
+  that never closes), the compiled Markdown patterns QUOTED (a line's blockquote
   markers), CODE_SPAN and ATX_HEADING, and LIST_MARKER, a pattern string
   for a step to start its own regex with;
 - settings: read_settings (returning Settings), fail_settings, json_kind,
@@ -329,23 +330,40 @@ def numbered_lines(text):
         yield number, line[:-1] if line.endswith("\r") else line
 
 
-def prose(text):
-    """Each (line number, line) of text outside fenced code blocks, a fence in
-    a blockquote included (`> ```js`), numbered as numbered_lines numbers
-    them. A fence closes with the same character as its opening, at least as
-    many; an unclosed fence runs to the end of the text."""
-    fence = None
+def fenced(text):
+    """Each (line number, line, opener) of text, numbered as numbered_lines numbers
+    them: opener is the number of the line that opened the fenced code block the line
+    is part of (its opening and closing lines included), else None. A fence in a
+    blockquote counts (`> ```js`). A fence opens on FENCE_OPEN and closes with the same
+    character as its opening, at least as many, and nothing else; an unclosed fence
+    runs to the end of the text (unclosed_fence() names it)."""
+    fence = opener = None
     for number, line in numbered_lines(text):
         bare = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
         if fence:
+            yield number, line, opener
             if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):
-                fence = None
+                fence = opener = None
             continue
         opened = FENCE_OPEN.match(bare)
         if opened:
-            fence = opened.group(1)
-            continue
-        yield number, line
+            fence, opener = opened.group(1), number
+        yield number, line, opener
+
+
+def prose(text):
+    """Each (line number, line) of text outside fenced code blocks (fenced())."""
+    for number, line, opener in fenced(text):
+        if opener is None:
+            yield number, line
+
+
+def unclosed_fence(text):
+    """The number of the line opening a fenced code block of text that never closes,
+    or None: read by fenced() with one plain line after text, which is in a fence only
+    when one is still open."""
+    sentinel = text + ("" if text.endswith("\n") or not text else "\n") + "x\n"
+    return list(fenced(sentinel))[-1][2]
 
 
 def squeeze(text):

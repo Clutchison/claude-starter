@@ -149,6 +149,7 @@ class UsageGateTest(unittest.TestCase):
                            "Projected cost: 1%", None):
             with self.subTest(tool_input=tool_input):
                 out = json.loads(self.run_hook(tool_input=tool_input))["hookSpecificOutput"]
+                self.assertEqual(out["hookEventName"], "PreToolUse")
                 self.assertEqual(out["permissionDecision"], "deny")
                 self.assertIn("no `Projected cost: N%` line", out["permissionDecisionReason"])
 

@@ -18,9 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import subprocess  # noqa: E402
 
 from check_d_case import CheckDCase, remove_tree  # noqa: E402  (remove_tree: gitsandbox's)
-from check_step import (added_lines, allowed, git_paths, managed,  # noqa: E402
-                        numbered_lines, python_files, read_settings, read_text,
-                        squeeze, tracked)
+from check_step import (ATX_HEADING, CODE_SPAN, LIST_MARKER, added_lines,  # noqa: E402
+                        allowed, git_paths, managed, numbered_lines, prose,
+                        python_files, read_settings, read_text, squeeze, tracked)
 
 DEFAULTS = {"names": ["x"], "allow": []}
 
@@ -179,6 +179,54 @@ class NumberedLines(unittest.TestCase):
 
     def test_no_text_is_no_lines(self):
         self.assertEqual(list(numbered_lines("")), [])
+
+
+class Prose(unittest.TestCase):
+    def test_fenced_lines_are_left_out_and_the_rest_keep_their_numbers(self):
+        text = ("one\n```js\ncode\n```\ntwo\n~~~~\n```\nstill code\n~~~~\n"
+                "> ```\n> quoted code\n> ```\nthree\n")
+        self.assertEqual(list(prose(text)), [(1, "one"), (5, "two"), (13, "three")])
+
+    def test_a_fence_closes_only_with_its_own_character_at_least_as_long(self):
+        text = "````\n```\n~~~~\n````\nafter\n"
+        self.assertEqual(list(prose(text)), [(5, "after")])
+
+    def test_a_backtick_run_with_a_backtick_after_it_opens_no_fence(self):
+        # CommonMark: a backtick fence's info string holds no backtick
+        self.assertEqual(list(prose("``` a ` b\nnext\n")),
+                         [(1, "``` a ` b"), (2, "next")])
+
+    def test_an_unclosed_fence_runs_to_the_end(self):
+        self.assertEqual(list(prose("one\n```\ntwo\n")), [(1, "one")])
+
+    def test_four_spaces_of_indent_open_no_fence(self):
+        self.assertEqual(list(prose("    ```\nnext\n")), [(1, "    ```"), (2, "next")])
+
+
+class MarkdownPatterns(unittest.TestCase):
+    def test_code_span_takes_matching_backtick_runs(self):
+        self.assertEqual([m.group(2) for m in CODE_SPAN.finditer("a `x` b ``y ` z`` c")],
+                         ["x", "y ` z"])
+
+    def test_atx_heading_gives_its_level_and_text(self):
+        for line, hashes, text in (("## Green", "##", "Green"),
+                                   ("   ### Wait on CI ###", "###", "Wait on CI"),
+                                   ("##", "##", None)):
+            with self.subTest(line=line):
+                match = ATX_HEADING.fullmatch(line)
+                self.assertEqual((match.group(1), match.group(2)), (hashes, text))
+        for line in ("    ## code", "##no space", "####### seven", "> ## quoted"):
+            with self.subTest(line=line):
+                self.assertIsNone(ATX_HEADING.fullmatch(line))
+
+    def test_list_marker_starts_an_item(self):
+        item = re.compile(LIST_MARKER + "(.*)")
+        for line in ("- a", "* a", "+ a", "1. a", "12) a", "  - a"):
+            with self.subTest(line=line):
+                self.assertEqual(item.fullmatch(line).group(1), "a")
+        for line in ("-a", "a. b", "--- a"):
+            with self.subTest(line=line):
+                self.assertIsNone(item.fullmatch(line))
 
 
 class ModuleDocstring(unittest.TestCase):

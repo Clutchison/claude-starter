@@ -697,6 +697,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #170 (#175).
 - **Enforced:** full `docs/agents/writing-tickets.md` (the orchestrator, when it slices), `docs/agents/building-a-ticket.md` (the implementer) and `docs/agents/orchestrating.md` (the orchestrator), which replace the one implementing doc; `tests/test_agent_docs.py` pins each doc's `## ` sections, run by `80-starter-tests`. That each agent reads only its own: doc only.
 
+### A check caps what agents must read: 2,500 Starter-owned words, 7,000 in all, 200 lines per `CLAUDE.md`
+- **Why:** Instruction-following drops as instructions pile up (IFScale: the best frontier models reached 68% at 500 instructions), reasoning accuracy drops with input length far below the context limit (Levy 2024: from 0.92 to 0.68 by 3,000 tokens), and Claude Code's memory docs say a longer `CLAUDE.md` reduces adherence and set a target of under 200 lines per file (`docs/research/process-patterns-evidence.md`, section 1). Spec #170 cut the implementer's Starter-owned read from 2,919 words to 2,430; without a cap, each lesson added grows it back.
+- **Origin:** claude-starter spec #170 (#182).
+- **Enforced:** code `check.d/27-read-cap` (what it counts, the settings in the owned `.claude/checks/read-cap.json`, and its known limits: its docstring), tested in `scripts/tests/test_read_cap.py`, `scripts/tests/test_check.py` (`GreenStamp`, the user layer's file in the stamp) and `tests/test_read_cap_builds.py`.
+
 ### Each retro proposes retiring doc-only lessons in the sections it touches; the user decides
 - **Why:** Lessons were added and never retired: `LESSONS.md` grew from 38 lessons to 174 in 13 days with no pruning step, while instruction-following drops as instructions pile up. The research's first recommendation is to stop adding rules without retiring any (`docs/research/process-patterns-evidence.md`, rows 35 and 37, recommendation 1).
 - **Origin:** claude-starter spec #170 (#178).

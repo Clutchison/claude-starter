@@ -7,7 +7,9 @@
 # --git-path starter-check-green). The tree comes from the index git hands this hook
 # (GIT_INDEX_FILE: a partial or `--only` commit's own index), never .git/index, so an
 # edit, a newly staged file or a partly staged commit gives another tree id and runs
-# the check.
+# the check. The stamp also holds, under the tree id, the files outside the checkout
+# that steps declare they read, with their blob ids (`scripts/check --outside-key`), so
+# an edit to one of them runs the check too.
 #
 # Otherwise scripts/check works out a docs-only run for itself (its comment says when).
 # Its union of committed, staged, unstaged and untracked paths covers this commit: every
@@ -17,8 +19,10 @@
 # can be larger (an unstaged code edit outside the commit), which only forces the full
 # run; the steps read the disk anyway.
 stamp=$(git rev-parse --git-path starter-check-green) || exit 1
-if [ -f "$stamp" ] && tree=$(git write-tree 2>/dev/null) && [ "$tree" = "$(cat "$stamp")" ]; then
+check="$(git rev-parse --show-toplevel)/scripts/check"
+if [ -f "$stamp" ] && tree=$(git write-tree 2>/dev/null) && key=$("$check" --outside-key) &&
+	[ "$(printf '%s\n%s' "$tree" "$key")" = "$(cat "$stamp")" ]; then
 	echo "pre-commit: scripts/check passed on this exact tree; skipping"
 	exit 0
 fi
-exec "$(git rev-parse --show-toplevel)/scripts/check"
+exec "$check"

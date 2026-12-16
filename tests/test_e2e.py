@@ -15,7 +15,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from starter_build import STARTER, new_project, run_starter_ok  # noqa: E402  (the shared build)
+from starter_build import (STARTER, new_project, project_env,  # noqa: E402  (the shared build)
+                           run_starter_ok)
 sys.path.insert(0, str(STARTER.parent.parent / "template/code/.claude/hooks"))
 import actions_yaml  # noqa: E402  (the hooks' reader of workflow YAML)
 BEGIN = "<!-- starter:begin -->"  # the CLAUDE.md managed block's opening marker
@@ -75,7 +76,8 @@ class EndToEnd(unittest.TestCase):
 
     def test_full_process_project_passes_its_own_check(self):
         proj = self.new("--process", "full", "--tracker", "github")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        (self.tmp / "home").mkdir()
+        env = project_env(self.tmp / "home")  # #182: 27-read-cap reads ~/.claude
         # Whole-spec review of #88, 1: /new-project step 3 runs the fresh build's
         # check before anything is tracked
         r = subprocess.run(["scripts/check"], cwd=proj, capture_output=True, text=True,
@@ -110,6 +112,10 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn(".claude/checks/doc-pointers.json", manifest["managed"])
         self.assertIn("==> 26-doc-pointers", r.stdout)
         self.assertIn("==> 24-action-refs", r.stdout)  # #78
+        # #182: the read cap runs, and a fresh full-process build is under it
+        self.assertIn("==> 27-read-cap", r.stdout)
+        self.assertIn("Starter-owned total", r.stdout)
+        self.assertNotIn("~/.claude/CLAUDE.md", r.stdout)  # HOME is the empty temp folder
         # #84: 16-python-style runs, with its owned settings seeded (#118: empty)
         self.assertIn("==> 16-python-style", r.stdout)
         settings = json.loads((proj / ".claude/checks/python-style.json").read_text())

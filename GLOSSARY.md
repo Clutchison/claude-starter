@@ -50,6 +50,10 @@ _Avoid_: archived lesson, deprecated lesson
 A doc, or one section of a doc, that an agent's brief tells it to read in full before it starts; together with the `CLAUDE.md` files loaded at startup, the text the read cap counts.
 _Avoid_: mandatory reading, context docs
 
+**Starter-owned read**:
+The brief plus each **Required read** it lists that the **Starter** installs, so a project can't trim it: every one but the project's own `CODING_STANDARDS.md` and `CLAUDE.md` files. `27-read-cap` caps these words apart from the total.
+_Avoid_: core reading, base docs
+
 **Local mod**:
 A deliberate change a project makes to a **Vendored skill**, which must survive upstream updates.
 _Avoid_: forked skill, customisation
@@ -65,7 +69,7 @@ _Avoid_: doc reference, doc link, cross-reference
 ## Work
 
 **Green stamp**:
-The tree id of the tracked tree a passing full `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one); the pre-commit hook skips the check for a commit of exactly that tree. Its design and the options rejected: ADR 0007.
+The tree id of the tracked tree a passing full `scripts/check` ran on, with no untracked, not-ignored file present, kept per worktree in `starter-check-green` under the git dir (beside it, `starter-check-run` holds the token of the latest run that could write one), with, under it, the blob id of each file outside the checkout a step declares it reads (`# reads: outside <path>`); the pre-commit hook skips the check for a commit of exactly that tree while those files are unchanged. Its design and the options rejected: ADR 0007 (the tree) and ADR 0008 (the outside files).
 _Avoid_: check cache, green marker, pass marker
 
 **Docs-only run**:

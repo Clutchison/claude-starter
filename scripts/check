@@ -32,6 +32,43 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$root" || exit 1
 
+# header <path>: the lines of a step's leading comment block: after its #! line, up to
+# the first line not starting with #. Both `# reads:` forms are read from it: `# reads:
+# docs` (reads_docs, below) and `# reads: outside <path>` (outside_key).
+header() {
+	awk 'NR == 1 { next } !/^#/ { exit } { print }' "$1"
+}
+
+# outside_key: the files outside the checkout that steps read, each declared in a
+# step's header by a line `# reads: outside <path>`; printed one per line, sorted by
+# path, as `<blob id> <path>`, the id `missing` when git can't hash it (no such file, a
+# folder). A leading `~/` means $HOME only while HOME is an absolute path; otherwise
+# (unset, empty, relative) the path stays as written and is `missing`, and a step
+# reading `~/` reads no file either (27-read-cap's user_layer), so the key hashes
+# exactly the file a step reads. The green stamp holds the key under the tree id, so an
+# edit to one of those files runs the check again. `scripts/check --outside-key`
+# prints it and exits, for the pre-commit hook.
+outside_key() {
+	for step in scripts/check.d/* scripts/check.d/ci/*; do
+		[ -f "$step" ] || continue
+		header "$step" | sed -n 's/^# reads: outside //p'
+	done | LC_ALL=C sort -u | while IFS= read -r path; do
+		case $path in
+		\~/*) case ${HOME:-} in /*) path=$HOME/${path#\~/} ;; *)
+			printf 'missing %s\n' "$path"
+			continue
+			;;
+		esac ;;
+		esac
+		id=$(git hash-object -- "$path" 2>/dev/null) || id=missing
+		printf '%s %s\n' "$id" "$path"
+	done
+}
+if [ "${1:-}" = --outside-key ]; then
+	outside_key
+	exit
+fi
+
 # tree_id: print the tracked tree as it stands in the working tree; fail when an
 # untracked, not-ignored file exists, an entry is assume-unchanged or skip-worktree, or
 # the index holds a gitlink (a submodule). `git ls-files -v -z` and `-s -z` are read
@@ -55,9 +92,11 @@ tree_id() (
 # The green stamp: a pass writes the tree id of the tracked files as they stand in the
 # working tree (the real index, plus every unstaged edit and deletion, computed as
 # `git add -u` into a copy of the index in a fresh mktemp -d folder, so the real index
-# is never touched) to $(git rev-parse --git-path starter-check-green), one per
-# worktree. The pre-commit hook skips the check for a commit of exactly that tree, so
-# a newly staged file, an edit or a partly staged commit runs it.
+# is never touched), and under it the outside_key lines (the files outside the checkout
+# that steps declare they read), to $(git rev-parse --git-path starter-check-green), one
+# per worktree. The pre-commit hook skips the check for a commit of exactly that tree
+# while those files are unchanged, so a newly staged file, an edit, a partly staged
+# commit or an edit to a declared outside file runs it.
 #
 # No stamp is written while any untracked, not-ignored file exists: steps read the
 # disk (test discovery, imports, `git grep --untracked`, overlay tools), so a pass can
@@ -67,7 +106,8 @@ tree_id() (
 # the steps ran, after a docs-only run (it ran only some steps), outside a git repo, or
 # when a later run has started in this worktree:
 # each run writes its token to $(git rev-parse --git-path starter-check-run), beside
-# the stamp, and a pass stamps only while that token is still its own. Every run
+# the stamp, and a pass stamps only while that token is still its own and the
+# outside_key is the one the run started with. Every run
 # removes the stamp at its start, and a failed run again at its end (or empties it,
 # when it cannot be removed). Writing the token
 # or the stamp is best-effort: when it fails there is no stamp, and the check's result
@@ -90,6 +130,7 @@ if [ -n "$stamp" ]; then
 	run_file=$(git rev-parse --git-path starter-check-run) &&
 		{ printf '%s\n' "$run_token" >"$run_file"; } 2>/dev/null &&
 		tree_before=$(tree_id 2>/dev/null) || tree_before=""
+	key_before=$(outside_key)
 fi
 
 # The docs-only run: docs_only succeeds only when CI is unset and every path that
@@ -139,10 +180,9 @@ docs_only() (
 	rm -rf "$tmp"
 	exit $rc
 )
-# reads_docs <path>: the step's leading comment block holds the line `# reads: docs`.
+# reads_docs <path>: the step's header holds the line `# reads: docs`.
 reads_docs() {
-	awk 'NR == 1 { next } !/^#/ { exit } $0 == "# reads: docs" { found = 1; exit }
-		END { exit !found }' "$1"
+	header "$1" | grep -qxF -- '# reads: docs'
 }
 docs=""
 docs_only && docs=1
@@ -202,7 +242,8 @@ if [ -n "$docs" ]; then
 	exit 0
 fi
 if [ -n "$tree_before" ] && [ "$(tree_id 2>/dev/null)" = "$tree_before" ] &&
-	[ "$(cat "$run_file" 2>/dev/null)" = "$run_token" ]; then
-	{ printf '%s\n' "$tree_before" >"$stamp"; } 2>/dev/null || drop_stamp
+	[ "$(cat "$run_file" 2>/dev/null)" = "$run_token" ] &&
+	[ "$(outside_key)" = "$key_before" ]; then
+	{ printf '%s\n%s\n' "$tree_before" "$key_before" >"$stamp"; } 2>/dev/null || drop_stamp
 fi
 echo "check passed"

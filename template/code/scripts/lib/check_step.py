@@ -20,7 +20,10 @@ The helpers, each documented where it is defined:
   python_file, managed (the Starter manifest's managed list),
   added_lines (the lines added since a ref);
 - reading: read_text, read_json_object, numbered_lines (a text's lines
-  numbered as git numbers them);
+  numbered as git numbers them), prose (those lines outside fenced code
+  blocks), the compiled Markdown patterns QUOTED (a line's blockquote
+  markers), CODE_SPAN and ATX_HEADING, and LIST_MARKER, a pattern string
+  for a step to start its own regex with;
 - settings: read_settings (returning Settings), fail_settings, json_kind,
   fits, allowed, squeeze.
 
@@ -36,6 +39,20 @@ SETTINGS = os.path.join(".claude", "checks")
 MANIFEST = ".claude/starter.json"
 # A first line that runs python: `#!/usr/bin/env python3`, `#!/usr/bin/python`.
 PYTHON_SHEBANG = re.compile(rb"#!.*\bpython")
+# A blockquote's markers, left off a line before a fence is looked for.
+QUOTED = re.compile(r"(?: {0,3}> ?)+")
+# A fence's opening (CommonMark): 3+ backticks (none after them on the line)
+# or 3+ tildes, indented 0-3 spaces.
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})")
+# Markdown a step reads by line. An inline code span: group 2 is its text,
+# between runs of the same number of backticks.
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# An ATX heading line, whole: group 1 its #s (the level is their count), group
+# 2 its text (None for a bare `##`), a closing run of #s left out.
+ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
+# A list item's marker (`- `, `* `, `+ `, `1. `, `1) `), at any indent: a
+# pattern to start a step's own regex with, the item's text after it.
+LIST_MARKER = r"\s*(?:[-*+]|\d{1,9}[.)])\s+"
 
 
 def git_top():
@@ -310,6 +327,25 @@ def numbered_lines(text):
         lines.pop()
     for number, line in enumerate(lines, 1):
         yield number, line[:-1] if line.endswith("\r") else line
+
+
+def prose(text):
+    """Each (line number, line) of text outside fenced code blocks, a fence in
+    a blockquote included (`> ```js`), numbered as numbered_lines numbers
+    them. A fence closes with the same character as its opening, at least as
+    many; an unclosed fence runs to the end of the text."""
+    fence = None
+    for number, line in numbered_lines(text):
+        bare = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):
+                fence = None
+            continue
+        opened = FENCE_OPEN.match(bare)
+        if opened:
+            fence = opened.group(1)
+            continue
+        yield number, line
 
 
 def squeeze(text):

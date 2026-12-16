@@ -1,0 +1,15 @@
+# Why: Upstream installs a Husky pre-commit hook running its own lint, typecheck and tests, which takes over core.hooksPath; in a Starter project the pre-commit hook runs scripts/check, the one definition of green. Where scripts/check exists, a pointer to Green stops the skill before it installs anything.
+# Origin: spec #170 (claude-starter#174): docs no longer claim to override skills, so each disagreement is settled in the skill.
+
+diff --git a/.agents/skills/setup-pre-commit/SKILL.md b/.agents/skills/setup-pre-commit/SKILL.md
+--- a/.agents/skills/setup-pre-commit/SKILL.md
++++ b/.agents/skills/setup-pre-commit/SKILL.md
+@@ -14,6 +14,8 @@ description: Set up Husky pre-commit hooks with lint-staged (Prettier), type che
+ 
+ ## Steps
+ 
++Where the project has `scripts/check`, stop before step 1: its pre-commit hook already runs that check, and a new commit-time check goes in as **Green** in `docs/agents/git-workflow.md` says.
++
+ ### 1. Detect package manager
+ 
+ Check for `package-lock.json` (npm), `pnpm-lock.yaml` (pnpm), `yarn.lock` (yarn), `bun.lockb` (bun). Use whichever is present. Default to npm if unclear.

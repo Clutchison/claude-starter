@@ -5,7 +5,9 @@ A test class mixes in CheckDCase before unittest.TestCase and sets `step`, the
 step's file name in scripts/check.d beside this folder. Each test gets a fresh
 git repo as `self.root`, on branch main with a committer set; `write` puts a
 file in it and `run_step(*args)` runs the step there with those arguments, as a
-subprocess started the way this OS can (gitsandbox.command).
+subprocess started the way this OS can (gitsandbox.command); its `step=`
+runs another step on the same repo, and its `env=` sets variables (None drops
+one).
 assertFails, assertPasses and assertBroken run the step (with `args`, none by
 default) and check its exit (1, 0 and 2); a class may define its own instead.
 Tests of scripts/lib helpers that read git use the same repo, leaving `step`
@@ -61,10 +63,16 @@ class CheckDCase:
             self.git("add", rel)
         return file
 
-    def run_step(self, *args, cwd=None, env=None):
-        return subprocess.run(command([STEPS / self.step, *args]), cwd=cwd or self.root,
-                              capture_output=True, text=True, encoding="utf-8",
-                              env=None if env is None else {**os.environ, **env})
+    def run_step(self, *args, cwd=None, env=None, step=None):
+        """Run the class's step (or `step`, another step's file name in
+        scripts/check.d) with args, in self.root unless cwd is given, with
+        `env` set over this process's environment, a variable it sets to None
+        left out."""
+        if env is not None:
+            env = {k: v for k, v in {**os.environ, **env}.items() if v is not None}
+        return subprocess.run(command([STEPS / (step or self.step), *args]),
+                              cwd=cwd or self.root,
+                              capture_output=True, text=True, encoding="utf-8", env=env)
 
     def assertFails(self, *where, args=()):
         """The step fails, naming each of `where` (path:line:, say)."""

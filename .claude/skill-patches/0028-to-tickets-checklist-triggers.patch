@@ -1,0 +1,11 @@
+# Why: The conditional checklists under Writing tickets bind only a ticket that matches a checklist's trigger, and their items go into that ticket as criteria. A pointer placed before the criteria are written makes /to-tickets apply them without restating the triggers.
+# Origin: spec #170 (claude-starter#177): research recommendation 6, conditional ticket rules made conditional.
+
+diff --git a/.agents/skills/to-tickets/SKILL.md b/.agents/skills/to-tickets/SKILL.md
+--- a/.agents/skills/to-tickets/SKILL.md
++++ b/.agents/skills/to-tickets/SKILL.md
+@@ -59,2 +59,4 @@
+ 
++Before you write each ticket's acceptance criteria, check the ticket against the trigger that opens each conditional checklist under **Writing tickets** in `docs/agents/writing-tickets.md`, and give the ticket each matching checklist's items as criteria, as that section says. In a project without that doc, skip this.
++
+ Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock-skills` configured; the tickets are the same either way, only the shape of the blocking edges changes:

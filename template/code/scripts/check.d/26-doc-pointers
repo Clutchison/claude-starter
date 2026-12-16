@@ -147,8 +147,9 @@ from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (allowed, fail_settings, git_top, managed,  # noqa: E402
-                        numbered_lines, read_json_object, read_settings,
+from check_step import (ATX_HEADING, CODE_SPAN, LIST_MARKER, QUOTED,  # noqa: E402
+                        allowed, fail_settings, git_top, managed,
+                        prose, read_json_object, read_settings,
                         read_text, squeeze, tracked)
 
 STEP = "doc-pointers"
@@ -164,10 +165,6 @@ COMMON_WORKSPACES = ["web/", "api/", "packages/", "apps/"]
 OWN_FILES = ["scripts/check.d/26-doc-pointers", "scripts/tests/test_doc_pointers.py",
              f".claude/checks/{STEP}.json"]
 
-# A blockquote's markers, left off a line before a fence is looked for.
-QUOTED = re.compile(r"(?: {0,3}> ?)+")
-FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})")
-SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 GLOB = re.compile(r"[*?\[]")
 NOT_A_PATH = re.compile(r"[*?\[\]{}<>…]")
 LINE_SUFFIX = re.compile(r"(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$")
@@ -195,11 +192,10 @@ WORKSPACE_GLOB = re.compile(r"[*?\[{]")
 BOLD = r"\*\*(?!\s)((?:(?!\*\*).)+?)(?<!\s)\*\*"
 # A pointer: `**X** in `doc``, X's backticks kept as written.
 POINTER = re.compile(rf"(?<!\*){BOLD} in `([^`]+)`")
-HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
 WHOLLY_BOLD = re.compile(BOLD)
 # A bold run opening a line, after any list marker: a lead when the line opens
 # a list item or a paragraph.
-LIST_ITEM = re.compile(rf"\s*(?:[-*+]|\d{{1,9}}[.)])\s+{BOLD}")
+LIST_ITEM = re.compile(LIST_MARKER + BOLD)
 OPENS_BOLD = re.compile(rf"\s*{BOLD}")
 TICKS = re.compile(r"`+")
 # A GLOSSARY.md `_Avoid_:` line: its terms and `except` literals are words to keep
@@ -216,30 +212,13 @@ DIGITS_AND_HYPHENS = re.compile(r"[0-9-]+")
 QUOTES = ("'", '"', "`")
 
 
-def prose(text):
-    """Each (line number, line) of text outside fenced code blocks, a fence in
-    a blockquote included."""
-    fence = None
-    for number, line in numbered_lines(text):
-        bare = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
-        if fence:
-            if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):
-                fence = None
-            continue
-        opened = FENCE_OPEN.match(bare)
-        if opened:
-            fence = opened.group(1)
-            continue
-        yield number, line
-
-
 def spans(text):
     """Each (line number, inline code span) in text, fenced blocks and
     `_Avoid_:` lines left out."""
     for number, line in prose(text):
         if AVOID.match(line):
             continue
-        for match in SPAN.finditer(line):
+        for match in CODE_SPAN.finditer(line):
             span = match.group(2)
             if len(span) > 2 and span[0] == span[-1] == " " and span.strip():
                 span = span[1:-1]
@@ -402,9 +381,9 @@ def targets(text):
             opens = True
         after = number
         line = QUOTED.sub("", line, count=1) if QUOTED.match(line) else line
-        heading = HEADING.fullmatch(line)
+        heading = ATX_HEADING.fullmatch(line)
         if heading:
-            title = (heading.group(1) or "").strip()
+            title = (heading.group(2) or "").strip()
             bold = WHOLLY_BOLD.fullmatch(title)
             headings.add(squeeze(bold.group(1) if bold else title))
             opens = True

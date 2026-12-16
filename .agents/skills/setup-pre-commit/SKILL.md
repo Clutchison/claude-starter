@@ -14,6 +14,8 @@ description: Set up Husky pre-commit hooks with lint-staged (Prettier), type che
 
 ## Steps
 
+Where the project has `scripts/check`, stop before step 1: its pre-commit hook already runs that check, and a new commit-time check goes in as **Green** in `docs/agents/git-workflow.md` says.
+
 ### 1. Detect package manager
 
 Check for `package-lock.json` (npm), `pnpm-lock.yaml` (pnpm), `yarn.lock` (yarn), `bun.lockb` (bun). Use whichever is present. Default to npm if unclear.

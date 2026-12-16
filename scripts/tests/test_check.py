@@ -253,6 +253,95 @@ class GreenStamp(HookRepo):
         self.passes()
         self.assertSkipped(self.commit_with_hook("-a"))
 
+    def outside_step(self):
+        """A step declaring it reads ~/notes.md (HOME is the sandbox's root), and
+        that file, both in place; the step's file is staged."""
+        add_step(self.sb.repo, "20-outside", "# reads: outside ~/notes.md\nexit 0")
+        (self.sb.root / "notes.md").write_text("one\n")
+        self.sb.git("add", "-A")
+
+    def test_an_unchanged_declared_outside_file_still_skips(self):
+        self.outside_step()
+        self.passes()
+        self.assertSkipped(self.commit_with_hook())
+
+    def test_an_edit_to_a_declared_outside_file_runs_the_check(self):
+        # #182: 27-read-cap reads ~/.claude/CLAUDE.md, which no tree id holds
+        self.outside_step()
+        self.passes()
+        (self.sb.root / "notes.md").write_text("two\n")
+        self.assertChecked(self.commit_with_hook())
+
+    def test_a_declared_outside_file_made_after_the_pass_runs_the_check(self):
+        self.outside_step()
+        (self.sb.root / "notes.md").unlink()
+        self.passes()
+        (self.sb.root / "notes.md").write_text("new\n")
+        self.assertChecked(self.commit_with_hook())
+
+    def test_outside_key_prints_each_declared_file_with_its_blob_id(self):
+        self.outside_step()
+        add_step(self.sb.repo, "30-twice", "# reads: outside ~/notes.md\n"
+                 "# reads: outside ~/gone.md\nexit 0")
+        out = self.sb.run([self.sb.repo / "scripts/check", "--outside-key"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        home = self.sb.root
+        # git's blob id of "one\n", from `printf 'one\n' | git hash-object --stdin`
+        self.assertEqual(out.stdout, f"missing {home}/gone.md\n"
+                         f"5626abf0f72e58d7a153368ba57db4c673c0e171 {home}/notes.md\n")
+
+    def test_outside_key_reads_tilde_only_under_an_absolute_home(self):
+        # 27-read-cap resolves `~` the same way, so the key hashes the file it reads
+        self.outside_step()
+        (self.sb.repo / "rel").mkdir()
+        (self.sb.repo / "rel/notes.md").write_text("one\n")  # HOME=rel would find this
+        env = {k: v for k, v in self.sb.env.items() if k != "HOME"}
+        for home in (None, "", "rel"):
+            with self.subTest(home=home):
+                out = subprocess.run(command([self.sb.repo / "scripts/check", "--outside-key"]),
+                                     cwd=self.sb.repo, capture_output=True, text=True,
+                                     env=env if home is None else {**env, "HOME": home})
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(out.stdout, "missing ~/notes.md\n")
+
+    def test_outside_key_trims_trailing_whitespace_from_a_declared_path(self):
+        # a trailing space kept would hash a file that isn't there: a constant `missing`
+        self.outside_step()
+        add_step(self.sb.repo, "20-outside", "# reads: outside ~/notes.md \t\nexit 0")
+        out = self.sb.run([self.sb.repo / "scripts/check", "--outside-key"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "5626abf0f72e58d7a153368ba57db4c673c0e171"
+                         f" {self.sb.root}/notes.md\n")
+
+    def test_27_read_caps_own_header_declares_the_user_layers_claude_md(self):
+        # the real step's file, read through scripts/check's header: a malformed
+        # declaration (a typo, a line before it that isn't a comment) drops this line
+        shutil.copy2(CHECK.parent / "check.d/27-read-cap",
+                     self.sb.repo / "scripts/check.d/27-read-cap")
+        out = self.sb.run([self.sb.repo / "scripts/check", "--outside-key"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, f"missing {self.sb.root}/.claude/CLAUDE.md\n")
+
+    def test_outside_key_reads_only_the_steps_that_will_run(self):
+        # a skipped step, a file that isn't executable and a CI-only step without CI
+        # read nothing, so an edit to their files must not rerun the check
+        manifest = self.sb.repo / ".claude/starter.json"
+        manifest.parent.mkdir(exist_ok=True)
+        old = json.loads(manifest.read_text()) if manifest.exists() else {}
+        manifest.write_text(json.dumps({**old, "skip_checks": ["20-skipped", "ci/23-skipped"]}))
+        add_step(self.sb.repo, "20-skipped", "# reads: outside ~/a.md\nexit 0")
+        add_step(self.sb.repo, "21-plain", "# reads: outside ~/b.md\nexit 0")
+        (self.sb.repo / "scripts/check.d/21-plain").chmod(0o644)
+        add_step(self.sb.repo, "ci/22-ci", "# reads: outside ~/c.md\nexit 0")
+        add_step(self.sb.repo, "ci/23-skipped", "# reads: outside ~/d.md\nexit 0")
+        home = self.sb.root
+        for ci, want in (("", ""), ("1", f"missing {home}/c.md\n")):
+            with self.subTest(CI=ci):
+                out = self.sb.run([self.sb.repo / "scripts/check", "--outside-key"],
+                                  env={"CI": ci})
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(out.stdout, want)
+
     def test_an_ignored_file_does_not_block_the_stamp(self):
         self.write(".gitignore", "__pycache__/\n.claude/worktrees/\n*.log\n")
         self.sb.git("add", "-A")

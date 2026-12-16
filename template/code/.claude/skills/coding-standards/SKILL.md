@@ -95,10 +95,6 @@ _Judgement._ A timing setting tests shorten has a floor, and the code exits 2 na
 
 _Judgement._ Why: when many tests pin the whole list, each ticket that adds an entry must loosen tests it doesn't own; with one exact test, adding an entry is one edit there. Origin: Clutchison/bean-gpt#84.
 
-### An end-to-end test across a restart waits until the saved state the restart reads can be seen before stopping the app, and polls for a state before reading it
-
-_Judgement._ Wait on the saved state itself (the file, the row), never on a sleep or on what the screen shows. Why: the app saves in the background, so a test that stops it early, or reads once, races the app's own saves and fails at random. Origin: Clutchison/bean-gpt#84.
-
 ## Outside services
 
 ### A write whose answer was lost is maybe made: look before saying it failed, and before writing it again

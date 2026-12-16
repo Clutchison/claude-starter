@@ -35,17 +35,27 @@ Done when both subagents have returned.
 
 ### 3. Merge into one table
 
-Merge the two lists. Where both halves found the same thing (the retro's _Coding standards_ category overlaps the harvest), keep one row, list both sources, and keep the more specific landing and text. Order rows most consequential first and number them.
+Merge the two lists. Where both halves found the same thing (the retro's _Coding standards_ category overlaps the harvest), keep one row, list both sources, and keep the more specific landing and text. Order rows most consequential first and number them. Each row's kind is _add_, _merge_ or _retire_: the halves' rows are _add_; step 4 adds the _merge_ and _retire_ rows.
 
-| # | Finding | Source | Landing | Proposed text or check |
-|---|---------|--------|---------|------------------------|
+| # | Kind | Finding | Source | Landing | Proposed text or check |
+|---|------|---------|--------|---------|------------------------|
 
 Done when every row from both subagents is in the table, merged or as its own row.
 
-### 4. Hand over to `/to-spec`
+### 4. Weigh retiring the rules beside them
+
+A retro weighs retiring rules as well as adding them. For each doc section a row's proposed text would change, list the doc-only lessons whose rule lives in that section. A lesson is doc-only when its **Enforced** line says "doc only" (in any case) and names no code enforcement: no check step, hook, script, test or ruleset. When "doc only" qualifies one clause of a line that also names code enforcement ("Permission itself: doc only."), only that clause's rule is doc-only: list it under the lesson's title, and a proposal may retire that rule from its doc, dropping the clause from the Enforced line, but never the lesson, whose code enforcement stays on record. Its rule lives in the doc and section its Enforced line names; when the line names no doc or no section, find the rule by searching the docs for its wording (`git grep`). The lessons are in `LESSONS.md` at the root of the starter repo: read it there when this project is the starter (`starter_repo` in `.claude/starter.json` names this repo), and otherwise with `gh api repos/<starter_repo>/contents/LESSONS.md -H 'Accept: application/vnd.github.raw'`. When `starter_repo` is absent, tell the user, and list each touched section with "lessons not read: no `starter_repo`" instead.
+
+Under each section, give each lesson its `### ` title and a proposal with its reason: _keep_, _merge_ (naming the rule it merges into) or _retire_. Add each _merge_ and _retire_ to the table as its own row, with the lesson's title, its doc and its heading. There is no quota: a section may keep every lesson.
+
+In another project, a _merge_ or _retire_ row lands as a starter lesson marked as a retirement: its `lesson` issue's title starts with "Retire:" and its body names the lesson's title, the rule's doc and heading, and the reason. The project edits nothing for it. When `starter_repo` is absent, tell the user and print each such issue's title and body instead.
+
+Done when every section a row changes is listed, each with its doc-only lessons (or "none") and a proposal and reason for each.
+
+### 5. Hand over to `/to-spec`
 
 Below the table, write:
 
-> Strike any rows you don't want (by number), then run `/to-spec`. When writing the spec: leave out struck rows and rows landing as _drop_; put "Source: `/retro-for-spec`" under Further Notes; make the starter lessons one ticket that files each on the starter repo as step 5 of the `retro` skill says.
+> Strike any rows you don't want (by number), then run `/to-spec`. When writing the spec: leave out struck rows and rows landing as _drop_; put "Source: `/retro-for-spec`" under Further Notes; make the starter lessons one ticket that files each on the starter repo as step 5 of the `retro` skill says, each retirement marked as step 4 says. In the starter itself, an accepted retirement lands as **Retro** in `docs/agents/orchestrating.md` says.
 
 When the user strikes rows, mark each struck row _dropped_ in a reply, so `/to-spec` reads the final set from the conversation.

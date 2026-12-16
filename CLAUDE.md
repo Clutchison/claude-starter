@@ -35,32 +35,15 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 ## Layout
 
 ```
-user/                      user layer; installed by symlink into ~/.claude (see user/README.md)
-  CLAUDE.md                  -> ~/.claude/CLAUDE.md
-  skills/new-project/        -> ~/.claude/skills/new-project
-  hooks/usage-gate           -> ~/.claude/hooks/usage-gate (each file linked, never the folder); the usage gate as a PreToolUse hook on the subagent tool (thresholds in its docstring); the user registers it in settings.json (user/README.md)
-template/                  what projects are built from, one dir per layer
-  core/                      every project
-  code/                      code projects (light process)
-  full/                      full process, on top of code (scripts/squash-ticket, scripts/spec-log, scripts/ci-run)
-  overlays/python/           stack overlays, on top of code
-  overlays/typescript/
-bin/starter                the one tool that builds and updates projects (new | update | upgrade); update --check reports drift
-scripts/removed-tests      the test titles a branch removed, for hand-backs and review (managed; scanners in scripts/lib/)
-scripts/check              the managed green check; this repo's own steps are scripts/check.d/80-99:
-  80-starter-tests           tests/ (bin/starter, the end-to-end build, update-skills, the user layer, this repo's own steps)
-  81-layer-tests             every layer's tests under template/
-  82-json-parses             every JSON file under template/ and user/
-  83-self-hosted-in-sync     bin/starter update --check: root copies match template/
-  84-shellcheck-sources      shellcheck on template/ and user/ (15-shellcheck covers the root copies)
-  85-script-idioms           Python under template/ and bin/: managed steps read and number lines through check_step, git paths with -z, test modules build repos through the shared bases, workflow.config( only in hooks, patch text only through added_lines, every gh call with a timeout
-scripts/lib/               shared Python for the check steps and scripts: check_step.py, ts_scan.py, pytest_scan.py (managed; from template/code/scripts/lib/)
-.claude/hooks/actions_yaml.py  workflows read by line for the steps that read them (22-workflow-permissions, 24-action-refs, overlay 51 and 53): each step's or job's own pinned `uses:`, the lines outside block scalars (managed; from template/code/.claude/hooks/)
-.claude/checks/            this repo's own check settings (doc-pointers.json: its prefixes, and `template/` left out of its heading rule; python-style.json: the folders 16-python-style lints; script-idioms.json: 85's allow list)
-tests/                     tests for bin/starter, the end-to-end build, update-skills, the user layer (the usage-gate hook and user/install) and this repo's own check steps (83-self-hosted-in-sync in a docs-only run, 85)
-docs/agents/layer-contract.md  the rules bin/starter implements: layer dirs, check steps, .claude/starter.json (owned; the other files in docs/agents/ are installed from template/, managed)
-LESSONS.md                 every lesson: rule, why, origin, where enforced
-CODING_STANDARDS.md        this repo's judgement calls the Standards reviewer enforces (owned; built from the coding-standards skill's skeleton)
+user/                      user layer; user/install symlinks CLAUDE.md, each skill and each hook file into ~/.claude (hooks/ never as a folder: it holds the user's own hooks too); the user registers hooks/usage-gate in settings.json (user/README.md)
+template/                  what projects are built from, one dir per layer: core, code, full, overlays/<stack> (how they stack: docs/agents/layer-contract.md)
+bin/starter                builds and updates projects; `update --check` reports drift
+scripts/check.d/80-99      this repo's own check steps (the ranges: docs/agents/layer-contract.md). Each step's header says what it checks
+scripts/lib/               shared Python for the check steps and scripts (managed; from template/code/scripts/lib/)
+.claude/hooks/actions_yaml.py  lives under hooks/ but serves the check steps that read workflows (22, 24, overlay 51 and 53) (managed; from template/code/.claude/hooks/)
+.claude/checks/            this repo's settings for its check steps (16, 26, 85); doc-pointers.json leaves template/ out of its heading rule
+tests/                     this repo's own tests (bin/starter, the end-to-end build, update-skills, the usage-gate hook and user/install, steps 83 and 85); each layer's tests live under template/
+docs/agents/layer-contract.md  owned; the other files in docs/agents/ are managed, installed from template/
 ```
 
 ## Working here

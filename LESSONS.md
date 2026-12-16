@@ -1,6 +1,6 @@
 # Lessons
 
-Every rule the starter carries, why it exists, where it came from, and what enforces it. A lesson whose **Enforced** line says _doc only_ is a sentence an agent can skip; turning it into a check is always welcome.
+Every rule the starter carries, why it exists, where it came from, and what enforces it; a Retired entry records when and why its rule went instead. A lesson whose **Enforced** line says _doc only_ is a sentence an agent can skip; turning it into a check is always welcome.
 
 New lessons arrive as issues labelled `lesson` on this repo (filed by `/retro` in any starter project). To add one: land the rule in the right layer, then add an entry here in the same change.
 
@@ -588,11 +588,6 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of Clutchison/swantisserie#999 (claude-starter #104, #108).
 - **Enforced:** core skill patch 0019 (`code-review` step 3: flag an option only one caller uses, a judgement call). Doc only.
 
-### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
-- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
-- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
-- **Enforced:** full `docs/agents/implementing.md` › Building a ticket; `implementer-brief.md` step 6. Doc only.
-
 ### An implementer edits `CODING_STANDARDS.md` only to repoint what its change moved; any other change is flagged in the hand-back
 - **Why:** In bean-gpt spec #31 an implementer reworded a coding standard to fit its own design, and the reviewer then checked the code against the reworded rule. Standards drift toward whatever the last ticket built unless changes go through the filter in `/coding-standards`.
 - **Origin:** bean-gpt spec #31 retro, bean-gpt#40 (story 27) (claude-starter #70).
@@ -911,3 +906,13 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Commits in data/vault projects may skip the ask; code projects ask
 - **Origin:** obsidian `CLAUDE.md` (vault changes committed without asking).
 - **Enforced:** per project `CLAUDE.md` section; doc only.
+
+## Retired
+
+Each entry here is a **Retired lesson** (`GLOSSARY.md`).
+
+### A ticket that adds a module or a module's responsibility updates the `CLAUDE.md` Layout on its branch
+- **Why:** The Layout is how a fresh agent finds the owning module; nobody owned it, so over three tickets it missed new modules and new responsibilities until the spec review.
+- **Origin:** over-notes spec #21, spec review item 8 (claude-starter #23).
+- **Retired:** 2026-12-15
+- **Reason:** It cost a Layout edit on every ticket for no measured benefit: Anthropic's best practices list describing the file layout in `CLAUDE.md` under "What you can stop doing", and repository overviews did not help agents (`docs/research/process-patterns-evidence.md`, row 47 and recommendation 3). The narrower guidance replaces it: the seed `CLAUDE.md`'s **Layout** line names only what a name doesn't show (the module that owns a responsibility its name doesn't suggest, or why something lives where it does), and a project with nothing to say deletes the line (spec #170, claude-starter #173).

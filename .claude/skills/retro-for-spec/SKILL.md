@@ -29,6 +29,8 @@ Start two `general-purpose` subagents in one message (each needs Bash, `gh` and 
 - **Retro**: read `.claude/skills/retro/SKILL.md` and follow it through presenting candidates.
 - **Standards**: read `.claude/skills/coding-standards/SKILL.md` and follow its _Harvest_ branch through the table.
 
+When the caller gave a projected cost, put the whole of it on a line of its own in each subagent's prompt, `Projected cost: N%`: the two start together, so each carries the batch's total. The usage-gate hook's docstring (`~/.claude/hooks/usage-gate`) says how it reads the line.
+
 Give each this brief as well: _Report findings only. Edit no file and file no issue: the user approves everything later, in one spec. Return one row per finding: the finding, its source (your retro category or filter rung), its landing (standards rule, check, doc, glossary entry, ADR, starter lesson, or drop), the proposed text or check, and how consequential it is. Mark a finding that would help every project, not just this one, as a starter lesson._
 
 Done when both subagents have returned.

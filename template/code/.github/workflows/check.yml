@@ -3,9 +3,9 @@ name: check
 # The one definition of green, run on GitHub: scripts/setup then scripts/check, as
 # every fresh worktree and the pre-commit hook do, on every OS the project ships to.
 #
-# `os` reads `ci_os` from .claude/starter.json (default: ubuntu-latest alone);
-# `checks` runs the check once per OS in it; `check` passes only when every one of
-# them passed. `check` is the required status check in .github/ruleset.json:
+# `os` reads `ci_os` from .claude/starter.json with workflow.ci_os(), which says the
+# default; `checks` runs the check once per OS in it; `check` passes only when every
+# one of them passed. `check` is the required status check in .github/ruleset.json:
 # renaming it blocks every merge.
 #
 # workflow_dispatch lets squash-ticket's CI gate run on a ticket branch:
@@ -37,19 +37,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: .claude/starter.json
+          sparse-checkout: |
+            .claude/starter.json
+            .claude/hooks/workflow.py
           sparse-checkout-cone-mode: false
+      # workflow.ci_os() is the rule's one home; -I: no root module shadows the stdlib
       - id: read
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
-          oses = json.load(open(".claude/starter.json", encoding="utf-8")).get(
-              "ci_os", ["ubuntu-latest"])
-          if not (isinstance(oses, list) and oses
-                  and all(isinstance(o, str) and o for o in oses)):
-              sys.exit(f"ci_os in .claude/starter.json must be a non-empty list of "
-                       f"runner names, e.g. [\"ubuntu-latest\", \"windows-latest\"]; "
-                       f"got {oses!r}")
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, os.path.join(".claude", "hooks"))
+          import workflow
+          try:
+              with open(workflow.STARTER_JSON, encoding="utf-8") as f:
+                  text = f.read()
+          except FileNotFoundError:
+              text = None
+          try:
+              oses = workflow.ci_os(text)
+          except ValueError as why:
+              sys.exit(str(why))
           print("list=" + json.dumps(oses))
           PY
 

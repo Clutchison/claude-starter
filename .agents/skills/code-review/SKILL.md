@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along three axes: Standards (does the code follow this repo's documented coding standards, and does it reimplement something the codebase already has?), Spec (does the code match what the originating issue/spec asked for?) and Correctness (under what input or state does it break?). Runs the three reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along three axes: Standards (does the code follow this repo's documented coding standards, and does it reimplement something the codebase already has?), Spec (does the code match what the originating issue/spec asked for?) and Correctness (under what input or state does it break?). Runs the axes the caller names (all three by default) in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
 Three-axis review of the changes since a fixed point the user supplies:
@@ -9,7 +9,7 @@ Three-axis review of the changes since a fixed point the user supplies:
 - **Spec**: does the code faithfully implement the originating issue / spec?
 - **Correctness**: does the code actually work? Logic errors, unhandled edge cases, ignored errors, absent-value handling, races, resource leaks.
 
-All three axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+The axes run (all three, unless the caller names fewer) as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
 The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
 
@@ -65,9 +65,11 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn the three sub-agents in parallel
+### 4. Spawn the sub-agents in parallel
 
-Issue all three sub-agent calls together, in the foreground, and aggregate the reports they return.
+The caller may name the axes to run; with none named, run all three. It may name a model for an axis; an axis with no model named runs on the session's model. When the caller gives a projected cost, put the whole of it, as given, in every sub-agent's prompt on a line of its own: `Projected cost: N%`. The sub-agents start together, so the hook checks each against the same usage; a share would let the batch cross the gate. The usage gate's hook reads that line, where the user layer has one (`~/.claude/hooks/usage-gate`; its docstring says when); when it denies a sub-agent and the caller gave no cost, ask the caller for one and start the sub-agent again with that line. Add any further brief the caller gives for the reports, such as a label for each finding, to every prompt you start.
+
+Issue the calls for every axis you run together, in the foreground, each on its axis's model, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
 
@@ -90,7 +92,7 @@ If the spec is missing, skip the Spec sub-agent and note this in the final repor
 
 ### 5. Aggregate
 
-Present the three reports under `## Standards`, `## Spec` and `## Correctness` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the axes are deliberately separate (see _Why separate axes_).
+Present each report under its axis's heading, `## Standards`, `## Spec` or `## Correctness`, in that order, one heading per axis you ran, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the axes are deliberately separate (see _Why separate axes_).
 
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 

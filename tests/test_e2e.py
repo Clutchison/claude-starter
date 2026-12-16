@@ -295,15 +295,35 @@ class EveryOs(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def os_list(self, manifest_changes):
-        """Run check.yml's `os` job script against the project's manifest with
-        manifest_changes; return (exit code, the `list` it wrote to GITHUB_OUTPUT)."""
+    def sparse_paths(self):
+        """The paths the `os` job's checkout takes: its `sparse-checkout: |` lines."""
+        lines = job(self.workflow, "os").splitlines()
+        i = next(i for i, line in enumerate(lines) if line.strip() == "sparse-checkout: |")
+        indent = len(lines[i]) - len(lines[i].lstrip())
+        paths = []
+        for line in lines[i + 1:]:
+            if len(line) - len(line.lstrip()) <= indent:
+                break
+            paths.append(line.strip())
+        return paths
+
+    def os_list(self, manifest_changes, manifest=True):
+        """Run check.yml's `os` job script in a folder holding only what its sparse
+        checkout takes from the project, the manifest with manifest_changes (none when
+        manifest is false); return (exit code, the `list` it wrote to GITHUB_OUTPUT)."""
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        (work / ".claude").mkdir()
+        for path in self.sparse_paths():
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.proj / path, work / path)
         cfg = json.loads((self.proj / ".claude/starter.json").read_text())
         cfg.update(manifest_changes)
-        (work / ".claude/starter.json").write_text(json.dumps(cfg))
+        if manifest:
+            (work / ".claude/starter.json").write_text(json.dumps(cfg))
+        else:
+            (work / ".claude/starter.json").unlink()
+        # a root module named like the stdlib, as a checkout could hold, never runs
+        (work / "json.py").write_text("raise SystemExit('shadowed')\n")
         out = work / "github-output"
         out.touch()
         r = subprocess.run(["bash", "-e", "-c", run_block(job(self.workflow, "os"))],
@@ -326,6 +346,18 @@ class EveryOs(unittest.TestCase):
                 code, _, r = self.os_list({"ci_os": bad})
                 self.assertNotEqual(code, 0)
                 self.assertIn("ci_os", r.stdout + r.stderr)
+
+    def test_without_a_manifest_the_os_job_fails_and_says_why(self):
+        code, oses, r = self.os_list({}, manifest=False)
+        self.assertNotEqual(code, 0)
+        self.assertIsNone(oses)
+        self.assertIn("no .claude/starter.json", r.stderr)
+
+    def test_the_os_job_takes_the_rule_from_workflow_py(self):
+        # #171 review, 2: the parse rule has one home, which the job's checkout fetches
+        self.assertEqual(self.sparse_paths(),
+                         [".claude/starter.json", ".claude/hooks/workflow.py"])
+        self.assertIn("workflow.ci_os(", run_block(job(self.workflow, "os")))
 
     def test_the_check_job_fans_out_over_the_os_list(self):
         checks = job(self.workflow, "checks")

@@ -6,6 +6,11 @@ Read by the orchestrator before it slices a spec into tickets, and by a triage a
 
 Tickets are sub-issues of the spec. These rules bind a triage Agent Brief too.
 
+- **Fewer, larger tickets.** Every ticket costs a review, a squash and a check, so a spec pays for each split; claude-starter's spec #170 had ten tickets, chained mostly by shared docs, and took about 7¼ hours.
+  - **Tickets that edit the same docs are one ticket.** Split, they chain on the shared doc, each waiting for the other's squash, and their squashes conflict.
+  - **A ticket is split only where its implementer would otherwise pass about 200k tokens: past about 8 files, or more than one script with its tests.** Below that, a split buys another review, squash and check, and no context the implementer needed.
+  - **In a medium spec (3–5 tickets), a chain of predecessors is at most 2 tickets long.** Each link waits for the one before it to land, so a longer chain runs one ticket at a time and loses the parallel build.
+  - **These numbers are estimates**: when they are rewritten is under **Retro** in `orchestrating.md`.
 - **A ticket names the existing modules, types and test helpers the work should use**, by path, not only prior art to copy. The implementer has the least room to go looking, and one not told about an existing helper rebuilds it. A pattern already written once is named as a helper to extract, so the second use is the extraction rather than a second copy.
 - **Each acceptance criterion states the invariant its mechanism serves**, so the implementer can tell when the mechanism falls short. A copied mechanism without its reason lets a partial build pass.
 - **A ticket names every other path that could break its invariant**, beyond the one it builds: other callers, other entry points, other keys or commands that reach the same state. When the work wraps an existing function's errors, each of its error branches is a path; name one input per branch. Each sub-bullet that opens with "Applies when" is a conditional checklist, and that line is its trigger. A ticket that matches a trigger gets each of that checklist's items as its own acceptance criterion, worded for the ticket, so the implementer never needs the checklist. A ticket that matches no trigger skips those checklists.

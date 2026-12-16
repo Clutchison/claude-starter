@@ -119,18 +119,21 @@ class CiOnly(Project):
 
 
 class HookRepo(unittest.TestCase):
-    """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), a step
-    10-record counting its runs outside the repo, a step 05-wait that can hold a run, and
-    a commit of a.txt and b.txt; no tests of its own."""
+    """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), the
+    hooks' workflow.py (the docs-only run asks its is_doc()), a step 10-record counting
+    its runs outside the repo, a step 05-wait that can hold a run, and a commit of a.txt
+    and b.txt; no tests of its own."""
 
     def setUp(self):
         self.sb = GitSandbox()
         self.addCleanup(self.sb.close)
         self.runs = self.sb.root / "check-runs"  # outside the repo: no tree change
         self.sb.env["CHECK_RUNS"] = str(self.runs)
-        self.sb.install("scripts/check", ".githooks/pre-commit", extra={
-            "scripts/check.d/10-record": '#!/bin/sh\necho run >> "$CHECK_RUNS"\n'
-                                         '[ ! -e "$(dirname "$0")/../../FAIL" ]\n'})
+        self.sb.install("scripts/check", ".githooks/pre-commit", ".claude/hooks/workflow.py",
+                        extra={
+                            "scripts/check.d/10-record":
+                                '#!/bin/sh\necho run >> "$CHECK_RUNS"\n'
+                                '[ ! -e "$(dirname "$0")/../../FAIL" ]\n'})
         self.started, self.go = self.sb.root / "started", self.sb.root / "go"
         add_step(self.sb.repo, "05-wait", 'if [ -n "${WAIT:-}" ]; then touch "$STARTED"\n'
                  'while [ ! -e "$WAIT" ]; do sleep 0.1; done; fi')
@@ -808,6 +811,16 @@ class DocsOnly(HookRepo):
         self.short()
         self.write("my file.py", "x = 1\n")
         self.full()
+
+    def test_a_root_module_shadowing_the_stdlib_never_takes_the_docs_only_run(self):
+        # #171 review, 6: the inline python3 runs isolated (-I), so a root json.py that
+        # would end the import of workflow with exit 0 is never imported; one that
+        # breaks the import means the full run.
+        for body in ("raise SystemExit(0)\n", "raise ImportError('shadow')\n"):
+            with self.subTest(body=body):
+                self.reset()
+                self.commit("shadow", {"json.py": body, "notes.md": "notes\n"})
+                self.full()
 
     @unittest.skipIf(os.name == "nt", "Windows allows no newline in a file name")
     def test_a_path_holding_a_newline_runs_every_step(self):

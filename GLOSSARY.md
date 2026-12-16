@@ -77,12 +77,16 @@ The run `scripts/check` takes when `CI` is unset and every changed path is a doc
 _Avoid_: quick check, fast check
 
 **Usage gate**:
-The rule that no new subagent or spec run starts once the five-hour usage window is at or past the threshold `~/.claude/CLAUDE.md` › Waiting sets (in `user/CLAUDE.md`), and the user layer's hook `user/hooks/usage-gate` that denies the subagent tool past it; the hook's docstring says how.
+The user layer's hook `user/hooks/usage-gate` and the rule it enforces on the subagent tool, while the five-hour usage window is open: it denies a new subagent at the deny threshold or above, and from the warn threshold unless the prompt's stated projected cost keeps the window under the deny threshold. The thresholds and the line's form are in its docstring.
 _Avoid_: usage guard, quota gate
 
 **Retro**:
 A look back at a session, or at a spec after it merges, for what to change in the agent's environment: checks, coding standards, docs, lessons.
 _Avoid_: review meeting, post-mortem
+
+**Check-in**:
+The comment the orchestrator posts on a spec issue when no retro trigger fired, finishing the spec in place of a **Retro**. Its two lines: `docs/agents/orchestrating.md` › Retro.
+_Avoid_: mini-retro, retro summary
 
 **Spec branch**:
 The integration branch for one spec; the spec's research, glossary changes and ADRs land on it, never straight on main.
@@ -95,3 +99,11 @@ _Avoid_: progress file, status comment, run log
 **Check log**:
 The file in the temp dir where `scripts/squash-ticket` keeps the full output of the `scripts/check` it runs (its name: `squash-ticket`'s docstring), named in its failure. A file on one machine, overwritten by the next run of the same squash; not the **Spec log**, which is a comment on the spec issue.
 _Avoid_: squash log, output log
+
+**Blocking finding**:
+A finding of a ticket's own review that sends the ticket back to its implementer before it is squashed: a bug, or a gap against the spec.
+_Avoid_: must-fix finding, blocker finding
+
+**Deferred finding**:
+A finding of a ticket's own review that waits for the whole-spec fix round instead: a sentence the tip doesn't bear out, a duplicated fact, a stale docstring, or a Standards judgement call.
+_Avoid_: parked finding, postponed finding

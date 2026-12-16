@@ -19,7 +19,7 @@ How a change is built and landed. Branch names, who may merge and what never to 
 7. **PR** to `main` (the `pr` skill writes the body); the body ends `Closes #<n>`. Wait for its CI run (**Waiting without ci-run**).
 8. **Merge** only as **Branch rules** say. `scripts/merge-pr` prunes the worktree once the PR merges.
 
-Never stack work on a red tip, local or CI: fix it on a new branch first.
+Never stack work on a red tip, local or CI: fix it on a new branch first (on a spec branch: `squash-ticket --fixes-red-tip`).
 
 ## Green
 
@@ -38,7 +38,7 @@ A workflow that writes (tags, releases, comments, uploads) keeps its token away 
 
 ## Waiting on CI
 
-On a ticket branch, where the project has `scripts/ci-run` (full process), run it: it pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, wait as **Waiting without ci-run** says.
+On a ticket branch, where the project has `scripts/ci-run` (full process), run it only when `scripts/squash-ticket` requires CI on the ticket's tip (its docstring's step 3 says when); otherwise the ticket needs only a push. `ci-run` pushes, starts the project's CI workflow on the branch and waits on the run for your exact tip; rerun it while it exits 124. On any other branch, wait as **Waiting without ci-run** says.
 
 **A gate that can take longer than 180 s runs in the background, and you act on its completion notice.** The harness moves a foreground Bash call to the background after 180 s. So such a gate (`scripts/check`, a commit through the pre-commit hook, `scripts/ci-run`, `scripts/squash-ticket`, `scripts/merge-pr`, the `gh run watch` of **Waiting without ci-run**) runs with `run_in_background`, its output sent to a file with `> <file> 2>&1`. Then end your turn; the completion notice wakes you, and you read the file. A gate you started is never polled: no `until grep`, `pgrep`, `tail --pid` or `sleep` loop over it, and no reading of the harness's task output files. Polling spends tokens and minutes on every pass, and a loop whose pattern matches its own command line never ends.
 

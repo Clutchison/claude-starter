@@ -160,9 +160,9 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
 
 ### Confirm the base is green before the first edit; a red base stops the work
-- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes. On a spec branch, CI's pass on the exact SHA is that test already run (› Tickets and specs, "An implementer's base is green when CI passed on the spec tip's exact SHA").
+- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes. On a spec branch, CI's pass on the exact SHA is that test already run (› Tickets and specs, "An implementer's base is green when the newest CI run on the spec tip's exact SHA passed or is still running").
 - **Origin:** `docs/research/long-running-harnesses.md`; spec #54 (claude-starter #56); claude-starter spec #116 (#127).
-- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (`scripts/check`; a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (CI's pass on the spec tip's exact SHA counts, else `scripts/check`; red: report to the orchestrator, don't build). Doc only.
+- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (`scripts/check`; a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (the newest CI run on the spec tip's exact SHA, passed or still running, counts, else `scripts/check`; red: report to the orchestrator, don't build). Doc only.
 
 ### A script sets up every worktree it checks or leaves checked out
 - **Why:** A ticket or PR that adds a dependency left the spec worktree (or, after a merge, the main checkout) on the old install: the squash's `scripts/check` failed on `tsc` from a stale `node_modules`, and `main` was red until someone ran `scripts/setup` by hand.
@@ -212,7 +212,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### A product that ships to an OS is checked on it in CI
 - **Why:** An app built and tested only on Linux found its Windows-only bugs (paths, the OS keyring, line endings, process handling) in release tag runs, after the code had merged.
 - **Origin:** bean-gpt spec #1 retro (Clutchison/bean-gpt#16) → claude-starter #31.
-- **Enforced:** code `.github/workflows/check.yml`: its `os` job reads `ci_os` from `.claude/starter.json` (default `["ubuntu-latest"]`, malformed fails), `checks` runs setup and check once per OS, and the required `check` job passes only when every OS passed; `bin/starter` keeps `ci_os` on update. Tests: `tests/test_e2e.py` `EveryOs`, `tests/test_starter.py`.
+- **Enforced:** code `.github/workflows/check.yml`: its `os` job reads `ci_os` from `.claude/starter.json` through `workflow.ci_os()` (its default; malformed fails), `checks` runs setup and check once per OS, and the required `check` job passes only when every OS passed; `bin/starter` keeps `ci_os` on update. Tests: `tests/test_e2e.py` `EveryOs`, `tests/test_starter.py`.
 
 ### The managed check steps run on every OS a project's CI uses
 - **Why:** On `windows-latest`, `10-hook-tests` (95 errors) and `12-script-tests` started scripts and the fake `gh` by their `#!` line (WinError 193), and a CRLF checkout failed `15-shellcheck` (SC1017) and `52-prettier-check` on every file, so a Windows project skipped whole managed steps. After #40, a probe of `windows-latest` (claude-starter #147) still found 11 failing tests in `10-hook-tests` and `12-script-tests`; among them, `squash-ticket | head` crashed with exit 120, because Windows reports a gone reader as `OSError` `EINVAL`, not `BrokenPipeError`.
@@ -310,10 +310,20 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of spec #76 (claude-starter#88, story 38; ticket #94); retro of claude-starter spec #104, #108 (spec #116, #127).
 - **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
 
-### From 80% of the usage window, per-ticket reviews may use a smaller model; the whole-spec review always uses the session's model
-- **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength.
-- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94).
-- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**. Doc only.
+### A reviewer's model is chosen by its job: the per-ticket Spec review on Sonnet; the per-ticket Correctness review, the whole-spec review and its fixer on the session's model
+- **Why:** In spec Clutchison/bean-gpt#59 the per-ticket reviews ran on Sonnet and missed a stale doc comment (Clutchison/bean-gpt#55) and `release.yml`'s drifted actions (Clutchison/bean-gpt#62); the spec-wide review on Opus caught both. The whole-spec review is the backstop, so it keeps its strength. Choosing the model by usage pressure tied review quality to the clock; the job decides instead: the criterion-by-criterion Spec check runs on Sonnet, and the reviews whose misses cost the most rounds never weaken (`docs/research/process-patterns-evidence.md`, recommendation 4).
+- **Origin:** retro of spec Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 and filed by Clutchison/bean-gpt#68 (claude-starter#85, moved into #94); chosen by job, not usage, in spec #171 (claude-starter#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch** and **Review before the PR to `main`**; core skill patch 0001 (`code-review` takes a model per axis), which `check.d/20-skill-patches` proves applies. The choice of model is doc only.
+
+### Per-ticket review is Spec and Correctness; Standards waits for the whole-spec review
+- **Why:** Each ticket got all three axes and the whole spec got all three again, so Standards was reviewed twice, and Standards findings on one ticket were usually reworked at the whole-spec review anyway. Per-ticket Spec review catches a ticket that drifts from its criteria before it lands; per-ticket Standards review overlaps most with the checks and the whole-spec Standards pass (`docs/research/process-patterns-evidence.md`, section 5 and recommendation 7). The fix-round Standards review stays, for structure a fix adds.
+- **Origin:** claude-starter spec #171 (#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch**; core skill patch 0001 (`code-review` runs the axes it is given) and 0005 (`implement-spec` step 5 points to that section), which `check.d/20-skill-patches` proves apply. Which axes run is doc only.
+
+### Only a Blocking finding sends a ticket back; Deferred findings wait for the whole-spec fix round, and a prose-only fix round is checked by the orchestrator
+- **Why:** Spec #170 (10 tickets) took about 7¼ hours, with about 12 fix rounds, most of them fixing nits, each waiting about 13 minutes for CI. A bug or a spec gap is worth a round before the squash; a wording or Standards point is fixed as well in the whole-spec fix round, which takes every Deferred finding from the Spec log, so deferring is never dropping. A fix round that changes only prose needs no fresh reviewer: its fix list is the check.
+- **Origin:** claude-starter spec #171 (#184).
+- **Enforced:** full `docs/agents/orchestrating.md` › **Squashing into the spec branch** and **Review before the PR to `main`**, `spec-workflow.md` › **Spec log**; core skill patch 0005 (`implement-spec` step 5 sends only Blocking findings back), which `check.d/20-skill-patches` proves applies. The labels are doc only.
 
 ### Implementers read `CODING_STANDARDS.md` before writing code
 - **Why:** User decision 2026-12-02: catching a known rule in review means rework.
@@ -428,6 +438,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** retro of claude-starter spec #104; spec #116 (#122).
 - **Enforced:** core skill patch 0023 (a pointer to `orchestrating.md` › Planning a spec), applied by code `check.d/20-skill-patches`, its pointer checked by `check.d/26-doc-pointers`, kept in sync by `check.d/83-self-hosted-in-sync`.
 
+### Fewer, larger tickets: same-doc tickets are one, a split only past about 200k tokens of implementer context, chains of at most 2 in a medium spec
+- **Why:** Every ticket costs a review, a squash and a check. Spec #170's ten tickets, chained mostly by shared docs, took about 7¼ hours. A split pays off only where one implementer's context would not hold the work (about 8 files, or more than one script with its tests); a long chain runs one ticket at a time. The numbers are estimates (when they are rewritten: full `orchestrating.md` › Retro).
+- **Origin:** claude-starter spec #171 (#186).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets (**Fewer, larger tickets**), read at step 3 of `docs/agents/spec-workflow.md`. Doc only.
+
 ### A background save's lifecycle events are paths, each with a criterion and its prior-art module
 - **Why:** About half of a spec's review fixes were lifecycle paths no ticket named (tab close inside the debounce, panel destroyed, edited in another tab, referent deleted, list not loaded); a ticket cited the module that already handled them only for how it schedules saves.
 - **Origin:** over-notes spec #21, tickets #23, #24 (claude-starter #16).
@@ -493,15 +508,15 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### `scripts/ci-run` starts the project's CI workflow on a ticket branch and waits on the run at the exact tip
+### When CI must pass on a ticket's tip, `scripts/ci-run` starts the project's CI workflow on the ticket branch and waits on the run at the exact tip
 - **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run. Naming the `gh workflow run` command in the brief still left each implementer to write the dispatch and wait itself.
-- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6); moved into a script by claude-starter spec #116 (#121).
-- **Enforced:** full `scripts/ci-run` (keys on HEAD's SHA through `workflow.runs_on_tip()`), tested in `scripts/tests/test_ci_run.py`; `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip, through the same `runs_on_tip()`.
+- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6); moved into a script by claude-starter spec #116 (#121); needed only when `squash-ticket` requires CI on the tip since claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/ci-run` (keys on HEAD's SHA through `workflow.runs_on_tip()`), tested in `scripts/tests/test_ci_run.py`; `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip, through the same `runs_on_tip()`, in the cases its docstring's step 3 names (tests: `test_squash_ticket.py` `CiOnTheTicketsTip`).
 
-### An implementer starts and waits on CI through `scripts/ci-run`, and never polls the harness's task output files
+### An implementer starts and waits on CI only through `scripts/ci-run`, and only when `squash-ticket` requires CI on its tip, and never polls the harness's task output files
 - **Why:** In claude-starter #107 a `;` chain, which runs each command whatever the one before it did, started CI on a stale commit. Implementers who waited by polling the harness's task output files left orphan loops running. One script that pushes first, refuses to dispatch after a failed push, and bounds its own wait removes both.
-- **Origin:** claude-starter spec #104 retro (spec #116, #121).
-- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
+- **Origin:** claude-starter spec #104 retro (spec #116, #121); only when required, claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); when it runs: full `implementer-brief.md` step 10 and code `docs/agents/git-workflow.md` › Waiting on CI (doc only); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
 
 ### A proof script, a check run by hand included, is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work. In Clutchison/bean-gpt#52, story 25 was "checked by hand" with no committed test; the review flagged it and it cost a fix round. The proof-script rule didn't say a hand-run check is one.
@@ -548,9 +563,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #14 (#9); this repo lacked `spec` and `ready-for-agent` when spec #41 was filed.
 - **Enforced:** code `scripts/apply-ruleset --yes` creates (`gh label create --force`) every label in a table of core `docs/agents/triage-labels.md`, read by `workflow.triage_labels()` so the list cannot drift; full `squash-ticket` refuses at its first step while one is missing, naming that command. Tests: `test_apply_ruleset.py`, `test_squash_ticket.py` `Labels`.
 
-### `squash-ticket` merges a ticket into its spec branch only on green CI at the exact tip, then closes the ticket
-- **Origin:** poker-coach `scripts/squash-ticket`.
-- **Enforced:** full `scripts/squash-ticket`.
+### `squash-ticket` merges a ticket into its spec branch only once `scripts/check` passes on the squashed result, and on green CI at the ticket's exact tip only when its diff needs CI; then it closes the ticket
+- **Origin:** poker-coach `scripts/squash-ticket`; CI on the tip only when needed, claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/squash-ticket` (its docstring's steps 3 and 5). Tests: `test_squash_ticket.py` `CiOnTheTicketsTip`, `Refusals`.
+
+### A ticket squashes on the check of the squashed result; CI runs on the spec branch, and a red spec tip refuses the next squash
+- **Why:** Spec #170 (10 tickets) took about 7¼ hours with about 12 fix rounds, and each ticket and each fix round waited about 13 minutes for CI on the ticket's tip before its squash, although `squash-ticket` already ran `scripts/check` on the squashed result. CI's own catch (other OSes, CI-only steps, the workflows themselves) moves to the spec branch, so a ticket whose diff only CI can judge (a CI path, or more than docs under a non-Linux `ci_os`) still needs CI on its tip, and refusing to squash onto a red spec tip keeps a broken tip from being built on.
+- **Origin:** claude-starter spec #171 (#185), from spec #170's timings; `docs/research/process-patterns-evidence.md` (section 4).
+- **Enforced:** full `scripts/squash-ticket` (its docstring's step 3, `--fixes-red-tip` included), with `workflow.ci_os()` and `workflow.is_doc()`. Tests: `test_squash_ticket.py` `SpecTip`, `CiOnTheTicketsTip`, `OneDocRule`, `GhTimeouts`; `test_workflow_ci_os.py`; `tests/test_e2e.py` `EveryOs`. Waiting on the spec branch's CI after each squash: full `orchestrating.md` › Squashing into the spec branch; doc only.
 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
@@ -562,19 +582,24 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** `docs/research/long-running-harnesses.md` (the article's state file, `claude-progress.txt`); spec #54 (claude-starter #59); why a comment, not a file: ADR 0004.
 - **Enforced:** full `scripts/spec-log` (finds the comment whose first line is `<!-- spec-log -->`, replaces only it, refuses an issue without the `spec` label, re-lists before retrying a failed create); tests: `test_spec_log.py`. When to write and read it: full `docs/agents/spec-workflow.md` › Spec log, pointed to by the `implement-spec` patch (0005); doc only.
 
+### The Spec log records measured usage and time per subagent; cost figures and ticket sizes come from it
+- **Why:** The cost figures in user `CLAUDE.md` › Waiting came from about three runs, and the ticket-size limit was a guess, so the usage gate's projections and the slicing rules rested on estimates. The research's recommendation 15 is to measure, not estimate (`docs/research/process-patterns-evidence.md`, section 9). Spec #170's ten tickets took about 7¼ hours with no record of where the time went; a row per subagent and squash, with its start, end and the window's used percentage before and after, shows each ticket's build, review, fixes and squash. Other agents share the window, so each difference is an upper bound.
+- **Origin:** claude-starter spec #171 (#186).
+- **Enforced:** full `scripts/spec-log --usage` (adds and completes the `## Usage` table's rows; a `--body-file` rewrite always keeps the live table; a rerun `before` adds no row; an unreadable figure is `?` and never blocks), tests: `test_spec_log.py` (`UsageBefore`, `UsageAfter`, `UsageUnreadable`, `UsageArguments`, `UsageGhFailures`, `FullRewriteKeepsUsage`, `UsageReviewFixes`, `UsageRobustness`). When to record and the final update's time against the aim: full `docs/agents/spec-workflow.md` › Spec log; doc only.
+
 ### A predecessor shares a hunk, a helper or a fake, not just a file
 - **Why:** Spec #76's coverage map made every ticket the predecessor of the next only because each appended to `LESSONS.md`: 11 serial rounds of merge, check, CI and squash, about 20 minutes on the critical path, and only 3 of the 12 merges conflicted. `squash-ticket` checks the squashed result, so separate entries in one file need no order; a conflict goes back to the implementer.
 - **Origin:** spec #76's retro, recorded on claude-starter#83 (claude-starter#93).
 - **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec (two tickets share a hunk when their texts name the same section, function, helper or fake to edit). Doc only.
 
-### A ticket with no predecessor never merges the spec tip; one with a predecessor, or built ahead of its turn, stops at local green and reports "waiting on #<n>" while it is open, and merges the tip once, when told it landed
+### A ticket with a predecessor starts only after that predecessor is squashed in, from the spec tip it left; a ticket branch merges the spec tip only when its own squash conflicts
 - **Why:** In bean-gpt spec #84 tickets built ahead of their turn merged the spec branch after every squash: #92 merged five times and #91 three, each with a full check and two CI runs. In claude-starter spec #104 implementers with no predecessor merged again each time a sibling landed: #106 merged three times, each followed by a 3-minute check, about 12 minutes on the critical path. `squash-ticket` merges and checks the squashed result anyway, and sends a conflict back. In bean-gpt spec #59 implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
-- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127); retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
-- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket (the merge rule, its one home); `implementer-brief.md` step 8, and `orchestrating.md` › Starting a spec and › Squashing into the spec branch (only the implementer whose predecessor landed is told), point there. Doc only.
+- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127); retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93); start after the predecessor's squash, claude-starter spec #171 (#185).
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec (a ticket with a predecessor is not startable until it is squashed in) and › Squashing into the spec branch (after each squash, start the tickets whose predecessor landed); `docs/agents/building-a-ticket.md` › Building a ticket (the merge rule, its one home), which `implementer-brief.md` step 8 points to; `spec-workflow.md` step 4 (a frontier ticket). Doc only.
 
-### An implementer's base is green when CI passed on the spec tip's exact SHA
+### An implementer's base is green when the newest CI run on the spec tip's exact SHA passed or is still running
 - **Why:** In claude-starter spec #104 all seven implementers ran the base check on a SHA that CI had already passed. Any event counts, since on a spec branch CI often runs only as the draft PR's `pull_request` runs; with no passed run on that SHA, `scripts/check` runs as before.
-- **Origin:** retro of claude-starter spec #104 (spec #116, #127).
+- **Origin:** retro of claude-starter spec #104 (spec #116, #127); a run still in progress counts since claude-starter spec #171 (#185), because `squash-ticket` checked the squashed result before pushing it.
 - **Enforced:** full `docs/agents/implementer-brief.md` step 4 (`gh run list --commit <sha> --workflow <workflow>`). Doc only.
 
 ### Before the hand-back, an implementer checks every sentence it added against its tip and takes each count from a command
@@ -618,9 +643,9 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Enforced:** full `docs/agents/orchestrating.md` › Planning a spec (the bullet on decisions that change the spec body). Doc only.
 
 ### A Correctness review of process, timing or outside-call code runs its scenarios, on the session's model
-- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer near the usage gate would miss the bugs that cost the most rounds.
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the bugs that cost those rounds were hangs and lost output (a closed reader, a slow reader, a child holding the pipe), which show when the code runs and which reading the diff missed round after round. A cheaper reviewer would miss the bugs that cost the most rounds.
 - **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch (the exception in **Near the usage gate**). Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch (the per-ticket review bullet puts the Correctness reviewer on the session's model). Doc only.
 
 ### A lesson that needs a new script with process or timing behaviour goes in a spec of its own
 - **Why:** In claude-starter spec #116 the prose tickets were done in about 40 minutes, while its three process and timing tickets took about five hours and three or four review rounds each; in one spec, the hard code held up the rules that could land at once.
@@ -707,6 +732,11 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** claude-starter spec #170 (#178).
 - **Enforced:** code `retro-for-spec` skill, step 4 (each section a row changes, its doc-only lessons, keep, merge or retire; the table's kind column); full `docs/agents/orchestrating.md` → Retro (an accepted retirement lands as a Retired lesson). Doc only.
 
+### A retro is required only after an incident (the five triggers); otherwise a two-line check-in
+- **Why:** A retro ran after every spec whatever happened, and each one produced a spec of new rules, while research on retrospectives finds little evidence that per-spec retros improve outcomes. Google SRE writes postmortems only on triggers and counts their cost (`docs/research/process-patterns-evidence.md`, section 7, recommendation 9). The triggers are listed exactly so the orchestrator never judges whether one is due; a smooth spec still leaves a two-line check-in (what surprised it, and a rule to retire or none), so small lessons aren't lost. Trigger 5 counts only the whole-spec review's own items, since the fix list also carries the Deferred findings.
+- **Origin:** claude-starter spec #171 (#186, which took in #187).
+- **Enforced:** full `docs/agents/orchestrating.md` › Retro (the five triggers, the check-in, the exceptions) and `docs/agents/spec-workflow.md` step 8 and › Spec log (the trigger record). Doc only.
+
 ## Editing
 
 ### Read whole files only where you will edit them
@@ -763,20 +793,20 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
 - **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. The usage-gate hook denies the `Agent` tool at 90% or more (next entry).
 
-### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% leaves a reminder to report the projected cost before the next batch, and never blocks when it can't read usage
-- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook can only remind: `additionalContext` reaches the agent with the tool's result, after the subagent has started, so the user `CLAUDE.md` › Waiting rule (tell the user the cost from 80%) stays the control there, and the user chose a reminder over an `ask` (#136).
-- **Origin:** retro of spec #116 → spec #134 (claude-starter#136).
+### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% denies a subagent whose prompt states no projected cost or one that would reach 90%, and never blocks when it can't read usage
+- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook first left only a reminder, which reached the agent after the subagent had started, so the "+10" rule stayed prose an agent could skip. Spec #171 (Q19 of its grilling) made the band a gate: the agent writes the cost it projects as a `Projected cost: N%` line in the subagent's prompt, and the hook denies the start unless used plus N stays under 90. Subagents started together are each checked against the same used percentage, so each carries the whole batch's cost as N, and a batch whose total would reach 90 is denied in full; `retro-for-spec` writes the cost its caller passed in each of its two halves.
+- **Origin:** retro of spec #116 → spec #134 (claude-starter#136); the 80% band: spec #171 (claude-starter#183).
 - **Enforced:** the usage-gate hook (`user/hooks/usage-gate`, linked by `user/install`, registered by the user in `~/.claude/settings.json` as `user/README.md` shows), `tests/test_usage_gate.py`.
 
-### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%; from 80%, tell the user the projected cost first
+### Estimated costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%
 - **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.
 - **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95). Ranges: retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); claude-starter spec #104 (PR #113) → spec #116.
-- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+- **Enforced:** user `CLAUDE.md` › Waiting; when the estimates are rewritten: full `orchestrating.md` › Retro. Doc only.
 
-### Start an implementer only while the used percentage plus 10 stays under 90
+### From 80%, a subagent starts only when its stated projected cost keeps usage under 90%
 - **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
-- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
-- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); enforced by the hook from spec #171 (claude-starter#183).
+- **Enforced:** the usage-gate hook (`user/hooks/usage-gate`), `tests/test_usage_gate.py`. Writing the line: user `CLAUDE.md` › Waiting.
 
 ### A run paused at the usage gate resumes on its own at the window's reset plus 60 s, from the Spec log
 - **Why:** In spec #116 nothing resumed the run when the five-hour window reset after its pause at the gate, so it sat idle for 1 h 36 m until the user noticed and typed "continue". A background `sleep` until `resets_at` (in the same status file as the used percentage) wakes the agent without polling.
@@ -786,7 +816,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Before a spec's first batch, the orchestrator adds up its cost and starts only what fits
 - **Why:** Spec #116 started six implementers at 74% usage with no usage read, and its twelve tickets could never fit in the window. The gate checks each start, not whether the whole run fits, so the run stalled halfway.
 - **Origin:** spec #116 (PR #130), retro → spec #134 (#135).
-- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec, using the measured costs in user `CLAUDE.md` › Waiting. Doc only.
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec, using the estimated costs in user `CLAUDE.md` › Waiting. Doc only.
 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.

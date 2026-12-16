@@ -773,20 +773,20 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** swantisserie a-1 memory `usage-gate.md` (2026-11-15).
 - **Enforced:** user `CLAUDE.md`; reads `~/.claude/statusline-input.json`. The usage-gate hook denies the `Agent` tool at 90% or more (next entry).
 
-### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% leaves a reminder to report the projected cost before the next batch, and never blocks when it can't read usage
-- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook can only remind: `additionalContext` reaches the agent with the tool's result, after the subagent has started, so the user `CLAUDE.md` › Waiting rule (tell the user the cost from 80%) stays the control there, and the user chose a reminder over an `ask` (#136).
-- **Origin:** retro of spec #116 → spec #134 (claude-starter#136).
+### A user-layer `PreToolUse` hook on the `Agent` tool enforces the usage gate: it denies at ≥90% while the window is open, from 80% denies a subagent whose prompt states no projected cost or one that would reach 90%, and never blocks when it can't read usage
+- **Why:** Spec #116 started six implementers at 74% with no usage read: a gate that is only an instruction is skipped when the agent forgets to read the file. A broken status line must never block work, so a missing or unreadable file allows the call with a note. From 80% the hook first left only a reminder, which reached the agent after the subagent had started, so the "+10" rule stayed prose an agent could skip. Spec #171 (Q19 of its grilling) made the band a gate: the agent writes the cost it projects as a `Projected cost: N%` line in the subagent's prompt, and the hook denies the start unless used plus N stays under 90. Subagents started together are each checked against the same used percentage, so each carries the whole batch's cost as N, and a batch whose total would reach 90 is denied in full; `retro-for-spec` writes the cost its caller passed in each of its two halves.
+- **Origin:** retro of spec #116 → spec #134 (claude-starter#136); the 80% band: spec #171 (claude-starter#183).
 - **Enforced:** the usage-gate hook (`user/hooks/usage-gate`, linked by `user/install`, registered by the user in `~/.claude/settings.json` as `user/README.md` shows), `tests/test_usage_gate.py`.
 
-### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%; from 80%, tell the user the projected cost first
+### Measured costs: a small ticket with reviews 2–4% of the window, a large one 12–15%, the whole-spec review and fix 10–15%, a retro 5%
 - **Why:** Spec Clutchison/bean-gpt#59's run started at 85%, under the 90% gate, and crossed 90% within 6 minutes. The gate checks only the start, not what the run it allows will spend. The old flat estimate (four tickets, about 10%) hid how much cost varies with ticket size: bean-gpt spec #84 used about 12–15% per ticket with reviews, and claude-starter spec #104's seven small tickets used about 19% together, its whole-spec review and fix about 10%, its retro about 5%.
 - **Origin:** retro of bean-gpt spec #59 (Clutchison/bean-gpt#63, filed by Clutchison/bean-gpt#68) → claude-starter#86; spec #88 (claude-starter#95). Ranges: retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); claude-starter spec #104 (PR #113) → spec #116.
 - **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
 
-### Start an implementer only while the used percentage plus 10 stays under 90
+### From 80%, a subagent starts only when its stated projected cost keeps usage under 90%
 - **Why:** In bean-gpt spec #84 two implementers started at 86–87% pushed usage to 94%, and the run stalled mid-ticket until a scheduled resume.
-- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116).
-- **Enforced:** user `CLAUDE.md` › Waiting. Doc only.
+- **Origin:** retro of bean-gpt spec #84 (Clutchison/bean-gpt#84) → spec #116 (claude-starter#116); enforced by the hook from spec #171 (claude-starter#183).
+- **Enforced:** the usage-gate hook (`user/hooks/usage-gate`), `tests/test_usage_gate.py`. Writing the line: user `CLAUDE.md` › Waiting.
 
 ### A run paused at the usage gate resumes on its own at the window's reset plus 60 s, from the Spec log
 - **Why:** In spec #116 nothing resumed the run when the five-hour window reset after its pause at the gate, so it sat idle for 1 h 36 m until the user noticed and typed "continue". A background `sleep` until `resets_at` (in the same status file as the used percentage) wakes the agent without polling.

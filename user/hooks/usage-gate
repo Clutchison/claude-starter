@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The usage gate as a PreToolUse hook on the subagent tool: no subagent starts at DENY_AT (90)
-percent or more of the five-hour usage window while that window is still open.
+percent or more of the five-hour usage window while that window is still open, and from WARN_AT
+(80) only one whose stated projected cost keeps the window under DENY_AT.
 
 Registered with the matcher `Agent|Task` (the tool was formerly named Task). The hooks reference
 reads a matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` as a list of exact names,
@@ -15,11 +16,15 @@ seconds) when set, which tests use.
 - At or after `resets_at`, at any percentage: emits no permissionDecision and notes that the
   figure is from a window that has reset. Every band below is before `resets_at`.
 - DENY_AT or more: denies the call, naming the percentage and the reset time in UTC.
-- WARN_AT (80) up to DENY_AT: emits no permissionDecision, so the normal permission flow
-  stands, and adds a note telling the agent to report the projected cost to the user before
-  its next batch. additionalContext reaches the agent with the tool's result, so the note
-  arrives after this subagent has started: it is a reminder, not a gate. The control from 80%
-  is the rule in ~/.claude/CLAUDE.md › Waiting; this hook's gate is the DENY_AT deny.
+- WARN_AT (80) up to DENY_AT: reads the projected cost from the subagent's prompt
+  (`tool_input.prompt`), a line `Projected cost: N%`. When the used percentage plus N is under
+  DENY_AT it prints nothing, so the normal permission flow stands. Otherwise it denies, naming
+  the percentage, the projected cost (or that the prompt has no such line), the DENY_AT limit
+  and the reset time in UTC. The line is matched strictly: the whole line is `Projected cost: `
+  (that case, one space), then N, then `%`, with only spaces or tabs around it. N is ASCII digits
+  with at most one decimal (`3`, `2.5`); a sign, a range, a missing `%`, any other text on the
+  line, or a prompt that is missing or not a string counts as no line. With more than one line
+  the largest N counts.
 - Below WARN_AT: prints nothing.
 - A figure it can't trust: emits no permissionDecision and says in additionalContext that it
   couldn't read usage. That is a missing or unreadable file, one that isn't JSON, a
@@ -43,6 +48,7 @@ those fields block or deny it"."""
 import json
 import math
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -51,6 +57,7 @@ DENY_AT = 90
 WARN_AT = 80
 SUBAGENT_TOOLS = ("Agent", "Task")
 DEFAULT_STATUS_FILE = "~/.claude/statusline-input.json"
+COST_LINE = re.compile(r"[ \t]*Projected cost: ([0-9]+(?:\.[0-9])?)%[ \t]*")
 
 
 class Unread(Exception):
@@ -67,12 +74,23 @@ def finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def tool_name():
+def tool_call():
+    """The call's JSON object from stdin, or {} when it isn't one."""
     try:
         call = json.load(sys.stdin)
     except ValueError:
+        return {}
+    return call if isinstance(call, dict) else {}
+
+
+def projected_cost(call):
+    """The largest N of the prompt's `Projected cost: N%` lines, or None when it has none."""
+    tool_input = call.get("tool_input")
+    prompt = tool_input.get("prompt") if isinstance(tool_input, dict) else None
+    if not isinstance(prompt, str):
         return None
-    return call.get("tool_name") if isinstance(call, dict) else None
+    costs = [float(m[1]) for m in map(COST_LINE.fullmatch, prompt.splitlines()) if m]
+    return max(costs, default=None)
 
 
 def now():
@@ -111,7 +129,8 @@ def utc(seconds):
 
 
 def main():
-    if tool_name() not in SUBAGENT_TOOLS:
+    call = tool_call()
+    if call.get("tool_name") not in SUBAGENT_TOOLS:
         return 0
     path = os.environ.get("USAGE_GATE_STATUS_FILE") or os.path.expanduser(DEFAULT_STATUS_FILE)
     try:
@@ -129,10 +148,18 @@ def main():
             f"Usage gate: the five-hour window is at {pct}% ({DENY_AT}% or more); start no new "
             f"subagent. It resets at {utc(resets_at)}."))
     elif pct >= WARN_AT:
-        answer(additionalContext=(
-            f"Usage gate: the five-hour window is at {pct}% ({WARN_AT}% or more). This subagent "
-            "has already started; before the next batch, report the projected cost to the user "
-            "(the measured costs are in ~/.claude/CLAUDE.md › Waiting)."))
+        cost = projected_cost(call)
+        if cost is not None and pct + cost < DENY_AT:
+            return 0
+        if cost is None:
+            stated = ("the prompt has no `Projected cost: N%` line (put one in, N from the "
+                      "costs in ~/.claude/CLAUDE.md › Waiting)")
+        else:
+            stated = f"its projected cost of {cost:g}% would take it to {pct + cost:g}%"
+        answer(permissionDecision="deny", permissionDecisionReason=(
+            f"Usage gate: the five-hour window is at {pct}% ({WARN_AT}% or more) and {stated}; "
+            f"a subagent starts only when used plus projected cost stays under {DENY_AT}%. It "
+            f"resets at {utc(resets_at)}."))
     return 0
 
 

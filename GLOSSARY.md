@@ -77,7 +77,7 @@ The run `scripts/check` takes when `CI` is unset and every changed path is a doc
 _Avoid_: quick check, fast check
 
 **Usage gate**:
-The rule that no new subagent or spec run starts once the five-hour usage window is at or past the threshold `~/.claude/CLAUDE.md` › Waiting sets (in `user/CLAUDE.md`), and the user layer's hook `user/hooks/usage-gate` that denies the subagent tool past it; the hook's docstring says how.
+The rule that no new subagent or spec run starts once the five-hour usage window is past the thresholds in the docstring of the user layer's hook `user/hooks/usage-gate`, and that hook, which denies the subagent tool past them.
 _Avoid_: usage guard, quota gate
 
 **Retro**:

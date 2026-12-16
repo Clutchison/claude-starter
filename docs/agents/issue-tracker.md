@@ -43,7 +43,7 @@ Used by `/wayfinder`. The **map** is one issue labelled `wayfinder:map` holding 
 
 ## Branch rules
 
-The one home of these rules; skills and other docs point here. They override any skill's own.
+The one home of these rules; skills and other docs point here.
 
 - **Every change reaches `main` through a PR**, docs and chores included, so `main` holds only what passed the check and was reviewed.
 - **Branch names are `<PREFIX>-<n>`**, after the issue the branch builds; `<PREFIX>` is `prefix` in `.claude/starter.json`. Names stay flat (never `<PREFIX>-1/2`), because git cannot hold both `X-1` and `X-1/2`. A name is used once: after its work is squashed or merged, the name is retired and later work takes a new issue and branch.

@@ -1,6 +1,6 @@
 # Spec workflow
 
-The order a spec is built in, from grilling to retro, and the git side of each step. The rules each step applies are in [`implementing.md`](implementing.md); branch names and who may merge are **Branch rules** in `docs/agents/issue-tracker.md`; worktrees, green and CI waits are in `git-workflow.md`. These override `implement-spec` and `implement` wherever they disagree.
+The order a spec is built in, from grilling to retro, and the git side of each step. The rules each step applies are in [`implementing.md`](implementing.md); branch names and who may merge are **Branch rules** in `docs/agents/issue-tracker.md`; worktrees, green and CI waits are in `git-workflow.md`.
 
 ## Branches
 

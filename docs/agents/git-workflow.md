@@ -1,6 +1,6 @@
 # Git workflow
 
-How a change is built and landed. Branch names, who may merge and what never to do to history: **Branch rules** in `docs/agents/issue-tracker.md`. These rules override any skill's own. Projects on the full process build specs as `docs/agents/spec-workflow.md` says; everything here still applies.
+How a change is built and landed. Branch names, who may merge and what never to do to history: **Branch rules** in `docs/agents/issue-tracker.md`. Projects on the full process build specs as `docs/agents/spec-workflow.md` says; everything here still applies.
 
 ## The loop
 

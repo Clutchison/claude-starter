@@ -1,0 +1,42 @@
+# Why: Upstream captures the prototype on a throwaway branch, pushed and never merged (ask-matt names it prototype/<name>); our Branch rules name no such branch, and every branch they do name ends up in main, where the prototype must not land. So the prototype's source goes in a comment on the implementation issue, where a later session reads it, and its code is never committed. UI.md and LOGIC.md no longer name the throwaway branch.
+# Origin: spec #170 (claude-starter#174) and its review: docs no longer claim to override skills, so each disagreement is settled in the skill.
+
+diff --git a/.agents/skills/prototype/LOGIC.md b/.agents/skills/prototype/LOGIC.md
+--- a/.agents/skills/prototype/LOGIC.md
++++ b/.agents/skills/prototype/LOGIC.md
+@@ -55,7 +55,7 @@ Send them the file, or open it for them. They'll click through the walkthroughs
+ 
+ ### 5. Capture the answer and the prototype
+ 
+-Once the prototype has answered its question, capture the answer, then capture the prototype the way the [SKILL](SKILL.md) describes. The logic-specific mapping: the validated reducer / machine / function set lifts into the real module (the decision, absorbed); the HTML shell rides along to the throwaway branch that keeps the prototype as a primary source, and being one self-contained file, it stays trivially re-runnable there.
++Once the prototype has answered its question, capture the answer, then capture the prototype the way the [SKILL](SKILL.md) describes. The logic-specific mapping: the validated reducer / machine / function set lifts into the real module (the decision, absorbed); the HTML shell is the prototype captured as a primary source, and being one self-contained file, it stays trivially re-runnable from there.
+ 
+ ## Anti-patterns
+ 
+diff --git a/.agents/skills/prototype/SKILL.md b/.agents/skills/prototype/SKILL.md
+--- a/.agents/skills/prototype/SKILL.md
++++ b/.agents/skills/prototype/SKILL.md
+@@ -23,4 +23,4 @@ The two branches produce very different artifacts, so getting this wrong wastes
+ 3. **No persistence by default.** State lives in memory. Persistence is the thing the prototype is _checking_, not something it should depend on. If the question explicitly involves a database, hit a scratch DB or a local file with a clear "PROTOTYPE, wipe me" name.
+ 4. **Skip the polish.** No tests, no error handling beyond what makes the prototype _runnable_, no abstractions. The point is to learn something fast.
+ 5. **Surface the state.** After every action (logic) or on every variant switch (UI), print or render the full relevant state so the user can see what changed.
+-6. **Capture it when done.** Fold any validated decision into the real code, then capture the prototype itself as a **primary source**: commit it to a throwaway branch, out of main, and leave a context pointer to that branch on the implementation issue. Capture the answer too (the verdict and the question it settled) in the issue or a commit. The main branch keeps only the validated decision.
++6. **Capture it when done.** Fold any validated decision into the real code, then capture the prototype itself as a **primary source**: put its source in a comment on the implementation issue, so a later session reads it from the issue. Never commit the prototype's code: the comment is its only capture. Capture the answer too (the verdict and the question it settled) in the issue or a commit. The main branch keeps only the validated decision.
+diff --git a/.agents/skills/prototype/UI.md b/.agents/skills/prototype/UI.md
+--- a/.agents/skills/prototype/UI.md
++++ b/.agents/skills/prototype/UI.md
+@@ -97,12 +97,12 @@ Surface the URL (and the `?variant=` keys). The user will flip through whenever
+ 
+ ### 6. Capture the answer and clean up
+ 
+-Once a variant has won, capture the answer (which variant and why), then capture the prototype the way the [SKILL](SKILL.md) describes. Fold the winner into the real code and move the rest onto the throwaway branch, not into main:
++Once a variant has won, capture the answer (which variant and why), then capture the prototype the way the [SKILL](SKILL.md) describes. Fold the winner into the real code and keep the rest out of main:
+ 
+ - **Sub-shape A**: fold the winner into the existing page; drop the losing variants and the switcher from main.
+ - **Sub-shape B**: promote the winning variant to a real route; drop the throwaway route and the switcher from main.
+ 
+-The full set of variants is the primary source, so it lands on the throwaway branch, not the bin, since variant components and the switcher left in the main branch rot fast and confuse the next reader.
++The full set of variants is the primary source, so it is captured, not binned, since variant components and the switcher left in the main branch rot fast and confuse the next reader.
+ 
+ ## Anti-patterns
+ 

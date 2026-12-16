@@ -119,18 +119,21 @@ class CiOnly(Project):
 
 
 class HookRepo(unittest.TestCase):
-    """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), a step
-    10-record counting its runs outside the repo, a step 05-wait that can hold a run, and
-    a commit of a.txt and b.txt; no tests of its own."""
+    """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), the
+    hooks' workflow.py (the docs-only run asks its is_doc()), a step 10-record counting
+    its runs outside the repo, a step 05-wait that can hold a run, and a commit of a.txt
+    and b.txt; no tests of its own."""
 
     def setUp(self):
         self.sb = GitSandbox()
         self.addCleanup(self.sb.close)
         self.runs = self.sb.root / "check-runs"  # outside the repo: no tree change
         self.sb.env["CHECK_RUNS"] = str(self.runs)
-        self.sb.install("scripts/check", ".githooks/pre-commit", extra={
-            "scripts/check.d/10-record": '#!/bin/sh\necho run >> "$CHECK_RUNS"\n'
-                                         '[ ! -e "$(dirname "$0")/../../FAIL" ]\n'})
+        self.sb.install("scripts/check", ".githooks/pre-commit", ".claude/hooks/workflow.py",
+                        extra={
+                            "scripts/check.d/10-record":
+                                '#!/bin/sh\necho run >> "$CHECK_RUNS"\n'
+                                '[ ! -e "$(dirname "$0")/../../FAIL" ]\n'})
         self.started, self.go = self.sb.root / "started", self.sb.root / "go"
         add_step(self.sb.repo, "05-wait", 'if [ -n "${WAIT:-}" ]; then touch "$STARTED"\n'
                  'while [ ! -e "$WAIT" ]; do sleep 0.1; done; fi')

@@ -1,7 +1,8 @@
 """scripts/squash-ticket, run as a process in a throwaway repo with a fake gh.
 
 The sandbox repo holds squash-ticket, the hooks' workflow.py and a scripts/check that
-fails when a file FAIL exists; the spec's integration branch XX-17 (pushed, in its
+fails when a file FAIL exists (OneDocRule also builds a sandbox holding the real
+scripts/check); the spec's integration branch XX-17 (pushed, in its
 worktree) and ticket branch XX-21 cut from it with two pushed commits, in its
 worktree. The fake gh says #21's parent is #17."""
 import json
@@ -44,6 +45,49 @@ class SquashTicket(unittest.TestCase):
         self.s.set_gh(runs=[{"databaseId": 1, "headBranch": "XX-21",
                              "headSha": sha or self.tip, "status": status,
                              "conclusion": conclusion, "url": "https://ci/1"}])
+
+    def change(self, path, text="changed\n"):
+        """Commit path on XX-21 and push it; its new tip has green CI."""
+        self.tip = self.s.commit(f"change {path}", {path: text}, cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "origin", "XX-21", cwd=self.ticket_wt)
+        self.ci("success")
+
+    def ticket_of(self, path):
+        """XX-21 afresh, cut from XX-17's tip with one pushed commit adding path (a
+        squash removes the old one; a refusal leaves it, so it is removed here); no CI
+        run on its tip."""
+        if self.ticket_wt.exists():
+            self.s.git("worktree", "remove", "--force", str(self.ticket_wt))
+        self.s.run(["git", "branch", "--quiet", "-D", "XX-21"])
+        self.s.worktree("XX-21", start="XX-17")
+        self.tip = self.s.commit(f"add {path}", {path: "x\n"}, cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "--force", "origin", "XX-21", cwd=self.ticket_wt)
+        self.s.set_gh(runs=[])
+
+    def configure(self, keys):
+        """Write .claude/starter.json: the sandbox's own, as setUp left it, plus keys."""
+        manifest = self.s.repo / ".claude/starter.json"
+        if not hasattr(self, "settings"):
+            self.settings = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps({**self.settings, **keys}) + "\n")
+
+    def spec_ci_os(self, *value):
+        """Commit ci_os = value (no value: no ci_os key) in XX-17's .claude/starter.json
+        and push it; the main checkout's copy is left as it is. Cut XX-21 afresh after
+        it (ticket_of) so the ticket's tip carries it."""
+        manifest = self.spec_wt / ".claude/starter.json"
+        settings = json.loads(manifest.read_text())
+        settings.pop("ci_os", None)
+        if value:
+            settings["ci_os"] = value[0]
+        self.s.commit("ci_os", {".claude/starter.json": json.dumps(settings) + "\n"},
+                      cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+
+    def run_lists(self):
+        """The --branch of each `gh run list` call, in order."""
+        return [c[c.index("--branch") + 1] for c in self.s.gh_calls()
+                if c[:2] == ["run", "list"]]
 
     def review_worktree(self):
         """The spec's review branch, XX-17-review, with one pushed commit and green CI;
@@ -91,6 +135,7 @@ class SquashTicket(unittest.TestCase):
 
 class Happy(SquashTicket):
     def test_squashes_pushes_comments_closes_and_cleans_up(self):
+        self.s.set_gh(runs=[])  # #185: no CI run on the tip is needed
         before = self.origin_tip("XX-17")
         out = self.squash("21")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -139,6 +184,7 @@ class Happy(SquashTicket):
 
 class Refusals(SquashTicket):
     def test_refuses_unless_ci_passed_on_the_exact_tip(self):
+        self.change(".github/workflows/x.yml")  # #185: a CI path needs CI on the tip
         for conclusion, sha, status, words in (
                 ("failure", None, "completed", ("ended 'failure'",)),
                 ("", None, "in_progress", ("still running",)),
@@ -394,9 +440,8 @@ class CiWorkflow(SquashTicket):
         self.manifest = self.s.repo / ".claude/starter.json"
         self.settings = json.loads(self.manifest.read_text())
 
-    def configure(self, keys):
-        self.manifest.write_text(json.dumps({**self.settings, **keys}) + "\n")
-
+    # #185: the spec tip's run is read first, then, for a diff touching a CI path,
+    # the ticket tip's.
     def asked_for(self):
         return [c[c.index("--workflow") + 1] for c in self.s.gh_calls()
                 if c[:2] == ["run", "list"]]
@@ -404,9 +449,10 @@ class CiWorkflow(SquashTicket):
     def squashes_on(self, case):
         keys, name = self.CASES[case]
         self.configure(keys)
+        self.change(".github/workflows/x.yml")
         out = self.squash("21")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(self.asked_for(), [name])
+        self.assertEqual(self.asked_for(), [name, name])
 
     def test_with_neither_key_it_waits_on_check_yml(self):
         self.squashes_on(0)
@@ -421,18 +467,20 @@ class CiWorkflow(SquashTicket):
         self.squashes_on(3)
 
     def test_refusal_without_a_run_names_the_resolved_workflow(self):
+        self.change(".github/workflows/x.yml")
         for keys, name in self.CASES:
             with self.subTest(keys=keys):
                 self.configure(keys)
                 self.ci("success", "0" * 40)
                 self.s.clear_gh_calls()
                 self.refused(self.squash("21"), f"gh workflow run {name} --ref XX-21")
-                self.assertEqual(self.asked_for(), [name])
+                self.assertEqual(self.asked_for(), [name, name])
 
     def test_on_its_own_ci_a_refusal_names_the_ci_workflow_key_as_the_fix(self):
         """A project whose own workflow isn't ci.yml finds no run, or gh fails on the
         unknown name; either way the fix is the key."""
         fix = "set `ci_workflow` in .claude/starter.json"
+        self.change(".github/workflows/x.yml")
         for keys, gh, words in (
                 ({"ci": "own"}, {"runs": []}, ("no CI run", "isn't ci.yml", fix)),
                 ({"ci": "own"}, {"fail": ["run list"]}, ("gh run list", fix)),
@@ -511,6 +559,187 @@ class CiWorkflow(SquashTicket):
         self.assertNotIn("names no ticket prefix", out.stderr)
 
 
+class CiOnTheTicketsTip(SquashTicket):
+    """#185: step 5's check on the squash is the gate, so CI must pass on the ticket's
+    tip only when its diff touches a path only CI runs (.claude/starter.json included),
+    or when ci_os, as the ticket's tip holds it, names a runner that isn't Linux and the
+    diff changes more than docs. ci_os is set on the spec branch, as a ticket's tip
+    inherits it."""
+
+    def needs_ci(self):
+        """With no run on the tip the squash is refused as today, changing nothing;
+        with a passing run it squashes."""
+        self.s.set_gh(runs=[])
+        before = self.state()
+        self.refused(self.squash("21"), "no CI run", "scripts/ci-run")
+        self.assertEqual(self.state(), before)
+        self.ci("success")
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def squashes_without_ci(self):
+        self.s.set_gh(runs=[])
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("the check on the squash is the gate", out.stdout)
+        self.assertEqual(self.run_lists(), ["XX-17"])  # the spec tip's read alone
+
+    def test_a_code_diff_squashes_with_no_run_on_its_tip(self):
+        self.squashes_without_ci()
+
+    def test_a_diff_touching_github_workflows_needs_ci_on_its_tip(self):
+        self.change(".github/workflows/x.yml")
+        self.needs_ci()
+
+    def test_a_diff_touching_a_ci_only_step_needs_ci_on_its_tip(self):
+        self.change("scripts/check.d/ci/90-e2e")
+        self.needs_ci()
+
+    def test_a_non_linux_ci_os_needs_ci_for_a_code_diff(self):
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.ticket_of("feature.py")
+        self.needs_ci()
+
+    def test_a_non_linux_ci_os_squashes_a_docs_only_diff_without_ci(self):
+        self.spec_ci_os(["ubuntu-latest", "windows-latest"])
+        self.ticket_of("docs/guide.md")
+        self.squashes_without_ci()
+
+    def test_a_ci_os_of_ubuntu_runners_alone_or_none_requires_nothing(self):
+        for value in (["ubuntu-latest", "ubuntu-22.04"],), ():
+            with self.subTest(value=value):
+                self.spec_ci_os(*value)
+                self.ticket_of(f"feature{len(value)}.py")
+                self.s.clear_gh_calls()
+                self.squashes_without_ci()
+
+    def test_a_ci_os_that_is_not_a_list_of_names_needs_ci_for_a_code_diff(self):
+        # #185 review, 2: [] passes all() but CI's os job rejects it.
+        for n, value in enumerate(("ubuntu-latest", [], ["ubuntu-latest", ""], [7])):
+            with self.subTest(value=value):
+                self.spec_ci_os(value)
+                self.ticket_of(f"feature{n}.py")
+                self.s.clear_gh_calls()
+                self.needs_ci()
+
+    # #185 review, 1: ci_os is the ticket's tip's, never the main checkout's.
+    def test_ci_os_on_the_spec_branch_gates_a_code_diff_the_main_checkout_does_not_know(self):
+        self.spec_ci_os(["ubuntu-latest", "macos-latest"])
+        self.ticket_of("feature.py")
+        self.needs_ci()
+
+    def test_ci_os_only_in_the_main_checkout_does_not_gate(self):
+        self.configure({"ci_os": ["ubuntu-latest", "macos-latest"]})
+        self.squashes_without_ci()
+
+    def test_a_ticket_changing_starter_json_needs_ci_on_its_tip(self):
+        for n, settings in enumerate((
+                '{"prefix": "XX", "ci_os": ["ubuntu-latest", "macos-latest"]}\n',
+                '{"prefix": "XX"}\n', "{not json\n")):
+            with self.subTest(settings=settings):
+                self.ticket_of(f"feature{n}.py")
+                self.change(".claude/starter.json", settings)
+                self.s.clear_gh_calls()
+                self.needs_ci()
+
+
+class SpecTip(SquashTicket):
+    """#185: the newest CI run on the spec branch's tip is read before anything else
+    of the squash; a failed one refuses, naming the run. In progress, or none, passes."""
+
+    def on_spec(self, conclusion, status="completed", sha=None):
+        """The fake gh lists one run on XX-17's tip (or on sha), at https://ci/9."""
+        self.s.set_gh(runs=[{"databaseId": 9, "headBranch": "XX-17",
+                             "headSha": sha or self.origin_tip("XX-17"), "status": status,
+                             "conclusion": conclusion, "url": "https://ci/9"}])
+
+    def squashes(self):
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_failed_run_refuses_before_anything_naming_it(self):
+        self.change(".github/workflows/x.yml")  # so the ticket's tip would be read too
+        for conclusion in ("failure", "cancelled", "timed_out", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.on_spec(conclusion)
+                self.s.clear_gh_calls()
+                before = self.state()
+                self.refused(self.squash("21"), f"ended {conclusion!r}", "https://ci/9",
+                             "fix the tip first")
+                self.assertEqual(self.state(), before)
+                self.assertEqual(self.run_lists(), ["XX-17"])
+
+    def test_a_run_in_progress_squashes(self):
+        self.on_spec("", status="in_progress")
+        self.squashes()
+
+    def test_no_run_squashes(self):
+        self.s.set_gh(runs=[])
+        self.squashes()
+
+    def test_a_skipped_or_neutral_run_squashes(self):
+        for conclusion in ("skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                self.ticket_of(f"{conclusion}.txt")
+                self.on_spec(conclusion)
+                self.squashes()
+
+    def test_a_failed_run_on_an_older_spec_commit_is_ignored(self):
+        older = self.origin_tip("XX-17")
+        self.s.commit("spec moves on", {"spec.txt": "s\n"}, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.on_spec("failure", sha=older)
+        self.squashes()
+
+    def test_a_failed_read_refuses_changing_nothing(self):
+        self.s.set_gh(fail=["run list"])
+        before = self.state()
+        self.refused(self.squash("21"), "gh run list")
+        self.assertEqual(self.state(), before)
+
+    def test_local_green_reads_no_ci(self):
+        self.on_spec("failure")
+        out = self.squash("--local-green", "21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.run_lists(), [])
+
+
+class OneDocRule(SquashTicket):
+    """#185: scripts/check's docs-only run and squash-ticket's ci_os rule take a doc to
+    be the same thing (workflow.is_doc())."""
+
+    PATHS = ("a.md", "docs/x.md", ".claude/x.md", ".agents/s/SKILL.md",
+             "scripts/check.d/x.md", "docs/agents/triage-labels.md", "x.MD", "a.py")
+    DOCS = ("a.md", "docs/x.md")
+
+    def check_says_doc(self, path):
+        """Whether scripts/check takes a branch adding only path as a docs-only change."""
+        c = GitSandbox()
+        self.addCleanup(c.close)
+        c.install("scripts/check", ".claude/hooks/workflow.py",
+                  extra={"scripts/check.d/10-step": "#!/bin/sh\nexit 0\n"})
+        c.git("checkout", "--quiet", "-b", "t")
+        c.commit("add", {path: "x\n"})
+        out = c.run([c.repo / "scripts/check"], env={"CI": ""})
+        return "10-step: skipped (docs-only change)" in out.stdout
+
+    def squash_says_doc(self, path):
+        """Whether squash-ticket, with Windows in the spec branch's ci_os, squashes a
+        ticket adding only path with no CI run on its tip."""
+        self.ticket_of(path)
+        out = self.squash("21")
+        if out.returncode != 0:
+            self.assertIn("no CI run", out.stderr)
+        return out.returncode == 0
+
+    def test_check_and_squash_ticket_classify_paths_alike(self):
+        self.spec_ci_os(["windows-latest"])
+        by_check = [p for p in self.PATHS if self.check_says_doc(p)]
+        by_squash = [p for p in self.PATHS if self.squash_says_doc(p)]
+        self.assertEqual(by_check, by_squash)
+        self.assertEqual(by_check, list(self.DOCS))
+
+
 class Labels(SquashTicket):
     """#9: a bug filed with --label needs-triage needs that label on the tracker."""
 
@@ -548,6 +777,16 @@ class GhTimeouts(GhTimedOut, SquashTicket):
                 self.timed_out(out, prefix)
                 self.assertEqual(self.writes(), [])
                 self.assertEqual(self.state(), before)
+
+    # #185: the spec tip's read is the only run list for a diff needing no CI on its
+    # tip.
+    def test_a_spec_tip_read_that_times_out_is_refused_changing_nothing(self):
+        self.s.set_gh(hang=["run list"])
+        before = self.state()
+        out = self.squash("21", env=FAST_GH)
+        self.timed_out(out, "run list --branch XX-17")
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.state(), before)
 
     def test_a_comment_that_times_out_is_maybe_made_and_nothing_is_closed(self):
         self.s.set_gh(hang=["issue comment"])

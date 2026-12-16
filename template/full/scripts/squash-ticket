@@ -20,16 +20,28 @@ or any worktree. In order it:
    workflow.regenerable() names, including the project's .claude/regenerable), when
    .claude/worktrees/<PREFIX>-<spec#> is on another branch, or when the branch to
    squash doesn't exist locally;
-3. refuses unless the newest run of the project's CI workflow (workflow.ci_workflow(),
-   which `--ci-workflow` prints) on the branch's exact tip (workflow.runs_on_tip(),
-   which needs gh 2.40.0 or later for `gh run list --commit`) passed. A push alone
-   may not start it on a ticket branch, so `scripts/ci-run` pushes, starts one with
+3. fetches the spec branch from origin and, before reading the branch's tip, refuses
+   when the newest run of the project's CI workflow (workflow.ci_workflow(), which
+   `--ci-workflow` prints) on the spec branch's tip (workflow.runs_on_tip(), which
+   needs gh 2.40.0 or later for `gh run list --commit`) failed: completed with any
+   conclusion but success, skipped or neutral. It names the run, to fix the tip first.
+   A run in progress, or none, does not refuse. Then CI on the branch's own tip is not
+   required, since step 5's check on the squashed result is the gate, unless the
+   branch's diff (from its merge base with the spec branch's tip to its tip) touches a
+   path only CI runs (CI_PATHS: .github/workflows/, scripts/check.d/ci/; and
+   .claude/starter.json, whose ci_os CI's `os` job reads), or `ci_os` in
+   .claude/starter.json at the branch's tip (never the main checkout's copy) names a
+   runner other than `ubuntu-…` (or isn't a non-empty list of names, which CI
+   rejects) and some changed path is not a doc (workflow.is_doc(), the rule
+   scripts/check's docs-only run uses). When it is required, it refuses unless the
+   newest run of the CI workflow on the branch's exact tip passed. A push alone may
+   not start it on a ticket branch, so `scripts/ci-run` pushes, starts one with
    `gh workflow run <workflow> --ref <branch>` (it needs a workflow_dispatch trigger)
    and waits for it.
-   With --local-green (GitHub Actions unavailable), it instead runs scripts/setup and
-   scripts/check on the tip in a throwaway worktree and posts commit status `check` =
-   success on it; the check's output is also copied to the check log
-   squash-<PREFIX>-<spec#>-<ticket#>-local-green.log (step 5);
+   With --local-green (GitHub Actions unavailable), it reads no CI: it instead runs
+   scripts/setup and scripts/check on the branch's tip in a throwaway worktree and
+   posts commit status `check` = success on it; the check's output is also copied to
+   the check log squash-<PREFIX>-<spec#>-<ticket#>-local-green.log (step 5);
 4. brings the spec branch's worktree up to date with origin (creating it if needed)
    and squashes the branch in as one commit, `<ticket title> (#n)` or
    `Review fixes for spec #n`, keeping the branch's Co-Authored-By trailers;
@@ -58,13 +70,17 @@ Steps 8 and 9 are best-effort: a failure is a warning, exit status stays 0. A co
 a failed commit, a failed setup, a red check or a failed push resets the spec branch to
 where it was,
 so the fix goes on the ticket branch and the command is simply run again. Exit status:
-0 done, 1 refused or failed, 2 usage or a bad STARTER_GH_TIMEOUT.
+0 done; 1 refused or failed: a step 1 or 2 refusal, a failed run on the spec branch's
+tip, a CI read that failed or timed out, a ticket's tip that step 3 requires CI on
+without a passing run, a red --local-green check, or a failure from step 4 on; 2 usage
+or a bad STARTER_GH_TIMEOUT.
 
 `--ci-workflow` prints the workflow step 3 waits on and exits 0, calling no gh and
 changing nothing; it exits 1 when .claude/starter.json can't be read or its
 `ci_workflow` isn't a non-empty string.
 """
 
+import json
 import os
 import shlex
 import subprocess
@@ -212,18 +228,93 @@ def pending(why, writes):
     return first + "".join(f"; then {command}" for command in commands[1:])
 
 
-def require_green(main, branch, tip, workflow_ci):
+def rename_hint(workflow_ci):
     """workflow_ci: workflow.ci_workflow()'s answer. When the project configured it
     (`"ci": "own"` or `ci_workflow`), a refusal names the `ci_workflow` key as the fix
     for a wrong name."""
-    ci = workflow_ci.name
-    rename = (f"; if the project's workflow isn't {ci}, set `ci_workflow` in "
-              f".claude/starter.json to its file name" if workflow_ci.configured else "")
+    if not workflow_ci.configured:
+        return ""
+    return (f"; if the project's workflow isn't {workflow_ci.name}, set `ci_workflow` in "
+            f".claude/starter.json to its file name")
+
+
+def ci_runs(main, branch, tip, workflow_ci):
+    """workflow.runs_on_tip() for the CI workflow, a failed read refused."""
     try:
-        on_tip = workflow.runs_on_tip(main, branch, tip, ci,
-                                      timeout=workflow.gh_timeout(workflow.GH_READ))
+        return workflow.runs_on_tip(main, branch, tip, workflow_ci.name,
+                                    timeout=workflow.gh_timeout(workflow.GH_READ))
     except RuntimeError as why:
-        raise Refused(f"{why}{rename}") from why
+        raise Refused(f"{why}{rename_hint(workflow_ci)}") from why
+
+
+# the conclusions of a finished run that don't make it a failure
+NOT_FAILED = ("success", "skipped", "neutral")
+
+
+def require_tip_not_red(main, spec_branch, spec_tip, workflow_ci):
+    """Refuse when the newest CI run on the spec branch's tip failed; a run in progress,
+    or none, passes."""
+    on_tip = ci_runs(main, spec_branch, spec_tip, workflow_ci)
+    if not on_tip:
+        return
+    newest = on_tip[0]
+    if newest.get("status") == "completed" and newest.get("conclusion") not in NOT_FAILED:
+        where = newest.get("url") or f"run {newest.get('databaseId')}"
+        raise Refused(f"CI on {spec_branch}'s tip {spec_tip[:12]} ended "
+                      f"{newest.get('conclusion')!r} ({where}): fix the tip first, then "
+                      f"re-run")
+
+
+# paths only CI runs: what a change there does is seen only in a CI run
+CI_PATHS = (".github/workflows/", "scripts/check.d/ci/")
+# CI's `os` job reads ci_os from it, so a change to it changes what CI runs
+STARTER_JSON = ".claude/starter.json"
+LINUX_RUNNER = "ubuntu-"
+DEFAULT_CI_OS = [LINUX_RUNNER + "latest"]  # check.yml's, when there is no ci_os
+MALFORMED = object()  # a ci_os CI's `os` job would reject
+
+
+def ci_os_at(main, tip):
+    """ci_os as .claude/starter.json at tip holds it, the config CI runs for that tip:
+    DEFAULT_CI_OS when the file or the key is absent, MALFORMED when the file isn't a
+    JSON object or ci_os isn't a non-empty list of non-empty strings (check.yml's own
+    test)."""
+    spec = f"{tip}:{STARTER_JSON}"
+    if run(["git", "cat-file", "-e", spec], main, check=False).returncode != 0:
+        return DEFAULT_CI_OS
+    try:
+        found = json.loads(git(main, "cat-file", "blob", spec))
+    except ValueError:
+        return MALFORMED
+    if not isinstance(found, dict):
+        return MALFORMED
+    oses = found.get("ci_os", DEFAULT_CI_OS)
+    if not (isinstance(oses, list) and oses and all(isinstance(o, str) and o for o in oses)):
+        return MALFORMED
+    return oses
+
+
+def ci_needed(oses, paths):
+    """Why CI must pass on a tip whose diff changes paths, or "" when step 5's check on
+    the squash is the gate: a path under CI_PATHS or STARTER_JSON, or oses (ci_os_at()'s
+    answer) not Linux alone (each an `ubuntu-…` name), MALFORMED included, with a path
+    that isn't a doc."""
+    for path in paths:
+        if path.startswith(CI_PATHS) or path == STARTER_JSON:
+            return f"it changes {path}, which only CI runs"
+    linux = oses is not MALFORMED and all(o.startswith(LINUX_RUNNER) for o in oses)
+    if not linux:
+        code = next((path for path in paths if not workflow.is_doc(path)), None)
+        if code:
+            shown = "malformed" if oses is MALFORMED else repr(oses)
+            return f"ci_os in {STARTER_JSON} at the tip is {shown} and it changes {code}"
+    return ""
+
+
+def require_green(main, branch, tip, workflow_ci):
+    ci = workflow_ci.name
+    rename = rename_hint(workflow_ci)
+    on_tip = ci_runs(main, branch, tip, workflow_ci)
     if not on_tip:
         raise Refused(f"no CI run on {branch}'s tip {tip[:12]}: run `scripts/ci-run` in "
                       f"{branch}'s worktree (it pushes, runs `gh workflow run {ci} --ref "
@@ -339,6 +430,11 @@ def squash(local_green, review, n):
     elif spec_branch in trees.values():
         elsewhere = next(p for p, b in trees.items() if b == spec_branch)
         raise Refused(f"{spec_branch} is checked out at {elsewhere}, not {spec_wt}")
+    git(main, "fetch", "--quiet", "origin", spec_branch)
+    remote = f"refs/remotes/origin/{spec_branch}"
+    if not local_green:
+        require_tip_not_red(main, spec_branch, git(main, "rev-parse", remote), ci)
+
     if git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{source}",
            check=False) == "":
         raise Refused(f"there is no local branch {source} to squash")
@@ -350,10 +446,15 @@ def squash(local_green, review, n):
         require_local_green(main, source, tip,
                             check_log(spec_branch, ticket, LOCAL_GREEN_LOG))
     else:
-        require_green(main, source, tip, ci)
-
-    git(main, "fetch", "--quiet", "origin", spec_branch)
-    remote = f"refs/remotes/origin/{spec_branch}"
+        fork = git(main, "merge-base", remote, tip)
+        changed = workflow.git_paths(main, "diff", "--name-only", "--no-renames", fork, tip)
+        why = ci_needed(ci_os_at(main, tip), changed)
+        if why:
+            say(f"CI must pass on {source}'s tip: {why}")
+            require_green(main, source, tip, ci)
+        else:
+            say(f"CI on {source}'s tip isn't required (no path only CI runs changed, and "
+                f"ci_os needs no other OS for it): the check on the squash is the gate")
     local = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{spec_branch}",
                 check=False) != ""
     if local and run(["git", "merge-base", "--is-ancestor", spec_branch, remote], main,
@@ -376,7 +477,7 @@ def squash(local_green, review, n):
     def undo(why):
         git(spec_wt, "reset", "--quiet", "--hard", base)
         return Refused(f"{why}; {spec_branch} is reset to {base[:12]} and nothing was "
-                       f"pushed. Fix it on {source}, push, wait for CI, and re-run")
+                       f"pushed. Fix it on {source} and re-run")
 
     merged = run(["git", "merge", "--squash", source], spec_wt, check=False)
     if merged.returncode != 0:

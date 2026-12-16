@@ -160,9 +160,9 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** code `scripts/setup` + overlay `setup.d`; `implement` skill patch; CI runs setup. Worktrees: doc only.
 
 ### Confirm the base is green before the first edit; a red base stops the work
-- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes. On a spec branch, CI's pass on the exact SHA is that test already run (› Tickets and specs, "An implementer's base is green when CI passed on the spec tip's exact SHA").
+- **Why:** The article found that a session should run a basic end-to-end test before new work and fix a broken app first, since a new feature "would likely make the problem worse"; a red base found after editing is mixed with the session's own changes. On a spec branch, CI's pass on the exact SHA is that test already run (› Tickets and specs, "An implementer's base is green when the newest CI run on the spec tip's exact SHA passed or is still running").
 - **Origin:** `docs/research/long-running-harnesses.md`; spec #54 (claude-starter #56); claude-starter spec #116 (#127).
-- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (`scripts/check`; a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (CI's pass on the spec tip's exact SHA counts, else `scripts/check`; red: report to the orchestrator, don't build). Doc only.
+- **Enforced:** code `docs/agents/git-workflow.md` › The loop step 4 (`scripts/check`; a fix for the red step goes on), reached before the first edit through the code `CLAUDE.md` block; full `implementer-brief.md` step 4 (the newest CI run on the spec tip's exact SHA, passed or still running, counts, else `scripts/check`; red: report to the orchestrator, don't build). Doc only.
 
 ### A script sets up every worktree it checks or leaves checked out
 - **Why:** A ticket or PR that adds a dependency left the spec worktree (or, after a merge, the main checkout) on the old install: the squash's `scripts/check` failed on `tsc` from a stale `node_modules`, and `main` was red until someone ran `scripts/setup` by hand.
@@ -503,15 +503,15 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** `docs/research/long-running-harnesses.md` (Anthropic, "Effective harnesses for long-running agents"); spec #54, ticket #61.
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### `scripts/ci-run` starts the project's CI workflow on a ticket branch and waits on the run at the exact tip
+### When CI must pass on a ticket's tip, `scripts/ci-run` starts the project's CI workflow on the ticket branch and waits on the run at the exact tip
 - **Why:** `check.yml` runs only on PRs and `main`; the fact lived only in `squash-ticket`'s docstring, so each implementer discovered it or the orchestrator repeated it in every brief, and `gh run list --limit 1` right after a dispatch could pick up an older run. Naming the `gh workflow run` command in the brief still left each implementer to write the dispatch and wait itself.
-- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6); moved into a script by claude-starter spec #116 (#121).
-- **Enforced:** full `scripts/ci-run` (keys on HEAD's SHA through `workflow.runs_on_tip()`), tested in `scripts/tests/test_ci_run.py`; `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip, through the same `runs_on_tip()`.
+- **Origin:** over-notes spec #1 and spec #21; bean-gpt spec #1 (claude-starter #6); moved into a script by claude-starter spec #116 (#121); needed only when `squash-ticket` requires CI on the tip since claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/ci-run` (keys on HEAD's SHA through `workflow.runs_on_tip()`), tested in `scripts/tests/test_ci_run.py`; `docs/agents/implementer-brief.md` step 10; `scripts/squash-ticket` refuses a branch without a green run on its exact tip, through the same `runs_on_tip()`, in the cases its docstring's step 3 names (tests: `test_squash_ticket.py` `CiOnTheTicketsTip`).
 
-### An implementer starts and waits on CI through `scripts/ci-run`, and never polls the harness's task output files
+### An implementer starts and waits on CI only through `scripts/ci-run`, and only when `squash-ticket` requires CI on its tip, and never polls the harness's task output files
 - **Why:** In claude-starter #107 a `;` chain, which runs each command whatever the one before it did, started CI on a stale commit. Implementers who waited by polling the harness's task output files left orphan loops running. One script that pushes first, refuses to dispatch after a failed push, and bounds its own wait removes both.
-- **Origin:** claude-starter spec #104 retro (spec #116, #121).
-- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
+- **Origin:** claude-starter spec #104 retro (spec #116, #121); only when required, claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/ci-run`, tested in `scripts/tests/test_ci_run.py` (a refused push starts no CI); when it runs: full `implementer-brief.md` step 10 and code `docs/agents/git-workflow.md` › Waiting on CI (doc only); the no-polling rule: code `docs/agents/git-workflow.md` › Waiting on CI, which `implementer-brief.md` step 10 points to (doc only).
 
 ### A proof script, a check run by hand included, is committed as a test; "fails before the fix" runs the old code in its own worktree
 - **Why:** About 64 browser checks of page-state races, and nine Electron drive scripts, lived only in cleared scratchpads, so a later ticket reopened a bug with nothing failing; proving "fails on the old code" meant checking old files out over the implementer's own work. In Clutchison/bean-gpt#52, story 25 was "checked by hand" with no committed test; the review flagged it and it cost a fix round. The proof-script rule didn't say a hand-run check is one.
@@ -558,9 +558,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** over-notes spec #14 (#9); this repo lacked `spec` and `ready-for-agent` when spec #41 was filed.
 - **Enforced:** code `scripts/apply-ruleset --yes` creates (`gh label create --force`) every label in a table of core `docs/agents/triage-labels.md`, read by `workflow.triage_labels()` so the list cannot drift; full `squash-ticket` refuses at its first step while one is missing, naming that command. Tests: `test_apply_ruleset.py`, `test_squash_ticket.py` `Labels`.
 
-### `squash-ticket` merges a ticket into its spec branch only on green CI at the exact tip, then closes the ticket
-- **Origin:** poker-coach `scripts/squash-ticket`.
-- **Enforced:** full `scripts/squash-ticket`.
+### `squash-ticket` merges a ticket into its spec branch only once `scripts/check` passes on the squashed result, and on green CI at the ticket's exact tip only when its diff needs CI; then it closes the ticket
+- **Origin:** poker-coach `scripts/squash-ticket`; CI on the tip only when needed, claude-starter spec #171 (#185).
+- **Enforced:** full `scripts/squash-ticket` (its docstring's steps 3 and 5). Tests: `test_squash_ticket.py` `CiOnTheTicketsTip`, `Refusals`.
+
+### A ticket squashes on the check of the squashed result; CI runs on the spec branch, and a red spec tip refuses the next squash
+- **Why:** Spec #170 (10 tickets) took about 7¼ hours with about 12 fix rounds, and each ticket and each fix round waited about 13 minutes for CI on the ticket's tip before its squash, although `squash-ticket` already ran `scripts/check` on the squashed result. CI's own catch (other OSes, CI-only steps, the workflows themselves) moves to the spec branch, so a ticket whose diff only CI can judge (a CI path, or more than docs under a non-Linux `ci_os`) still needs CI on its tip, and refusing to squash onto a red spec tip keeps a broken tip from being built on.
+- **Origin:** claude-starter spec #171 (#185), from spec #170's timings; `docs/research/process-patterns-evidence.md` (section 4).
+- **Enforced:** full `scripts/squash-ticket` (its docstring's step 3: reads the newest run on the spec tip first and refuses a failed one; requires CI on the ticket's tip only for a CI path (`.claude/starter.json` included) or a non-Linux or malformed `ci_os`, read at the ticket's tip, with a non-doc path, by `workflow.is_doc()`, the rule `scripts/check`'s docs-only run uses). Tests: `test_squash_ticket.py` `SpecTip`, `CiOnTheTicketsTip`, `OneDocRule`, `GhTimeouts`. Waiting on the spec branch's CI after each squash: full `orchestrating.md` › Squashing into the spec branch; doc only.
 
 ### A gate's output goes to a file, and its failure names that file
 - **Why:** In bean-gpt spec #84 a squash's `scripts/check` failed on a race, but the command ran through `| tail`, so the failing test's output, the race's only evidence, was lost; claude-starter spec #104 lost a failing check's output the same way. A log the gate writes itself survives whatever its caller does to its output.
@@ -577,14 +582,14 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** spec #76's retro, recorded on claude-starter#83 (claude-starter#93).
 - **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec (two tickets share a hunk when their texts name the same section, function, helper or fake to edit). Doc only.
 
-### A ticket with no predecessor never merges the spec tip; one with a predecessor, or built ahead of its turn, stops at local green and reports "waiting on #<n>" while it is open, and merges the tip once, when told it landed
+### A ticket with a predecessor starts only after that predecessor is squashed in, from the spec tip it left; a ticket branch merges the spec tip only when its own squash conflicts
 - **Why:** In bean-gpt spec #84 tickets built ahead of their turn merged the spec branch after every squash: #92 merged five times and #91 three, each with a full check and two CI runs. In claude-starter spec #104 implementers with no predecessor merged again each time a sibling landed: #106 merged three times, each followed by a 3-minute check, about 12 minutes on the critical path. `squash-ticket` merges and checks the squashed result anyway, and sends a conflict back. In bean-gpt spec #59 implementers pushed and ran CI before their predecessor landed, then merged it and ran CI again: an extra Linux and Windows round per ticket. Merging the tip before the predecessor lands is a second merge for the same reason (`spec-workflow.md` › Keeping branches current).
-- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127); retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93).
-- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket (the merge rule, its one home); `implementer-brief.md` step 8, and `orchestrating.md` › Starting a spec and › Squashing into the spec branch (only the implementer whose predecessor landed is told), point there. Doc only.
+- **Origin:** retro of Clutchison/bean-gpt#84; retro of claude-starter spec #104, #106 (spec #116, #127); retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (Clutchison/bean-gpt#55 and #52), lesson claude-starter#83 (claude-starter#93); start after the predecessor's squash, claude-starter spec #171 (#185).
+- **Enforced:** full `docs/agents/orchestrating.md` › Starting a spec (a ticket with a predecessor is not startable until it is squashed in) and › Squashing into the spec branch (after each squash, start the tickets whose predecessor landed); `docs/agents/building-a-ticket.md` › Building a ticket (the merge rule, its one home), which `implementer-brief.md` step 8 points to; `spec-workflow.md` step 4 (a frontier ticket). Doc only.
 
-### An implementer's base is green when CI passed on the spec tip's exact SHA
+### An implementer's base is green when the newest CI run on the spec tip's exact SHA passed or is still running
 - **Why:** In claude-starter spec #104 all seven implementers ran the base check on a SHA that CI had already passed. Any event counts, since on a spec branch CI often runs only as the draft PR's `pull_request` runs; with no passed run on that SHA, `scripts/check` runs as before.
-- **Origin:** retro of claude-starter spec #104 (spec #116, #127).
+- **Origin:** retro of claude-starter spec #104 (spec #116, #127); a run still in progress counts since claude-starter spec #171 (#185), because `squash-ticket` checked the squashed result before pushing it.
 - **Enforced:** full `docs/agents/implementer-brief.md` step 4 (`gh run list --commit <sha> --workflow <workflow>`). Doc only.
 
 ### Before the hand-back, an implementer checks every sentence it added against its tip and takes each count from a command

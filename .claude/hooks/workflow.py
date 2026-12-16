@@ -42,9 +42,12 @@ Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr, scripts/ci-
 ci_workflow() names the project's CI workflow, and whether the project chose it,
 from the .claude/starter.json read_config() reads (refusing one it can't read).
 runs_on_tip() lists that workflow's runs on a branch's exact tip, newest first:
-scripts/squash-ticket requires one green, and scripts/ci-run starts and waits on one.
+scripts/squash-ticket reads the newest on the spec branch's tip, and requires one green
+on a ticket's tip when its step 3 says so; scripts/ci-run starts and waits on one.
 
 triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
+is_doc() says which paths are docs: scripts/check's docs-only run (which runs it with
+python3 from .claude/hooks) and scripts/squash-ticket both classify paths with it.
 
 git_paths() and status() read git's paths with -z, never parsing quoted output.
 
@@ -429,6 +432,24 @@ def triage_labels(root):
     except OSError:
         return None
     return [(m.group(1), m.group(2)) for m in map(_LABEL_ROW.match, lines) if m]
+
+
+# what is never a doc: a folder holding skills, settings, patches or check steps, and
+# a doc that scripts parse
+_NOT_DOC_FOLDERS = frozenset({".claude", ".agents", "scripts"})
+_PARSED_DOC = ("docs", "agents", "triage-labels.md")
+
+
+def is_doc(path):
+    """Whether path (a repo path as git prints it with -z, `/`-separated) is a doc: it
+    ends in `.md` (case-sensitive), no folder in it is named .claude, .agents or scripts
+    (a file in scripts/check.d is a step), it isn't docs/agents/triage-labels.md at any
+    depth, and it holds no newline (such a name is never taken for a doc). The rule's
+    one home: scripts/check's docs-only run and scripts/squash-ticket both classify
+    paths with it."""
+    parts = path.split("/")
+    return (path.endswith(".md") and "\n" not in path
+            and _NOT_DOC_FOLDERS.isdisjoint(parts[:-1]) and tuple(parts[-3:]) != _PARSED_DOC)
 
 
 def branch_of(directory):

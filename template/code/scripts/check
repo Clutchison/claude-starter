@@ -165,11 +165,10 @@ fi
 # submodule) and untracked, not-ignored. A submodule (mode 160000 at either end of a
 # diff, read from --raw) forces the full run, whatever its path. Each git read goes to a
 # temp file, never into a pipe (sh has no pipefail), with its status checked, so a
-# failed read means the full run. A doc: a path ending in `.md` (case-sensitive) with no
-# component named .claude, .agents (skills, settings, patches) or scripts (a file in
-# scripts/check.d is a step), and not docs/agents/triage-labels.md (scripts parse it).
-# The -z lists are read one path per line after `tr`: a path holding a newline reads as
-# several, and an empty line or a non-doc piece forces the full run. A step reads docs
+# failed read means the full run. A doc is what workflow.is_doc() (.claude/hooks/
+# workflow.py, the rule's one home) says, asked with python3 of each path of the -z
+# list as git prints it; an empty list, or python3 or the module failing, means the
+# full run. A step reads docs
 # when its leading comment block (after the #! line, up to the first line not starting
 # with #; a Python step's line 2, before its docstring) holds the exact line
 # `# reads: docs`; a project whose tests read Markdown (doctest over *.md) declares that
@@ -194,10 +193,11 @@ docs_only() (
 		diffs --raw >"$tmp/raw" && tr '\0' '\n' <"$tmp/raw" >"$tmp/modes" &&
 		{ LC_ALL=C grep -E '^:(160000 [0-7]+|[0-7]+ 160000) ' "$tmp/modes" >/dev/null
 			[ $? -eq 1 ]; } &&
-		tr '\0' '\n' <"$tmp/z" >"$tmp/paths" && [ -s "$tmp/paths" ] &&
-		{ LC_ALL=C grep -v '\.md$' "$tmp/paths" >/dev/null; [ $? -eq 1 ]; } &&
-		{ LC_ALL=C grep -E '(^|/)(\.claude|\.agents|scripts)/|(^|/)docs/agents/triage-labels\.md$' \
-			"$tmp/paths" >/dev/null; [ $? -eq 1 ]; }
+		[ -s "$tmp/z" ] && python3 -B -c 'import os, sys
+sys.path.insert(0, os.path.join(".claude", "hooks"))
+import workflow
+paths = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+sys.exit(not all(workflow.is_doc(os.fsdecode(p)) for p in paths))' "$tmp/z"
 	rc=$?
 	rm -rf "$tmp"
 	exit $rc

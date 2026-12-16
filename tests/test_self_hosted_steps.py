@@ -19,7 +19,7 @@ class SelfHostedSteps(unittest.TestCase):
     def test_83_runs_in_a_docs_only_run(self):
         sb = GitSandbox()
         self.addCleanup(sb.close)
-        sb.install("scripts/check", extra={
+        sb.install("scripts/check", ".claude/hooks/workflow.py", extra={
             f"scripts/check.d/{name}": stub(name)
             for name in ("80-starter-tests", "83-self-hosted-in-sync")})
         sb.commit("doc edit", {"template/code/docs/agents/notes.md": "notes\n"})

@@ -7,14 +7,12 @@ from pathlib import Path
 
 STARTER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(STARTER / "template/code/.claude/hooks/tests"))
-from gitsandbox import GitSandbox, leading_comments  # noqa: E402  (installs from template/code)
+from gitsandbox import GitSandbox, stub_step  # noqa: E402  (installs from template/code)
 
 
 def stub(name):
-    """Step name's real leading comment block under #!/bin/sh, then a line saying it
-    ran."""
-    block = leading_comments(STARTER / "scripts/check.d" / name)
-    return "\n".join(["#!/bin/sh", *block, f"echo {name} ran", "exit 0", ""])
+    """This repo's step name as a stand-in script: gitsandbox.stub_step under #!/bin/sh."""
+    return f"#!/bin/sh\n{stub_step(STARTER / 'scripts/check.d' / name, name)}\n"
 
 
 class SelfHostedSteps(unittest.TestCase):

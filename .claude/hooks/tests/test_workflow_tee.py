@@ -144,7 +144,7 @@ class ClosedPipe(unittest.TestCase):
     raises OSError EINVAL, not BrokenPipeError; without muting it the script crashed
     with exit 120 (#147). Elsewhere EINVAL is a real write error (an O_DIRECT file,
     procfs) and still raises. The EINVAL tests run on any OS as on Windows, through
-    workflow.GONE_READER_ERRNOS."""
+    workflow.CLOSED_PIPE_ERRNOS."""
 
     def setUp(self):
         self.muted = []
@@ -153,7 +153,7 @@ class ClosedPipe(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def as_on_windows(self):
-        return mock.patch.object(workflow, "GONE_READER_ERRNOS", frozenset({errno.EINVAL}))
+        return mock.patch.object(workflow, "CLOSED_PIPE_ERRNOS", frozenset({errno.EINVAL}))
 
     def test_say_mutes_stdout_when_its_reader_is_gone_as_windows_reports_it(self):
         stdout = Stream(errno.EINVAL)

@@ -19,9 +19,10 @@ In order it:
    stops here;
 4. reads the PR's state every --interval seconds (30) for up to --timeout (540),
    updating it again whenever another merge leaves it behind. A failed read is tried
-   again only when workflow.can_pass says it can pass on a second try, or when the
-   wait's deadline cut it short; any other ends the wait with exit 1, naming gh's
-   message. Only GitHub saying CLOSED is taken as closed.
+   again only when workflow.can_pass says it can pass on a second try, or when it
+   timed out, at GH_READ or at what is left of the wait's deadline, whichever comes
+   first; any other ends the wait with exit 1, naming gh's message. Only GitHub
+   saying CLOSED is taken as closed.
    CLOSED or conflicting with main: exit 1, nothing changed locally; not merged in
    time: exit 3, run it again;
 5. once MERGED, catches up as the SessionStart hook does (workflow.catch_up): fetch,

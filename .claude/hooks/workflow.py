@@ -24,18 +24,19 @@ tee() runs a command and copies its output to a log file as it streams, so a cal
 that cuts the script's own output (`| tail`) still finds all of it in the log.
 mute() points a stream whose reader went away (`| head`) at the null device, so a
 script finishes its steps instead of stopping at its next line of output; muting()
-calls it when a write fails because is_closed_pipe(), and re-raises any other write
-error. say() and warn() print a script's lines through muting() (scripts/merge-pr,
-scripts/squash-ticket, scripts/ci-run).
+calls it when is_closed_pipe() says a write failed because its reader is gone, and
+re-raises any other write error. say() and warn() print a script's lines through
+muting() (scripts/merge-pr, scripts/squash-ticket, scripts/ci-run).
 
 gh_out() runs a gh command and returns its output, raising GhFailed (a RuntimeError,
 which keeps gh's own message apart from the call) when it fails, and GhTimeout (a
 RuntimeError) when it runs past its timeout; gh_json() parses that output as JSON;
-each names the call quoted, to run as pasted. workflow.can_pass() says whether a
-failed gh call in a wait may pass when asked again: the one rule for every wait's
-retries (scripts/ci-run, scripts/merge-pr). gh_timeout() gives a single gh call its
-timeout: GH_READ, GH_WRITE or GH_MERGE, or for every call the STARTER_GH_TIMEOUT
-setting, which tests set to wait about 1 s.
+each names the call quoted, to run as pasted. can_pass() says whether a failed gh
+call in a wait may pass when asked again: the one rule for every wait's failed reads
+that aren't timeouts (scripts/ci-run, scripts/merge-pr; a GhTimeout is each script's
+own call: ci-run re-raises it, merge-pr tries the read again). gh_timeout() gives a
+single gh call its timeout: GH_READ, GH_WRITE or GH_MERGE, or for every call the
+STARTER_GH_TIMEOUT setting, which tests set to wait about 1 s.
 Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr, scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
@@ -246,6 +247,10 @@ def gh_json(cwd, *args, timeout=None):
 _PASSING = re.compile(r"HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|timeout|connection|"
                       r"connecting|could not resolve host|no such host|dial tcp|"
                       r"unexpected EOF|\bEOF\b|TLS handshake|network", re.IGNORECASE)
+# a permanent failure, judged first, so a name in gh's message (a repo, a workflow, a
+# branch) that holds a _PASSING word never makes it pass: can_pass()'s docstring
+_PERMANENT = re.compile(r"HTTP 4(?!29)\d\d|could not resolve to an?\b|"
+                        r"could not find any workflows", re.IGNORECASE)
 # a URL gh echoes in its message (`HTTP 404: Not Found (https://…)`), whose owner, repo,
 # branch or host the caller chose
 _URL = re.compile(r"\bhttps?://[^\s()\"']*", re.IGNORECASE)
@@ -259,12 +264,17 @@ def can_pass(error):
     or rate limit, or a network error (a timeout, a connection error, a DNS failure:
     `could not resolve host`, an EOF, a TLS handshake). Anything else won't: an auth
     error, any other HTTP 4xx, an unknown PR, run or workflow, an error that isn't a
-    GhFailed. A GhTimeout isn't judged here: a wait that retries a call cut short by
-    its deadline says so itself."""
+    GhFailed; a message naming a permanent failure (an HTTP 4xx other than 429,
+    `Could not resolve to a …`, `could not find any workflows`) never passes, even
+    when a name in it holds one of the words above. A GhTimeout isn't judged here: a
+    wait that retries a call cut short by its deadline says so itself."""
     if isinstance(error, ValueError):
         return True
     if isinstance(error, GhFailed):
-        return error.code < 0 or bool(_PASSING.search(_URL.sub("", error.message)))
+        if error.code < 0:
+            return True
+        said = _URL.sub("", error.message)
+        return not _PERMANENT.search(said) and bool(_PASSING.search(said))
     return False
 
 
@@ -817,13 +827,13 @@ class LogFailed(Exception):
 # gone: on Windows EINVAL, as its C runtime reports ERROR_NO_DATA, a pipe whose reader
 # has closed; elsewhere none, since EINVAL there is a real write error (an O_DIRECT
 # file, procfs).
-GONE_READER_ERRNOS = frozenset({errno.EINVAL}) if os.name == "nt" else frozenset()
+CLOSED_PIPE_ERRNOS = frozenset({errno.EINVAL}) if os.name == "nt" else frozenset()
 
 
 def is_closed_pipe(error):
     """Whether OSError error is a write's reader having gone: a BrokenPipeError, or an
-    errno in GONE_READER_ERRNOS (EINVAL, only on Windows)."""
-    return isinstance(error, BrokenPipeError) or error.errno in GONE_READER_ERRNOS
+    errno in CLOSED_PIPE_ERRNOS (EINVAL, only on Windows)."""
+    return isinstance(error, BrokenPipeError) or error.errno in CLOSED_PIPE_ERRNOS
 
 
 def mute(stream):

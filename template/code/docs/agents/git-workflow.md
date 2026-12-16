@@ -27,7 +27,7 @@ Never stack work on a red tip, local or CI: fix it on a new branch first.
 
 A heavy suite (browser e2e, real-engine or model tests) goes in `scripts/check.d/ci/` as a CI-only step, named like any other (`90-e2e`), so the pre-commit hook stays fast. `scripts/check` runs those steps after the rest only when `CI` is set, and names each one it skips otherwise. CI sets `CI`, and so does `--local-green`, so both run everything; to run them yourself, `CI=1 scripts/check`. Never guard a step with its own `if [ -z "$CI" ]`: then nothing says it was skipped.
 
-A docs-only change takes a short run: when `CI` is unset and every changed path is a doc, `scripts/check` runs only the steps that declare `# reads: docs` and writes no green stamp. CI and `--local-green` always run every step. Which paths count, what a doc is and how a step opts in: the comment starting "The docs-only run" in `scripts/check`.
+A docs-only change can take a short run: the comment starting "The docs-only run" in `scripts/check` says when, and which steps it runs.
 
 ## Workflows that write
 

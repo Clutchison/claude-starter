@@ -133,7 +133,8 @@ READ = "`gh pr view 5 --json number,state,baseRefName,headRefName,headRefOid," \
 
 
 # #145: the wait retries only a read that can pass on a second try (workflow.can_pass,
-# or a read cut short by the wait's deadline); any other failed read ends it with exit 1.
+# or a read that timed out, at GH_READ or the wait's deadline: GhTimeouts); any other
+# failed read ends it with exit 1.
 class RetriedReads(MergePr):
     def test_reads_failing_in_the_wait_loop_are_said_and_retried(self):
         self.pr(states=["OPEN", "OPEN", "MERGED"])
@@ -296,6 +297,8 @@ class GhTimeouts(GhTimedOut, MergePr):
         self.assertIn(f"PR #5: scripts/check failed locally on {new[:12]}", out.stderr)
         self.assertNotIn("has not merged within", out.stderr)
 
+    # #151 review, 2: a read that times out at its own bound (GH_READ, here 1 s) with
+    # the wait's deadline still ahead is tried again, as merge-pr's step 4 says.
     def test_a_read_in_the_wait_keeps_its_own_bound(self):
         self.pr()
         self.after_merge(hang=["pr view"])

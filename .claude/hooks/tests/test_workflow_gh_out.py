@@ -1,5 +1,6 @@
-"""workflow.gh_out and gh_json, called directly against the sandbox's fake gh: the one
-place a gh call's error text is built (#145)."""
+"""workflow.gh_out and gh_json, called directly against the sandbox's fake gh: the error
+text they build for a failed gh call (#145). Not every gh call goes through them:
+post_check_status() (#155) and look_up() still build their own."""
 import os
 import sys
 import unittest

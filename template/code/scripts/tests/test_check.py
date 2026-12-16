@@ -19,7 +19,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox, command, leading_comments  # noqa: E402
+from gitsandbox import GitSandbox, command, stub_step  # noqa: E402
 
 CHECK = Path(__file__).resolve().parents[1] / "check"
 HOOK = Path(__file__).resolve().parents[2] / ".githooks/pre-commit"
@@ -482,8 +482,10 @@ class DocsOnly(HookRepo):
         self.commit("labels", {"docs/agents/triage-labels.md": "labels\n"})
         self.full()
 
+    # #151 review, 10: the upper-case name is one neither the base (README.md) nor
+    # notes.md holds in any case, since Windows' file system ignores case.
     def test_a_non_markdown_change_runs_every_step(self):
-        for path in ("a.txt", "README.MD"):
+        for path in ("a.txt", "GUIDE.MD"):
             with self.subTest(path):
                 self.commit("change", {"notes.md": "notes\n", path: "changed\n"})
                 self.full()
@@ -576,8 +578,7 @@ class DocsOnly(HookRepo):
         if real is None:
             self.skipTest(f"this project has no {name}")
         as_name = as_name or name
-        add_step(self.sb.repo, as_name,
-                 "\n".join(leading_comments(real)) + f"\necho {as_name} ran")
+        add_step(self.sb.repo, as_name, stub_step(real, as_name))
 
     def test_the_managed_doc_steps_declare_the_header(self):
         for name in ("25-glossary-avoid", "26-doc-pointers", "52-prettier-check"):

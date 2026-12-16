@@ -93,6 +93,9 @@ Shared test helpers
 - `leading_comments(path)`: a script's leading comment block, the lines after its `#!`
   line up to the first not starting with `#`, where `scripts/check` reads a step's
   `# reads: docs`.
+- `stub_step(path, name)`: the body of a stand-in for the check step at path, under
+  `name`: its leading comment block, then `echo <name> ran`, so a test sees whether
+  `scripts/check` ran it.
 """
 
 import importlib.machinery
@@ -444,6 +447,13 @@ def leading_comments(path):
     lines = Path(path).read_text().splitlines()[1:]
     end = next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
     return lines[:end]
+
+
+def stub_step(path, name):
+    """The body (no #! line) of a stand-in for the check step at path, written as step
+    name: the step's leading_comments(), which say which runs keep it, then
+    `echo <name> ran`."""
+    return "\n".join([*leading_comments(path), f"echo {name} ran"])
 
 
 def load_script(path):

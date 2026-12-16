@@ -66,6 +66,20 @@ class CanPass(unittest.TestCase):
             with self.subTest(message):
                 self.assertFalse(workflow.can_pass(failed(message)))
 
+    # #151 review, 1: a permanent failure is never can-pass, even when a name in gh's
+    # own message (a repo, a workflow, a branch) holds a passing word.
+    def test_a_permanent_failure_naming_a_passing_word_cannot_pass(self):
+        for message in (
+                "GraphQL: Could not resolve to a Repository with the name "
+                "'acme/network-api'. (repository)",
+                "GraphQL: Could not resolve to an Issue with the number of 7 in "
+                "'acme/timeout-lib'. (repository.issue)",
+                "could not find any workflows named ci-timeout.yml",
+                "HTTP 404: workflow connection-check.yml not found on branch eof-fix",
+                "HTTP 422: No ref found for: network-sim"):
+            with self.subTest(message):
+                self.assertFalse(workflow.can_pass(failed(message)))
+
     def test_a_server_error_echoing_its_url_can_pass(self):
         self.assertTrue(workflow.can_pass(failed(
             "HTTP 502: Bad Gateway (https://api.github.com/repos/acme/app/actions/runs)")))

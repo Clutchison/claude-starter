@@ -249,6 +249,16 @@ def gh_json(cwd, *args, timeout=None):
         raise ValueError(f"`{shlex.join(['gh', *args])}` gave no JSON: {e}") from None
 
 
+def issue_comments(cwd, n, timeout):
+    """Every comment on issue n, oldest first, each as GitHub's API gives it (body,
+    id, html_url, ...). `gh api --paginate --slurp` prints an array of pages (and
+    cannot be combined with --jq), so the pages are joined here. Raises as gh_json()
+    does."""
+    pages = gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{n}/comments",
+                    "--paginate", "--slurp", timeout=timeout)
+    return [c for page in pages for c in page]
+
+
 # the cases: can_pass()'s docstring
 _PASSING = re.compile(r"HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|timeout|connection|"
                       r"connecting|could not resolve host|no such host|dial tcp|"

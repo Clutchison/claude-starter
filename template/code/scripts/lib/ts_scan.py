@@ -1,9 +1,10 @@
 """Scanning TypeScript source for its code, apart from strings and comments, for
 test-file scans: TEST_FILE, the one definition of a TypeScript test file's name,
-and titles(), the test titles in one (titles_at(), with the line of each).
-Imported (not run) by scripts/removed-tests and check.d/25-glossary-avoid.
+titles(), the test titles in one (titles_at(), with the line of each), and
+leaves(), its leaf tests with their bodies. Imported (not run) by
+scripts/removed-tests, scripts/squash-ticket and check.d/25-glossary-avoid.
 
-Every function but titles() keeps the text's length and its newlines, so an index
+Every function but titles() and leaves() keeps the text's length and its newlines, so an index
 or line number in what it returns is one in the text it was given.
 
 Limits: a template literal holding a nested backtick (`${`x`}`) ends early; a
@@ -11,6 +12,7 @@ regular-expression literal holding a quote or `//` can confuse the scan; so can 
 apostrophe outside a string (JSX text such as `Don't`), which reads as an opening
 quote."""
 import re
+import textwrap
 
 QUOTES = "'\"`"
 
@@ -131,6 +133,14 @@ def titles_at(text):
     it. Nor is a call inside a string or template (`fmt("it('x')")`): calls are
     matched on code_only() text, and each title is taken from the original. A
     title passed as a variable (`it(name, ...)`) isn't read."""
+    blanked, _, calls = _titled_calls(text)
+    return [(blanked.count("\n", 0, at) + 1, title) for _, at, title in calls]
+
+
+def _titled_calls(text):
+    """titles_at()'s scan: (text with comments blanked, its code_only(), and
+    (match, index, title) for each titled call, the match on the code and the index
+    where the title's string opens)."""
     text = blank_comments(text)
     code = code_only(text)
     found = []
@@ -148,5 +158,32 @@ def titles_at(text):
         while i < len(code) and code[i].isspace():
             i += 1
         if i < len(code) and code[i] in QUOTES:
-            found.append((text.count("\n", 0, i) + 1, text[i + 1:skip_string(text, i) - 1]))
+            found.append((m, i, text[i + 1:skip_string(text, i) - 1]))
+    return text, code, found
+
+
+def leaves(text):
+    """(full title, body) for each leaf test in text, in source order: each `it` or
+    `test` call titles_at() reads, its title prefixed by the titles of the groups
+    around it (`outer > inner > leaf`). A group is any call with `describe` in its
+    name or chain (`describe.only`, Playwright's `test.describe.serial`), and is no
+    leaf.
+    The body is the whole call, with every call chained on it (call_end()), from the
+    start of its first line, each line's trailing whitespace stripped and the common
+    indentation removed (textwrap.dedent), so re-indenting a whole test changes
+    nothing; a comment inside it is part of it. Limits: titles_at()'s, and a
+    `describe` titled by a variable adds nothing to its leaves' titles."""
+    _, code, calls = _titled_calls(text)
+    groups, found = [], []  # groups: (end, title) of each describe still open
+    for m, _, title in calls:
+        start = m.start()
+        while groups and groups[-1][0] <= start:
+            groups.pop()
+        end = call_end(code, m)
+        if "describe" in re.findall(r"\w+", code[start:m.end("chain")]):
+            groups.append((end, title))
+            continue
+        body = text[text.rfind("\n", 0, start) + 1:end]
+        body = "\n".join(line.rstrip() for line in body.split("\n"))
+        found.append((" > ".join([*(t for _, t in groups), title]), textwrap.dedent(body)))
     return found

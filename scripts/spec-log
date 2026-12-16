@@ -140,12 +140,10 @@ def require_spec(cwd, n):
 
 
 def spec_logs(cwd, spec):
-    """The Spec log comments on spec, oldest first. `--paginate --slurp` prints an array
-    of pages (and cannot be combined with --jq), so the pages are joined here."""
-    pages = workflow.gh_json(cwd, "api", f"repos/{{owner}}/{{repo}}/issues/{spec}/comments",
-                             "--paginate", "--slurp",
-                             timeout=workflow.gh_timeout(workflow.GH_READ))
-    return [c for page in pages for c in page if is_spec_log(c.get("body"))]
+    """The Spec log comments on spec, oldest first."""
+    return [c for c in workflow.issue_comments(cwd, spec,
+                                               workflow.gh_timeout(workflow.GH_READ))
+            if is_spec_log(c.get("body"))]
 
 
 def warn_if_several(found):

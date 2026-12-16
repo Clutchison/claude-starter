@@ -145,6 +145,7 @@
     "scripts/tests/test_glossary_avoid.py",
     "scripts/tests/test_merge_pr.py",
     "scripts/tests/test_migrate_issues_to_github.py",
+    "scripts/tests/test_pytest_scan.py",
     "scripts/tests/test_python_style.py",
     "scripts/tests/test_read_cap.py",
     "scripts/tests/test_removed_tests.py",

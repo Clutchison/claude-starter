@@ -30,6 +30,27 @@ def where(command, first):
     return next(r.dirs for r in records(command) if r.argv[:2] == first)
 
 
+GROWTH = 3.0
+
+
+def growth(read, make, n, runs=3):
+    """How many times longer read(make(2 * n)) takes than read(make(n)), each timed
+    as the best of runs in this process's CPU time. A linear reader gives about 2 and
+    a quadratic one about 4, so tests assert it is under GROWTH (#207). It is a ratio,
+    not an absolute time, because a loaded or slower machine slows both runs alike,
+    and the best of runs sheds a run that a collection or a context switch slowed.
+    Choose n so that read(make(n)) takes tens of milliseconds: far above the clock's
+    tick (about 15.6 ms on Windows), yet quick enough to run each size runs times."""
+    def best(text):
+        times = []
+        for _ in range(runs):
+            start = time.process_time()
+            read(text)
+            times.append(time.process_time() - start)
+        return min(times)
+    return best(make(2 * n)) / best(make(n))
+
+
 class Directories(unittest.TestCase):
     def test_cd_and_carries_to_the_next_command(self):
         self.assertEqual(where("cd a && git status", ["git", "status"]), {"/start/a"})
@@ -266,10 +287,9 @@ class SimpleCommands(unittest.TestCase):
                          [(["grep", "x", "f"], ()), (["psql", "-c", "y"], ())])
 
     def test_many_nested_commands_read_in_linear_time(self):
-        command = "psql -c x $(" * 20000 + ")" * 20000
-        start = time.process_time()
-        self.assertEqual(len(self.found(command)), 20000)
-        self.assertLess(time.process_time() - start, 2.0)
+        self.assertEqual(len(self.found("psql -c x $(" * 20000 + ")" * 20000)), 20000)
+        self.assertLess(growth(self.found, lambda n: "psql -c x $(" * n + ")" * n, 5000),
+                        GROWTH)
 
 
 class AsBefore(unittest.TestCase):
@@ -299,30 +319,42 @@ class AsBefore(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
-    """Each bound is this process's CPU time, not wall time: the test runner runs
-    modules side by side, and their load slows the wall clock, not the reader (#206)."""
+    """Each test asserts how the reader's time grows as its input doubles, through
+    growth(), not an absolute time: an absolute bound measures the machine (#206,
+    #207)."""
+
+    @staticmethod
+    def read(command):
+        list(shell_commands.commands(command, START))
+        list(shell_commands.heredocs(command))
 
     def test_a_long_command_line_reads_in_linear_time(self):
-        lines = 5000
-        for command in ("python3 -c '" + "x = 1\n" * lines + "'",
-                        'python3 -c "' + "x = 1\n" * lines + '"',
-                        "cat <<E\nx\nE\n" * lines,
-                        "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * lines,
-                        "echo $(cat <<E " * 2000 + "\nb\nE\n" * 2000 + ")" * 2000):
+        for make, n in ((lambda n: "cat <<E\nx\nE\n" * n, 2500),
+                        (lambda n: "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * n, 1250),
+                        (lambda n: "echo $(cat <<E " * n + "\nb\nE\n" * n + ")" * n, 1000)):
+            with self.subTest(make(1)[:20]):
+                self.assertLess(growth(self.read, make, n), GROWTH)
+
+    def test_a_long_quoted_word_reads_within_a_cpu_bound(self):
+        """Not growth-checked: one quoted word's time is quadratic in its length,
+        because stdlib shlex builds a token with `token += nextchar` (about 2.8x per
+        doubling at this size). too_long() caps a command line at LONGEST characters,
+        and that cap is what bounds this time, so the bound here is a generous
+        absolute one (#207)."""
+        for command in ("python3 -c '" + "x = 1\n" * 5000 + "'",
+                        'python3 -c "' + "x = 1\n" * 5000 + '"'):
             with self.subTest(command[:20]):
                 start = time.process_time()
-                list(shell_commands.commands(command, START))
-                list(shell_commands.heredocs(command))
-                self.assertLess(time.process_time() - start, 1.0)
+                self.read(command)
+                self.assertLess(time.process_time() - start, 5.0)
 
     def test_nested_parameters_read_in_linear_time(self):
         """#190: each `${…}` nesting another is one placeholder, not its text again."""
-        for depth in (5000, 60000):
-            command = "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
-            with self.subTest(depth):
-                start = time.process_time()
-                self.assertEqual(list(shell_commands.heredocs(command)), [(["psql"], "b\n")])
-                self.assertLess(time.process_time() - start, 1.0)
+        def make(depth):
+            return "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
+        self.assertEqual(list(shell_commands.heredocs(make(60000))), [(["psql"], "b\n")])
+        self.assertLess(growth(lambda c: list(shell_commands.heredocs(c)), make, 15000),
+                        GROWTH)
 
 
 class ReadOptions(unittest.TestCase):

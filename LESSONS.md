@@ -87,15 +87,25 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of spec #104 → spec #116, #120.
 - **Enforced:** code `scripts/check` writes `$(git rev-parse --git-path starter-check-green)` on a pass and removes it at the start of every run and the end of a failed one; `.githooks/pre-commit` compares `git write-tree` to it. Tests: `test_check.py` `GreenStamp`.
 
-### A docs-only change runs only the steps that read docs; CI runs every step
-- **Why:** In bean-gpt, triage added a single `.md` file and the full `scripts/check` took about 5 minutes locally, twice (baseline and after the edit), while the steps that can see a Markdown change took about 9 s together; `58-vitest` alone took 164 s, and no `.md` change can change its result. Skipping the local check outright was the wrong fix: prettier and `26-doc-pointers` read the new file, so their failures would only move past the push. A doc is a fixed list, not "anything that isn't code": Markdown under `.claude/`, `.agents/` or `scripts/`, and `docs/agents/triage-labels.md`, are read by steps as more than prose. Any state the runner can't decide falls to the full run, and CI always runs in full.
-- **Origin:** triage of Clutchison/bean-gpt#111, PR Clutchison/bean-gpt#133 → claude-starter#150, spec #151.
-- **Enforced:** code `scripts/check`'s `docs_only` and the `# reads: docs` header line (declared by `25-glossary-avoid`, `26-doc-pointers`, overlay `52-prettier-check`, and here `83-self-hosted-in-sync`). Tests: `test_check.py` `DocsOnly`; this repo's `tests/test_self_hosted_steps.py`.
+### A docs-only change runs only the steps that read docs, and a ticket-branch commit only the fast steps; the squash and CI run every step
+- **Why:** In bean-gpt, triage added a single `.md` file and the full `scripts/check` took about 5 minutes locally, twice (baseline and after the edit), while the steps that can see a Markdown change took about 9 s together; `58-vitest` alone took 164 s, and no `.md` change can change its result. Skipping the local check outright was the wrong fix: prettier and `26-doc-pointers` read the new file, so their failures would only move past the push. A doc is a fixed list, not "anything that isn't code": Markdown under `.claude/`, `.agents/` or `scripts/`, and `docs/agents/triage-labels.md`, are read by steps as more than prose. Any state the runner can't decide falls to the full run, and CI always runs in full. The ticket-branch run is a second mode of the same mechanism: on spec #172 about 1½ h of fix rounds went to full checks that `squash-ticket` repeated on the squashed result, so a commit on a spec's ticket branch runs only the steps that declare `# runs: ticket-branch` (every managed step but CI-only ones, overlays included) or `# reads: docs`, its test steps only the modules picked from its changed paths (a step that reads docs runs whole, so it never checks less than the docs-only run), while the squash's full check and CI stay the gate (ADR 0009).
+- **Origin:** triage of Clutchison/bean-gpt#111, PR Clutchison/bean-gpt#133 → claude-starter#150, spec #151. Ticket-branch run: spec #199, #203.
+- **Enforced:** code `scripts/check`'s `docs_only` and the `# reads: docs` header line (declared by `25-glossary-avoid`, `26-doc-pointers`, overlay `52-prettier-check`, and here `83-self-hosted-in-sync`). Tests: `test_check.py` `DocsOnly`; this repo's `tests/test_self_hosted_steps.py`. Ticket-branch run: code `scripts/check --ticket-branch`, the `# runs: ticket-branch` header line, `.githooks/pre-commit`'s `starterSpec` test and `scripts/lib/parallel_tests.py`'s picking. Tests: `test_check.py` `TicketBranch`, `test_parallel_tests.py` `TicketBranchPicks`, `test_squash_ticket.py` `test_the_squash_runs_the_full_check_on_a_branch_without_the_key`.
 
 ### Heavy suites are CI-only steps in `scripts/check.d/ci/`, so pre-commit stays fast
 - **Why:** over-notes put a Playwright e2e test and real RapidOCR tests (~830 MB peak) in `scripts/check`, so every commit on a shared WSL2 VM with earlyoom ran OCR plus Chromium.
 - **Origin:** over-notes spec #1 (#7).
 - **Enforced:** code `scripts/check` runs `scripts/check.d/ci/*` after the other steps only when `CI` is set, and names each one it skips; CI sets `CI`, and so does `--local-green`. Documented in `git-workflow.md` › Green. Tests: `test_check.py` `CiOnly`.
+
+### The test steps run their modules in parallel through one shared runner, at most 4 at a time
+- **Why:** In spec #172 one `scripts/check` here took about 11½ minutes and ran about 35 times; `12-script-tests` alone took 214 s in a freshly built full-process project, running its modules one after another. One runner, shared by every test step, keeps the speed-up and its fixes in one place, and it must be exactly as strict as the serial step it replaces: the same modules, and a step that fails whenever any module fails or can't run. A function that starts processes must end them on every path, and output from parallel processes must never interleave; the runner's docstring says how it does both. The cap of 4 is the machine rule for test workers (user `CLAUDE.md` › This machine), a constant with no setting, so a parallel step never starves the agents sharing the machine.
+- **Origin:** spec #199, ticket #200.
+- **Enforced:** code `scripts/lib/parallel_tests.py` (`WORKERS`), called by `check.d/10-hook-tests` and `12-script-tests`, and here by `81-layer-tests`. Tests: `test_parallel_tests.py`.
+
+### `scripts/check` prints each step's duration after it runs
+- **Why:** Spec #199's speed-ups were found by timing steps by hand; with a duration line after each step, the next slow step shows in any check's output. Only a line is added: the `==>` and skip lines stay byte-for-byte, so anything reading the output reads what it read before, and a skipped step prints no duration. The check doesn't read a step's output, so a step whose output lacks a final newline gets its duration on its last line.
+- **Origin:** spec #199, ticket #200.
+- **Enforced:** code `scripts/check`'s `run_step` (`<-- NN-name: <n>s`). Tests: `test_check.py` `Durations`, and `DocsOnly` `test_a_docs_only_run_prints_a_duration_only_for_the_steps_it_ran`.
 
 ### A standard that can be a check becomes a check
 - **Why:** "A check can fail; a sentence can't."
@@ -107,6 +117,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **How:** ruff pinned to one version, run only through `uvx` (never from `PATH`, so every machine runs the same one), `--isolated` from any project ruff config, with `--preview` (without it ruff skips E3) and `--select E3,E501,W --line-length 100`, over the files `check_step.python_files` finds under the owned `.claude/checks/python-style.json`'s `paths` (default `scripts`), `.agents/` left out, each entry matching a tracked file. Findings exit 1; a step that can't run (no `uvx`, ruff unfetchable) exits 2, so it never looks like a finding. Every code project's CI installs `uv`; a `"ci": "own"` workflow must too.
 - **Origin:** retro of bean-gpt spec #59 (bean-gpt#63, filed by bean-gpt#68); claude-starter#84 (spec #88).
 - **Enforced:** code `check.d/16-python-style`, tested in `scripts/tests/test_python_style.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `check.yml` installs `astral-sh/setup-uv` with no `if:`, asserted in `tests/test_e2e.py`.
+
+### Style slips are reported per edit, in seconds, by the style check step itself
+- **Why:** In spec #172 a blank line or an over-long line showed up only at the end of a 12-minute `scripts/check`, costing 4–5 full reruns (about 40–75 minutes). A hook that runs the step on the one edited file reports the slip before the check starts. It runs the step itself, with the file's path as its argument, so the rules, the pinned ruff and the files it covers stay in one place. It never blocks (a PostToolUse hook can't undo the write; the check stays the gate), stays silent on files the step doesn't cover, and says when the step couldn't run, for Claude and for the user.
+- **Origin:** spec #199 (claude-starter#201).
+- **Enforced:** code `.claude/hooks/python_style.py`, registered on `PostToolUse` for `Write|Edit` by the settings fragment, tested in `.claude/hooks/tests/test_python_style_hook.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `16-python-style`'s path arguments tested in `scripts/tests/test_python_style.py`; the registration asserted in `tests/test_e2e.py`.
 
 ### A managed folder holding Python goes in the python overlay's seeded ruff exclude
 - **Why:** A fresh python-overlay build failed `50-ruff`: `ruff format --check` wanted to reformat the managed `scripts/lib` files, which joined the code layer after the seeded `pyproject.toml`'s `extend-exclude` was written (#99). Upstream lints managed Python with `16-python-style` only, never `ruff format`, so a project's own ruff must never see a file it may not edit. The list stays exact, so the project's own Python is still linted; `.agents` stays on it unjustified, as vendored skills may gain Python on any bump.
@@ -182,7 +197,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### Bytecode is never tracked; Python test steps set `PYTHONDONTWRITEBYTECODE=1`
 - **Why:** The template shipped seven `.pyc` files as managed files; every test run rewrote them, so the tree was dirty after `scripts/check` and an agent mid-squash had to work out the change wasn't its own.
 - **Origin:** over-notes spec #14, tickets #15 and #17 (#10).
-- **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `check.d/10-hook-tests` and `12-script-tests` set `PYTHONDONTWRITEBYTECODE=1`; `.gitignore` fragment ignores `__pycache__/`.
+- **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `scripts/lib/parallel_tests.py`, which `check.d/10-hook-tests` and `12-script-tests` run their tests through, sets `PYTHONDONTWRITEBYTECODE=1` for each test module's process; `.gitignore` fragment ignores `__pycache__/`.
 
 ### A test module puts its own folder on `sys.path` before importing its shared base, so it runs from any working directory
 - **Why:** The six test modules that import `check_d_case` ran from their own folder and by discovery, but `python3 -m unittest scripts.tests.test_check_step` from a project's top failed with `ModuleNotFoundError: check_d_case`; spec #104 lost two diagnosis rounds to it before running a module the way that worked.
@@ -627,15 +642,25 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** triage of Clutchison/bean-gpt#121, item 4 (claude-starter#148) → spec #151.
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### Each fix-list item states the invariant its fix must keep, and the fixer tests it
-- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
-- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
+### Each fix-list item states the invariant its fix must keep, and the fixer tests it, over the whole kind for an invariant over every input of a kind
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader). In spec #172 all three third review rounds came from a rule over every input of a kind tested only on the inputs a reviewer had named, so such an invariant, and a ticket criterion like it, is tested over the kind: generated values, a differential run against the old code, or the source's own list.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137); retro of spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main` and `docs/agents/writing-tickets.md` › Writing tickets; this repo's `CODING_STANDARDS.md` › Tests. Doc only.
 
-### When a ticket's second re-review finds a new bug in its own fixes, the orchestrator asks the user before a third round
-- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds.
-- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
+### A ticket lands after one fix round: a new bug in that round's fixes becomes a Follow-up ticket, and a round the user is asked about starts while asking
+- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds. In spec #172 the rounds that fixed the previous round's own bugs, and the waits on the user before a third round, held back every ticket that depended on them: about 3 h 55 min of the chain, of which this rule with starting while asking would have saved about 2½ hours. A Safety finding still gets its round, and every Follow-up ticket lands before the whole-spec review, so nothing reaches `main` unfixed.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137); retro of spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch, › Review before the PR to `main` and › Retro (incident 2); `docs/agents/spec-workflow.md` step 6. Doc only.
+
+### A ticket that reads shell command lines, SQL or a tool's options states its threat model and the forms it reads
+- **Why:** In claude-starter spec #172 the reviewers of the shell, SQL and option readers had no stated scope, so every new input form they found was Blocking and cost a fix round. A form outside the stated scope is now Deferred unless it lets an in-scope command through.
+- **Origin:** retro of claude-starter spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets; `docs/agents/orchestrating.md` › Squashing into the spec branch (the reviewer's labels). Doc only.
+
+### A fix round lands as one commit
+- **Why:** Each commit pays for a check through the pre-commit hook. In claude-starter spec #172 a fix round committed in three parts took about 28 minutes more than one commit would have, and `squash-ticket` squashes the branch anyway.
+- **Origin:** retro of claude-starter spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket. Doc only.
 
 ### Before a review finding changes a spec decision, check the new rule against every reader of the state it touches
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the green stamp's rule changed in review (#120): some steps read only tracked files and others read the disk, so with an untracked file present a commit could skip a check that would fail. A rule checked only against the finding in hand leaves the next reader to the next round.
@@ -821,7 +846,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
 - **Origin:** `swantisserie/CLAUDE.md`. The old CLI-flag form (`--maxWorkers=4`) was superseded by config in a-1 (`ng test` rejects the flag).
-- **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); user `CLAUDE.md`.
+- **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); code `scripts/lib/parallel_tests.py` (`WORKERS`, the Python test steps); user `CLAUDE.md`.
 
 ### A socket-heavy suite runs under a machine-wide `flock`, taken by the project's check step
 - **Why:** Two api suites at once ran the machine out of ephemeral ports; the only fix was a lock every agent had to remember. Taken by the check step, the lock holds without anyone remembering it.

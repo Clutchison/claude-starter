@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# runs: ticket-branch
 """One GitHub Action is pinned at one ref across .github/workflows/*.yml.
 
 A starter update bumps the managed check.yml and can leave a project's own

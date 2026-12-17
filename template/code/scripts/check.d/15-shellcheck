@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Runs shellcheck on every shell script in scripts/ and .githooks/ (a sh, bash or dash #!).
 # Uses shellcheck on PATH, else a pinned one through uvx.
 files=$(find scripts .githooks -type f 2>/dev/null | sort | while read -r f; do

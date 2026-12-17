@@ -6,7 +6,9 @@ docs-only run, which keeps only the steps that declare `# reads: docs` when CI i
 and every changed path is a doc, and writes no stamp."""
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,7 @@ _tests = Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p for a in _tests.parents
                             for p in (a / ".claude/hooks/tests", a / "code/.claude/hooks/tests")
                             if p.is_dir())))
-from gitsandbox import GitSandbox, command, stub_step  # noqa: E402
+from gitsandbox import GitSandbox, command, leading_comments, stub_step  # noqa: E402
 
 CHECK = Path(__file__).resolve().parents[1] / "check"
 HOOK = Path(__file__).resolve().parents[2] / ".githooks/pre-commit"
@@ -116,6 +118,73 @@ class CiOnly(Project):
         out = self.check(ci="1")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("ci/90-heavy: skipped (skip_checks", out.stdout)
+
+
+DURATION = re.compile(r"^<-- (\S+): (\d+)s$", re.M)
+
+
+class Durations(Project):
+    """#200: after each step that ran, a line `<-- NN-name: <n>s` (whole seconds) follows
+    its output, and its FAILED line on a failure; a skipped step prints none, and the
+    `==>` and skip lines are as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.step("20-slow", "echo slow out; sleep 1")
+        self.step("30-fail", "echo fail out; exit 1")
+        self.step("40-skipped", "exit 0")
+        self.step("ci/90-heavy", "exit 0")
+        self.manifest(skip_checks=["40-skipped"])
+
+    def merged(self):
+        """scripts/check's stdout and stderr as one stream, in the order written."""
+        return subprocess.run(command([self.root / "scripts/check"]), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              env={**os.environ, "CI": ""}).stdout
+
+    def test_each_step_that_ran_prints_its_duration_after_its_output(self):
+        out = self.merged()
+        self.assertEqual([name for name, _ in DURATION.findall(out)],
+                         ["10-pass", "20-slow", "30-fail"])
+        self.assertIn("==> 20-slow\nslow out\n<-- 20-slow: ", out)
+        self.assertIn("==> 30-fail\nfail out\n--> 30-fail FAILED\n<-- 30-fail: ", out)
+        seconds = dict(DURATION.findall(out))
+        self.assertIn(seconds["20-slow"], ("1", "2"))
+        self.assertIn(seconds["10-pass"], ("0", "1"))
+
+    def test_a_skipped_step_prints_no_duration(self):
+        out = self.merged()
+        names = [name for name, _ in DURATION.findall(out)]
+        self.assertNotIn("40-skipped", names)
+        self.assertNotIn("ci/90-heavy", names)
+
+    def test_the_step_and_skip_lines_are_as_before(self):
+        out = self.merged()
+        self.assertEqual([line for line in out.splitlines() if line.startswith("==>")],
+                         ["==> 10-pass",
+                          "==> 20-slow",
+                          "==> 30-fail",
+                          "==> 40-skipped: skipped (skip_checks in .claude/starter.json)",
+                          "==> ci/90-heavy: skipped (CI-only; CI is not set)"])
+
+
+class DurationLine(Project):
+    """Review of #199, items 23 and 24: the duration line is on stdout, and follows
+    a step's last line on that line when its output lacks a final newline."""
+
+    def test_the_duration_line_is_on_stdout_alone(self):
+        self.step("20-out", "echo to stdout")
+        self.step("30-err", "echo to stderr >&2; exit 1")
+        out = self.check()
+        self.assertEqual([name for name, _ in DURATION.findall(out.stdout)],
+                         ["10-pass", "20-out", "30-err"])
+        self.assertEqual(DURATION.findall(out.stderr), [])
+        self.assertNotIn("<-- ", out.stderr)
+
+    def test_output_without_a_final_newline_gets_the_duration_on_its_last_line(self):
+        self.step("20-bare", "printf 'no newline'")
+        out = self.check()
+        self.assertRegex(out.stdout, r"(?m)^no newline<-- 20-bare: \d+s$")
 
 
 class HookRepo(unittest.TestCase):
@@ -522,6 +591,12 @@ class DocsOnly(HookRepo):
         self.assertEqual([line for line in out.stdout.splitlines() if "skipped" in line],
                          [f"==> 05-wait: {DOCS_ONLY}", f"==> 10-record: {DOCS_ONLY}"])
         self.assertIn("==> 30-docs\n", out.stdout)
+
+    def test_a_docs_only_run_prints_a_duration_only_for_the_steps_it_ran(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        self.assertEqual([name for name, _ in DURATION.findall(out.stdout)], ["30-docs"])
 
     def reset(self):
         """Back to origin/main, with no untracked file."""
@@ -931,6 +1006,452 @@ class DocsOnly(HookRepo):
                 self.sb.git("add", "a.txt", "notes.md")
                 self.assertEqual(self.hook(*how).ran, 1)
                 self.reset()
+
+
+def managed_steps():
+    """Every managed check step that isn't CI-only: in the starter, each one under
+    template/ (layers and overlays); in a project, the scripts/check.d/ entries its
+    .claude/starter.json lists as managed."""
+    for a in Path(__file__).resolve().parents:
+        if (a / "template/code/scripts/check.d").is_dir():
+            return sorted(p for p in a.glob("template/**/scripts/check.d/*") if p.is_file())
+        manifest = a / ".claude/starter.json"
+        if manifest.is_file():
+            managed = json.loads(manifest.read_text()).get("managed", [])
+            return sorted(a / rel for rel in managed if rel.startswith("scripts/check.d/")
+                          and not rel.startswith("scripts/check.d/ci/"))
+    return []
+
+
+TICKET = "skipped (ticket-branch run)"
+TICKET_PASSED = "check passed (ticket-branch run; the squash and CI run every step)"
+PASSING_TEST = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                "    def test_ok(self):\n        pass\n")
+FAILING_TEST = PASSING_TEST.replace("pass", "self.fail('it broke')")
+
+
+class TicketBranch(HookRepo):
+    """#203: on a spec's ticket branch (a git config key branch.<branch>.starterSpec),
+    the pre-commit hook runs `scripts/check --ticket-branch`: only the steps whose header
+    holds `# runs: ticket-branch`, its test step only the test modules picked from the
+    paths that differ from origin/<prefix>-<spec>, and no stamp. Every other run is
+    full. "Short" is the ticket-branch run; "full" runs 10-record and skips nothing for
+    the ticket branch. The sandbox: spec branch XX-17 (pushed) and ticket branch XX-21
+    cut from it, checked out in the main checkout, with its key; a step 30-fast that
+    declares the header, and 40-tests, which runs the folders tests and more/tests
+    through the runner."""
+
+    def setUp(self):
+        super().setUp()
+        self.fast_runs = self.sb.root / "fast-runs"
+        self.sb.env.update(CI="", FAST_RUNS=str(self.fast_runs))
+        self.sb.install("scripts/lib/parallel_tests.py")
+        add_step(self.sb.repo, "30-fast", '# runs: ticket-branch\necho run >> "$FAST_RUNS"')
+        add_step(self.sb.repo, "40-tests", "# runs: ticket-branch\nstatus=0\n"
+                 "for d in tests more/tests; do\n"
+                 "\tscripts/lib/parallel_tests.py $d 'test_*.py' || status=1\ndone\n"
+                 "exit $status")
+        self.commit("tests", {"tests/test_a.py": PASSING_TEST, "tests/test_b.py": PASSING_TEST,
+                              "tests/helper.py": "X = 1\n",
+                              "more/tests/test_c.py": PASSING_TEST, "lib.py": "x = 1\n",
+                              "README.md": "readme\n"})
+        self.sb.git("push", "--quiet", "origin", "main")
+        self.sb.branch("XX-17", push=True)
+        self.sb.git("checkout", "--quiet", "-b", "XX-21", "XX-17")
+        self.sb.git("config", "branch.XX-21.starterSpec", "17")
+
+    def commit(self, message, files=None, cwd=None):
+        """The test's own commits run no hook, so no check."""
+        return self.sb.commit(message, files, cwd, verify=False)
+
+    def run_check(self, *args, cwd=None, env=None):
+        """scripts/check args' result, with how many times 10-record ran (`ran`) and
+        30-fast ran (`fast_ran`)."""
+        before = self.count(), self.count(self.fast_runs)
+        out = self.sb.run([(cwd or self.sb.repo) / "scripts/check", *args], cwd=cwd, env=env)
+        out.ran, out.fast_ran = self.count() - before[0], self.count(self.fast_runs) - before[1]
+        return out
+
+    def assertShort(self, out):
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual((out.ran, out.fast_ran), (0, 1), out.stdout)
+        self.assertIn(f"==> 10-record: {TICKET}", out.stdout)
+        self.assertEqual(out.stdout.strip().splitlines()[-1], TICKET_PASSED)
+
+    def assertFull(self, out, why=None):
+        self.assertEqual((out.ran, out.fast_ran), (1, 1), out.stdout + out.stderr)
+        self.assertNotIn(TICKET, out.stdout)
+        if why is not None:
+            self.assertIn(f"==> ticket-branch run not taken ({why}); running every step",
+                          out.stdout)
+
+    def picks(self, out):
+        return re.search(r"^==> ticket-branch run against \S+; test modules: (.*)$",
+                         out.stdout, re.M).group(1)
+
+    def ran_modules(self, out):
+        return re.findall(r"^\[([\w.]+)\] ", out.stdout, re.M)
+
+    # --- when it runs
+
+    def test_a_ticket_branch_run_runs_only_the_declared_steps_and_says_so(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual([line for line in out.stdout.splitlines() if "skipped" in line],
+                         [f"==> 05-wait: {TICKET}", f"==> 10-record: {TICKET}"])
+        self.assertIn("==> ticket-branch run against refs/remotes/origin/XX-17; "
+                      "test modules: all\n", out.stdout)
+        self.assertLess(out.stdout.index("test modules:"), out.stdout.index("==> 05-wait"))
+
+    def hook(self, *args):
+        """commit_with_hook, with how many times 30-fast ran as `fast_ran`."""
+        before = self.count(self.fast_runs)
+        out = self.commit_with_hook(*args)
+        out.fast_ran = self.count(self.fast_runs) - before
+        return out
+
+    def test_the_hook_runs_the_ticket_branch_run_only_on_a_branch_with_the_key(self):
+        self.write("lib.py", "x = 2\n")
+        self.sb.git("add", "lib.py")
+        out = self.hook()
+        self.assertEqual((out.ran, out.fast_ran), (0, 1), out.stdout + out.stderr)
+        self.assertIn(TICKET_PASSED, out.stdout + out.stderr)
+        # The spec branch, main and a branch without the key: the full check.
+        for branch in ("XX-17", "main", "XX-30"):
+            with self.subTest(branch):
+                self.sb.run(["git", "checkout", "--quiet", "-B", branch])
+                self.write("lib.py", f"x = '{branch}'\n")
+                self.sb.git("add", "lib.py")
+                out = self.hook()
+                self.assertEqual((out.ran, out.fast_ran), (1, 1), out.stdout + out.stderr)
+                self.assertNotIn("ticket-branch run", out.stdout + out.stderr)
+
+    def test_the_hook_passes_the_flag_for_any_key_and_the_check_says_why_it_ran_in_full(self):
+        self.sb.git("config", "branch.XX-21.starterSpec", "seventeen")
+        self.write("lib.py", "x = 2\n")
+        self.sb.git("add", "lib.py")
+        out = self.hook()
+        self.assertEqual(out.ran, 1)
+        self.assertIn("ticket-branch run not taken (branch.XX-21.starterSpec is not a "
+                      "whole number: seventeen)", out.stdout + out.stderr)
+
+    def test_the_green_stamp_skip_still_comes_first(self):
+        self.write("lib.py", "x = 2\n")
+        self.sb.git("add", "lib.py")
+        self.assertEqual(self.check().returncode, 0)  # the full run stamps
+        self.assertTrue(self.stamp().exists())
+        out = self.hook()
+        self.assertIn(SKIP, out.stdout + out.stderr)
+        self.assertEqual((out.ran, out.fast_ran), (0, 0))
+
+    def test_without_the_flag_a_ticket_branch_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        out = self.run_check()
+        self.assertFull(out)
+        self.assertNotIn("ticket-branch run", out.stdout)
+
+    def test_a_ticket_branch_run_writes_no_stamp_and_removes_an_earlier_one(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.assertFull(self.run_check())
+        self.assertTrue(self.stamp().exists())
+        self.assertShort(self.run_check("--ticket-branch"))
+        self.assertFalse(self.stamp().exists())
+
+    # --- falling back to the full run, saying why
+
+    def test_ci_set_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.assertFull(self.run_check("--ticket-branch", env={"CI": "1"}), "CI is set")
+
+    def test_a_missing_key_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.sb.git("config", "--unset", "branch.XX-21.starterSpec")
+        self.assertFull(self.run_check("--ticket-branch"),
+                        "branch.XX-21.starterSpec is not set")
+
+    def test_a_key_that_is_not_a_whole_number_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        for value in ("", "17a", "1.5", "-17", " 17"):
+            with self.subTest(value=value):
+                self.sb.git("config", "branch.XX-21.starterSpec", value)
+                self.assertFull(self.run_check("--ticket-branch"),
+                                f"branch.XX-21.starterSpec is not a whole number: {value}")
+
+    def test_a_detached_head_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.sb.git("checkout", "--quiet", "--detach")
+        self.assertFull(self.run_check("--ticket-branch"), "HEAD is on no branch")
+
+    def test_a_spec_ref_that_does_not_resolve_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.sb.git("config", "branch.XX-21.starterSpec", "99")
+        self.assertFull(self.run_check("--ticket-branch"),
+                        "refs/remotes/origin/XX-99 doesn't resolve")
+        # A local branch named like the spec branch is never the base.
+        self.sb.git("branch", "XX-99", "XX-17")
+        self.assertFull(self.run_check("--ticket-branch"),
+                        "refs/remotes/origin/XX-99 doesn't resolve")
+
+    def test_no_prefix_runs_every_step(self):
+        manifest = self.sb.repo / ".claude/starter.json"
+        settings = json.loads(manifest.read_text())
+        del settings["prefix"]
+        self.commit("code", {".claude/starter.json": json.dumps(settings)})
+        self.assertFull(self.run_check("--ticket-branch"), "no prefix in .claude/starter.json")
+
+    def test_no_changed_path_runs_every_step(self):
+        self.assertFull(self.run_check("--ticket-branch"),
+                        "the changed paths against refs/remotes/origin/XX-17 can't be read")
+
+    @unittest.skipIf(os.name == "nt", "a #! shim on PATH isn't started as git on Windows")
+    def test_a_failing_git_read_runs_every_step(self):
+        git = shutil.which("git", path=self.sb.env["PATH"])
+        self.commit("code", {"lib.py": "x = 2\n"})
+        for flag in ("--cached", "--others", "--raw"):
+            with self.subTest(flag):
+                shim = self.sb.root / flag.strip("-") / "git"
+                shim.parent.mkdir()
+                shim.write_text(f'#!/bin/sh\ncase " $* " in *" {flag} "*) exit 128 ;; esac\n'
+                                f'exec "{git}" "$@"\n')
+                shim.chmod(0o755)
+                self.assertFull(
+                    self.run_check("--ticket-branch",
+                                   env={"PATH": f"{shim.parent}{os.pathsep}{self.sb.env['PATH']}"}),
+                    "the changed paths against refs/remotes/origin/XX-17 can't be read")
+
+    def test_a_shallow_clone_runs_every_step(self):
+        self.commit("code", {"lib.py": "x = 2\n"})
+        shallow = self.sb.git("rev-parse", "--git-path", "shallow")
+        Path(self.sb.repo, shallow).write_text(self.sb.git("rev-parse", "XX-17") + "\n")
+        self.assertFull(self.run_check("--ticket-branch"),
+                        "the changed paths against refs/remotes/origin/XX-17 can't be read")
+
+    # --- what it runs: the picked test modules
+
+    def test_a_changed_test_module_picks_only_itself_in_its_folder(self):
+        self.commit("test", {"tests/test_a.py": PASSING_TEST + "# changed\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual(self.picks(out), "tests: test_a")
+        self.assertEqual(self.ran_modules(out), ["test_a"])
+        self.assertIn("no test module in more/tests changed", out.stdout)
+
+    def test_changed_test_modules_in_two_folders_each_pick_their_own(self):
+        self.write("more/tests/test_d.py", PASSING_TEST)  # untracked counts
+        self.commit("test", {"tests/test_b.py": PASSING_TEST + "# changed\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual(self.picks(out), "more/tests: test_d; tests: test_b")
+        self.assertEqual(self.ran_modules(out), ["test_b", "test_d"])
+
+    def test_any_other_changed_path_runs_every_folder_in_full(self):
+        cases = {"a library module": ("lib.py", "x = 2\n"),
+                 "a script without .py": ("scripts/tool", "#!/bin/sh\n"),
+                 "a check step": ("scripts/check.d/30-fast",
+                                  '#!/bin/sh\n# runs: ticket-branch\n# changed\n'
+                                  'echo run >> "$FAST_RUNS"\n'),
+                 "a hook": (".claude/hooks/workflow.py", None),
+                 "a test helper": ("tests/helper.py", "X = 2\n"),
+                 "a fixture": ("tests/fixtures/data.json", "{}\n")}
+        for case, (path, text) in cases.items():
+            with self.subTest(case):
+                if text is None:
+                    text = (self.sb.repo / path).read_text() + "# changed\n"
+                self.commit(case, {path: text,
+                                   "tests/test_a.py": PASSING_TEST + f"# {case}\n"})
+                out = self.run_check("--ticket-branch")
+                self.assertShort(out)
+                self.assertEqual(self.picks(out), "all")
+                self.assertEqual(self.ran_modules(out), ["test_a", "test_b", "test_c"])
+                self.sb.git("reset", "--quiet", "--hard", "XX-17")
+
+    def test_a_changed_doc_alone_picks_none(self):
+        self.commit("doc", {"README.md": "changed\n", "notes.md": "new\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual(self.picks(out), "none")
+        self.assertEqual(self.ran_modules(out), [])
+
+    def test_a_picked_module_that_fails_fails_the_commit_and_is_named(self):
+        self.write("tests/test_a.py", FAILING_TEST)
+        self.sb.git("add", "tests/test_a.py")
+        out = self.sb.run(["git", "commit", "--quiet", "-m", "c"])
+        self.assertEqual(out.returncode, 1, out.stdout)
+        text = out.stdout + out.stderr
+        self.assertIn("[test_a] FAILED", text)
+        self.assertIn("AssertionError: it broke", text)
+        self.assertIn("1 of 1 modules failed: test_a", text)
+        self.assertIn("check FAILED: 40-tests", text)
+
+    def test_a_deleted_test_module_runs_nothing_in_its_folder(self):
+        self.sb.git("rm", "--quiet", "tests/test_b.py")
+        self.commit("delete")
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual(self.ran_modules(out), [])
+
+    def test_every_managed_step_declares_the_header(self):
+        # Over the kind: every managed step that isn't CI-only (each layer's and
+        # overlay's in the starter; the manifest's managed steps in a project) runs in
+        # a ticket-branch run: lint, style, type-check and test steps alike. Only a
+        # project's own heavy step (the starter's 80-starter-tests) leaves it out.
+        steps = managed_steps()
+        self.assertTrue(steps, "no managed step found")
+        for step in steps:
+            with self.subTest(str(step)):
+                self.assertIn("# runs: ticket-branch", leading_comments(step))
+
+    def test_every_step_that_reads_docs_runs_whole_on_a_doc_change(self):
+        # Over the kind: each managed step declaring `# reads: docs`, stubbed with its
+        # own leading comments, runs in a ticket-branch run on a doc change, with no
+        # changed-paths file, so it checks what the docs-only run would.
+        names = []
+        for step in managed_steps():
+            if "# reads: docs" in leading_comments(step):
+                names.append(step.name)
+                add_step(self.sb.repo, step.name, "\n".join(
+                    [*leading_comments(step),
+                     f'echo "{step.name} ran paths=[${{STARTER_CHANGED_PATHS:-}}]"']))
+        self.assertTrue(names, "no managed step reads docs")
+        # A project's own step that reads docs but doesn't declare the run.
+        add_step(self.sb.repo, "77-own-docs",
+                 '# reads: docs\necho "77-own-docs ran paths=[${STARTER_CHANGED_PATHS:-}]"')
+        self.commit("steps")
+        self.sb.git("push", "--quiet", "origin", "HEAD:XX-17")
+        self.commit("doc", {"README.md": "changed\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        for name in [*names, "77-own-docs"]:
+            with self.subTest(name):
+                self.assertIn(f"{name} ran paths=[]", out.stdout)
+
+    def test_a_test_step_that_reads_docs_runs_every_module_on_a_doc_change(self):
+        # #203 review: a doc test reading README.md fails on BAD; the docs-only run
+        # would run its step and fail, so the ticket-branch run must too.
+        add_step(self.sb.repo, "45-doc-tests", "# runs: ticket-branch\n# reads: docs\n"
+                 "exec scripts/lib/parallel_tests.py tests 'test_*.py'")
+        self.commit("doc test", {"tests/test_docs.py": (
+            "import unittest\n\n\nclass T(unittest.TestCase):\n"
+            "    def test_readme(self):\n"
+            "        self.assertNotIn('BAD', open('README.md').read())\n")})
+        self.sb.git("push", "--quiet", "origin", "HEAD:XX-17")
+        self.commit("doc", {"README.md": "BAD\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("[test_docs] FAILED", out.stdout)
+        self.assertIn("check FAILED: 45-doc-tests", out.stderr)
+        # 40-tests, which doesn't read docs, still picks none.
+        self.assertIn("no test module in tests changed", out.stdout)
+
+    # --- review of #199
+
+    def test_an_empty_or_non_string_prefix_runs_every_step_saying_why(self):
+        # Item 5: the prefix comes from workflow.config(); a missing one is
+        # test_no_prefix_runs_every_step.
+        manifest = self.sb.repo / ".claude/starter.json"
+        settings = json.loads(manifest.read_text())
+        for prefix in ("", 17, None, ["XX"]):
+            with self.subTest(prefix=prefix):
+                self.commit("code", {".claude/starter.json": json.dumps(
+                    {**settings, "prefix": prefix})})
+                self.assertFull(self.run_check("--ticket-branch"),
+                                "no prefix in .claude/starter.json")
+
+    def test_a_failed_picking_runs_every_step_naming_the_picking(self):
+        # Item 8: each fallback line names its own cause.
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.write("scripts/lib/parallel_tests.py", "import sys\nsys.exit(1)\n")
+        out = self.run_check("--ticket-branch")
+        self.assertFull(out, "picking the test modules failed: "
+                             "scripts/lib/parallel_tests.py --picks")
+        self.assertNotIn("can't be read", out.stdout)
+
+    def whole(self, out):
+        return re.search(r"^==> ticket-branch run: steps run whole \(they read docs\): (.*)$",
+                         out.stdout, re.M).group(1)
+
+    def test_the_announcement_names_the_steps_that_run_whole(self):
+        # Item 29: a doc-reading test step runs whole though the picks line says none.
+        self.commit("doc", {"README.md": "changed\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual((self.picks(out), self.whole(out)), ("none", "none"))
+        add_step(self.sb.repo, "45-doc-tests", "# runs: ticket-branch\n# reads: docs\n"
+                 "exec scripts/lib/parallel_tests.py tests 'test_*.py'")
+        add_step(self.sb.repo, "46-docs", "# reads: docs\nexit 0")
+        add_step(self.sb.repo, "47-skipped", "# reads: docs\nexit 0")
+        self.sb.git("config", "--unset", "branch.XX-21.starterSpec")
+        manifest = self.sb.repo / ".claude/starter.json"
+        self.commit("steps", {".claude/starter.json": json.dumps(
+            {**json.loads(manifest.read_text()), "skip_checks": ["47-skipped"]})})
+        self.sb.git("push", "--quiet", "origin", "HEAD:XX-17")
+        self.sb.git("config", "branch.XX-21.starterSpec", "17")
+        self.commit("doc", {"README.md": "changed again\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual((self.picks(out), self.whole(out)), ("none", "45-doc-tests 46-docs"))
+        self.assertIn("[test_a] ok", out.stdout)  # 45-doc-tests ran every module
+
+    # --- two runs at once, and Ctrl-C
+
+    def hold(self, cwd, tag):
+        """Start a ticket-branch run in cwd, held in step 06-hold until <tag>-go exists;
+        return the process and the file of changed paths it was given."""
+        started, go = self.sb.root / f"{tag}-started", self.sb.root / f"{tag}-go"
+        env = {**self.sb.env, "HOLD": str(go), "HELD": str(started)}
+        proc = subprocess.Popen(command([cwd / "scripts/check", "--ticket-branch"]), cwd=cwd,
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, start_new_session=True)
+        self.addCleanup(proc.wait)
+        self.addCleanup(go.touch)
+        deadline = time.monotonic() + 30
+        while not (started.exists() and started.read_text().endswith("\n")):
+            self.assertLess(time.monotonic(), deadline, "the run never reached 06-hold")
+            time.sleep(0.05)
+        return proc, Path(started.read_text().strip()), go
+
+    def add_hold_step(self):
+        add_step(self.sb.repo, "06-hold", '# runs: ticket-branch\n'
+                 'if [ -n "${HOLD:-}" ]; then echo "$STARTER_CHANGED_PATHS" > "$HELD"\n'
+                 'while [ ! -e "$HOLD" ]; do sleep 0.1; done; fi')
+        self.commit("hold step")  # on the spec branch: a changed step would pick all
+        self.sb.git("push", "--quiet", "origin", "HEAD:XX-17")
+
+    def test_two_runs_at_once_in_two_worktrees_do_not_interfere(self):
+        self.add_hold_step()
+        other = self.sb.worktree("XX-22", start="XX-21")
+        self.sb.git("config", "branch.XX-22.starterSpec", "17")
+        self.write("tests/test_a.py", PASSING_TEST + "# 21\n")
+        self.write("more/tests/test_c.py", PASSING_TEST + "# 22\n", cwd=other)
+        one, one_paths, one_go = self.hold(self.sb.repo, "one")
+        two, two_paths, two_go = self.hold(other, "two")
+        self.assertNotEqual(one_paths, two_paths)
+        self.assertIn(b"tests/test_a.py\0", one_paths.read_bytes())
+        self.assertNotIn(b"more/tests/test_c.py", one_paths.read_bytes())
+        self.assertIn(b"more/tests/test_c.py\0", two_paths.read_bytes())
+        self.assertNotIn(b"tests/test_a.py\0", two_paths.read_bytes().replace(
+            b"more/tests/test_a.py", b""))
+        one_go.touch()
+        two_go.touch()
+        out_one, _ = one.communicate(timeout=120)
+        out_two, _ = two.communicate(timeout=120)
+        self.assertEqual((one.returncode, two.returncode), (0, 0), out_one + out_two)
+        self.assertEqual(re.findall(r"^\[(\w+)\] ok", out_one, re.M), ["test_a"])
+        self.assertEqual(re.findall(r"^\[(\w+)\] ok", out_two, re.M), ["test_c"])
+        self.assertFalse(one_paths.exists())
+        self.assertFalse(two_paths.exists())
+
+    @unittest.skipIf(os.name == "nt", "no SIGINT to a process group on Windows")
+    def test_ctrl_c_removes_the_changed_paths_file(self):
+        self.add_hold_step()
+        self.write("tests/test_a.py", PASSING_TEST + "# changed\n")
+        proc, paths, _ = self.hold(self.sb.repo, "int")
+        self.assertTrue(paths.exists())
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.communicate(timeout=60)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(paths.exists())
 
 
 if __name__ == "__main__":

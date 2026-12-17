@@ -1,4 +1,5 @@
 #!/bin/sh
-# The hooks' tests (.claude/hooks/tests), against throwaway repos and a fake gh.
-exec env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
-	-s .claude/hooks/tests -t .claude/hooks/tests -p 'test_*.py'
+# runs: ticket-branch
+# The hooks' tests (.claude/hooks/tests), against throwaway repos and a fake gh,
+# run in parallel by scripts/lib/parallel_tests.py.
+exec "$(dirname "$0")/../lib/parallel_tests.py" .claude/hooks/tests 'test_*.py'

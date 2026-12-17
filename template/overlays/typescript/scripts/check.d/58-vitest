@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Run the tests once. The worker cap is in vitest.config.ts, not a flag.
 set -eu
 cd "$(dirname "$0")/../.."

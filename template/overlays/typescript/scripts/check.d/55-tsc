@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Type-check without emitting.
 set -eu
 cd "$(dirname "$0")/../.."

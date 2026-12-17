@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Run the test suite. pytest exits 5 when it collects no tests, which a new
 # project has none of yet; that passes with a note rather than failing.
 set -u

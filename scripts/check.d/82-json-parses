@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Every JSON file under template/ and user/ parses, except the vendored skills (.agents).
 status=0
 for f in $(find template user -name '*.json' -not -path '*/.agents/*' | sort); do

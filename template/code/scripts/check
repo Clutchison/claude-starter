@@ -25,6 +25,11 @@
 # The docs-only run (below): with CI unset and every changed path a doc, only the steps
 # whose header holds `# reads: docs` run, each other one is named as skipped, and a pass
 # writes no stamp. With CI set every step runs, so CI stays the full gate.
+#
+# The ticket-branch run (below), only with --ticket-branch, which the pre-commit hook
+# passes on a spec's ticket branch: only the steps whose header holds
+# `# runs: ticket-branch` or `# reads: docs` run, and a pass writes no stamp. The
+# squash and CI run every step.
 
 # A git hook runs with these set; left set they point every git call at the wrong repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -35,7 +40,7 @@ cd "$root" || exit 1
 # header <path>: the lines of a step's leading comment block: from line 2 (line 1, a
 # step's #! line, is skipped whatever it holds) up to the first line not starting with
 # #. Both `# reads:` forms are read from it: `# reads: docs` (reads_docs, below) and
-# `# reads: outside <path>` (outside_key).
+# `# reads: outside <path>` (outside_key); so is `# runs: ticket-branch` (runs_ticket).
 header() {
 	awk 'NR == 1 { next } !/^#/ { exit } { print }' "$1"
 }
@@ -155,34 +160,19 @@ if [ -n "$stamp" ]; then
 	key_before=$(outside_key)
 fi
 
-# The docs-only run: docs_only succeeds only when CI is unset and every path that
-# differs from the merge base with the default branch (refs/remotes/origin/HEAD when it
-# resolves, else refs/remotes/origin/main, workflow.MAIN; never a local branch or tag)
-# is a doc. Anything it can't decide (not a git work tree, a shallow clone, no commit at
-# HEAD, no default branch, not exactly one merge base, no changed path, a git read
-# failing) means the full run. The changed paths: committed, staged and unstaged
-# (--no-renames: a rename lists both names; --ignore-submodules=none: no setting hides a
-# submodule) and untracked, not-ignored. A submodule (mode 160000 at either end of a
-# diff, read from --raw) forces the full run, whatever its path. Each git read goes to a
-# temp file, never into a pipe (sh has no pipefail), with its status checked, so a
-# failed read means the full run. A doc is what workflow.is_doc() (.claude/hooks/
-# workflow.py, the rule's one home) says, asked with python3 of each path of the -z
-# list as git prints it, run isolated (-I) so no module in the checkout's root shadows
-# the standard library; an empty list, or python3 or the module failing, means the
-# full run. A step reads docs
-# when its leading comment block (after the #! line, up to the first line not starting
-# with #; a Python step's line 2, before its docstring) holds the exact line
-# `# reads: docs`; a project whose tests read Markdown (doctest over *.md) declares that
-# test step too. A docs-only run names every other step `skipped (docs-only change)`, and
-# a pass writes no green stamp and ends `check passed (docs-only change; CI runs every
-# step)`.
-docs_only() (
-	[ -z "${CI:-}" ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] &&
+# changed_paths <ref> <file>: write to <file> every path that differs from the merge
+# base of HEAD and <ref>, NUL-separated as git prints them with -z; fail when it can't
+# decide (not a git work tree, a shallow clone, no commit at HEAD, not exactly one merge
+# base, no changed path, a git read failing). The changed paths: committed, staged and
+# unstaged (--no-renames: a rename lists both names; --ignore-submodules=none: no
+# setting hides a submodule) and untracked, not-ignored. A submodule (mode 160000 at
+# either end of a diff, read from --raw) fails it, whatever its path. Each git read goes
+# to a file, never into a pipe (sh has no pipefail), with its status checked. The
+# docs-only run and the ticket-branch run both read it.
+changed_paths() (
+	[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] &&
 		git rev-parse -q --verify 'HEAD^{commit}' >/dev/null || exit 1
-	main=$(git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null) ||
-		main=$(git rev-parse -q --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null) ||
-		exit 1
-	base=$(git merge-base --all HEAD "$main") || exit 1
+	base=$(git merge-base --all HEAD "$1") || exit 1
 	case $base in "" | *[!0-9a-f]*) exit 1 ;; esac # none, or several on their own lines
 	# diffs <format>: the committed, staged and unstaged diffs against the base.
 	diffs() {
@@ -190,28 +180,145 @@ docs_only() (
 		git diff "$@" "$base" HEAD && git diff --cached "$@" "$base" && git diff "$@" "$base"
 	}
 	tmp=$(mktemp -d) || exit 1
-	{ diffs --name-only && git ls-files --others --exclude-standard -z; } >"$tmp/z" &&
+	{ diffs --name-only && git ls-files --others --exclude-standard -z; } >"$2" &&
 		diffs --raw >"$tmp/raw" && tr '\0' '\n' <"$tmp/raw" >"$tmp/modes" &&
 		{ LC_ALL=C grep -E '^:(160000 [0-7]+|[0-7]+ 160000) ' "$tmp/modes" >/dev/null
 			[ $? -eq 1 ]; } &&
-		[ -s "$tmp/z" ] && python3 -B -I -c 'import os, sys
+		[ -s "$2" ]
+	rc=$?
+	rm -rf "$tmp"
+	exit $rc
+)
+
+# The docs-only run: docs_only succeeds only when CI is unset and every path that
+# differs from the merge base with the default branch (refs/remotes/origin/HEAD when it
+# resolves, else refs/remotes/origin/main, workflow.MAIN; never a local branch or tag)
+# is a doc. Anything it can't decide (no default branch, changed_paths failing) means
+# the full run. A doc is what workflow.is_doc() (.claude/hooks/workflow.py, the rule's
+# one home) says, asked with python3 of each path of the -z list as git prints it, run
+# isolated (-I) so no module in the checkout's root shadows the standard library;
+# python3 or the module failing means the full run. A step reads docs
+# when its leading comment block (after the #! line, up to the first line not starting
+# with #; a Python step's line 2, before its docstring) holds the exact line
+# `# reads: docs`; a project whose tests read Markdown (doctest over *.md) declares that
+# test step too. A docs-only run names every other step `skipped (docs-only change)`, and
+# a pass writes no green stamp and ends `check passed (docs-only change; CI runs every
+# step)`.
+docs_only() (
+	[ -z "${CI:-}" ] || exit 1
+	main=$(git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null) ||
+		main=$(git rev-parse -q --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null) ||
+		exit 1
+	tmp=$(mktemp) || exit 1
+	changed_paths "$main" "$tmp" && python3 -B -I -c 'import os, sys
 sys.path.insert(0, os.path.join(".claude", "hooks"))
 import workflow
 paths = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
-sys.exit(not all(workflow.is_doc(os.fsdecode(p)) for p in paths))' "$tmp/z"
+sys.exit(not all(workflow.is_doc(os.fsdecode(p)) for p in paths))' "$tmp"
 	rc=$?
-	rm -rf "$tmp"
+	rm -f "$tmp"
 	exit $rc
 )
 # reads_docs <path>: the step's header holds the line `# reads: docs`.
 reads_docs() {
 	header "$1" | grep -qxF -- '# reads: docs'
 }
+# The ticket-branch run (ADR 0009), taken only with --ticket-branch, which the
+# pre-commit hook passes on a branch with a git config key branch.<branch>.starterSpec:
+# only the steps whose header holds the exact line `# runs: ticket-branch` or
+# `# reads: docs` run, so it never checks less than the docs-only run would. A test
+# step among them runs only the test modules picked from the changed paths
+# (scripts/lib/parallel_tests.py's docstring says how), except one that declares
+# `# reads: docs`, which runs whole, since a changed doc can fail it. Every other step
+# is named `skipped (ticket-branch run)`, and a pass writes no green stamp and ends `check passed
+# (ticket-branch run; the squash and CI run every step)`. Before the steps, one line
+# names the picked test modules, and the next the steps that run whole because they
+# read docs (`none` when there are none). It falls back to the full run, saying why on
+# one line, when CI is set, HEAD is on no branch, the key is missing or not a whole
+# number, there is no "prefix" (a non-empty string) in .claude/starter.json as
+# workflow.config() reads it, refs/remotes/origin/<prefix>-<key> doesn't resolve,
+# changed_paths against it fails, or the picking fails, each with its own reason. The changed paths go to
+# a mktemp file, named to the steps by STARTER_CHANGED_PATHS and removed on exit and on
+# Ctrl-C, so two runs in two worktrees never share one. A ticket-branch run is never
+# also a docs-only run; a fallback is the full run, docs-only when docs_only says so.
+# spec_ref: print the spec branch's remote ref, or why there is none, and fail.
+spec_ref() {
+	if [ -n "${CI:-}" ]; then
+		echo "CI is set"
+		return 1
+	fi
+	branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || {
+		echo "HEAD is on no branch"
+		return 1
+	}
+	spec=$(git config --get "branch.$branch.starterSpec" 2>/dev/null) || {
+		echo "branch.$branch.starterSpec is not set"
+		return 1
+	}
+	case $spec in "" | *[!0-9]*)
+		echo "branch.$branch.starterSpec is not a whole number: $spec"
+		return 1
+		;;
+	esac
+	prefix=$(python3 -B -I -c 'import os, sys
+sys.path.insert(0, os.path.join(".claude", "hooks"))
+import workflow
+p = workflow.config(".").get("prefix")
+if not (isinstance(p, str) and p):
+    sys.exit(1)
+print(p)' 2>/dev/null) || {
+		echo "no prefix in .claude/starter.json"
+		return 1
+	}
+	ref=refs/remotes/origin/$prefix-$spec
+	git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || {
+		echo "$ref doesn't resolve"
+		return 1
+	}
+	echo "$ref"
+}
+# runs_ticket <path>: the step's header holds the line `# runs: ticket-branch`.
+runs_ticket() {
+	header "$1" | grep -qxF -- '# runs: ticket-branch'
+}
+
+unset STARTER_CHANGED_PATHS # set only for a ticket-branch run's own steps
+ticket=""
+if [ "${1:-}" = --ticket-branch ]; then
+	paths=$(mktemp) || exit 1
+	trap 'rm -f "$paths"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	if ref=$(spec_ref); then
+		if ! changed_paths "$ref" "$paths"; then
+			echo "==> ticket-branch run not taken (the changed paths against $ref can't be read); running every step"
+		elif ! picks=$(python3 -B -I "scripts/lib/parallel_tests.py" --picks "$paths"); then
+			echo "==> ticket-branch run not taken (picking the test modules failed: scripts/lib/parallel_tests.py --picks); running every step"
+		else
+			ticket=1
+			export STARTER_CHANGED_PATHS="$paths"
+			echo "==> ticket-branch run against $ref; test modules: $picks"
+			whole=""
+			for step in scripts/check.d/*; do
+				[ -f "$step" ] && [ -x "$step" ] && ! skipped "${step##*/}" &&
+					reads_docs "$step" && whole="$whole ${step##*/}"
+			done
+			echo "==> ticket-branch run: steps run whole (they read docs):${whole:- none}"
+		fi
+	else
+		echo "==> ticket-branch run not taken ($ref); running every step"
+	fi
+fi
+
 docs=""
-docs_only && docs=1
+[ -n "$ticket" ] || ! docs_only || docs=1
 
 failed=""
 # run_step <path> <name>: run one step, or say why not, adding failures to $failed.
+# A step that ran is followed, after its output and any FAILED line, by a line
+# `<-- <name>: <n>s` on stdout, the whole seconds it took; a skipped step prints none.
+# The step's output is not read, so when it doesn't end in a newline the duration
+# follows its last line on that same line.
 run_step() {
 	if skipped "$2"; then
 		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
@@ -222,15 +329,25 @@ run_step() {
 		failed="$failed $2"
 		return
 	fi
+	if [ -n "$ticket" ] && ! runs_ticket "$1" && ! reads_docs "$1"; then
+		echo "==> $2: skipped (ticket-branch run)"
+		return
+	fi
 	if [ -n "$docs" ] && ! reads_docs "$1"; then
 		echo "==> $2: skipped (docs-only change)"
 		return
 	fi
 	echo "==> $2"
-	if ! "$1"; then
+	started=$(date +%s)
+	if [ -n "$ticket" ] && reads_docs "$1"; then
+		(unset STARTER_CHANGED_PATHS && exec "$1") # it reads docs: no picking, run whole
+	else
+		"$1"
+	fi || {
 		echo "--> $2 FAILED" >&2
 		failed="$failed $2"
-	fi
+	}
+	echo "<-- $2: $(($(date +%s) - started))s"
 }
 
 for step in scripts/check.d/*; do
@@ -253,6 +370,10 @@ if [ -n "$failed" ]; then
 	[ -z "$stamp" ] || drop_stamp # a pass that stamped after this run started
 	echo "check FAILED:$failed" >&2
 	exit 1
+fi
+if [ -n "$ticket" ]; then
+	echo "check passed (ticket-branch run; the squash and CI run every step)"
+	exit 0
 fi
 if [ -n "$docs" ]; then
 	echo "check passed (docs-only change; CI runs every step)"

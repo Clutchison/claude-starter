@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# runs: ticket-branch
 """package.json sets `packageManager` (`pnpm@<version>`) whenever a workflow in
 .github/workflows runs pnpm/action-setup without a `version` of its own: the action
 reads pnpm's version from that field, and without it every CI run fails at setup

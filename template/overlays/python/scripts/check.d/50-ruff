@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Lint, then confirm formatting. Format with `uv run ruff format` right
 # before committing, never mid-task.
 set -eu

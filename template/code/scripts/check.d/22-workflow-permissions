@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# runs: ticket-branch
 """A workflow in .github/workflows that writes (its top-level or a job's `permissions:`
 grants a `write` scope, or `write-all`) sets top-level `permissions: {}` and
 `persist-credentials: false` on every actions/checkout step. A job that runs

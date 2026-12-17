@@ -17,6 +17,10 @@ Each rule: the rule, _Hard._ or _Judgement._, why, an optional BAD/GOOD pair, an
 
 _Hard._ Never call the function under test, or a helper it shares, to compute what it should return. Show each new invariant test red once by breaking the code it guards, and name that break in the hand-back. Why: an expected value computed by the code under test passes by construction, and a test never seen red may test nothing. Origin: Clutchison/claude-starter#34.
 
+### Test a rule over every input of a kind over the kind, never over named examples alone
+
+_Hard._ The kinds of test that count, and why: **Writing tickets** in `docs/agents/writing-tickets.md`; the ticket names which one. Origin: Clutchison/claude-starter#172, its retro (spec #199).
+
 ### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
 
 _Judgement._ A timing setting tests shorten has a floor, and the code exits 2 naming the setting below it; a test of timing code injects its intervals and clock, and at most one test runs the real interval. Why: an option that silently does nothing, or half-does it, lets a test pass against the wrong state, and on a function that opens production data the trap is live in production too; a timing setting with no floor accepts a value the code can't honour, and a suite that sleeps the real intervals runs for minutes. Origin: Clutchison/claude-starter#21; Clutchison/claude-starter#116, from #121 (`CI_RUN_DISPATCH_GRACE=0` dispatched twice; the suite slept 111 s for 3.5 s of CPU).

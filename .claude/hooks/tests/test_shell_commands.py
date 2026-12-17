@@ -30,6 +30,60 @@ def where(command, first):
     return next(r.dirs for r in records(command) if r.argv[:2] == first)
 
 
+GROWTH = 8.0
+
+
+def tick():
+    """The process clock's step: the first change it shows (about 15.6 ms on Windows,
+    a microsecond or less on Linux)."""
+    start = time.process_time()
+    while (now := time.process_time()) == start:
+        pass
+    return now - start
+
+
+def growth(read, make, n, runs=5):
+    """How many times longer read(make(4 * n)) takes than read(make(n)), each timed
+    as the best of runs in this process's CPU time. A linear reader gives about 4 and
+    a quadratic one about 16; tests assert it is under GROWTH, their geometric middle,
+    so noise of up to 2x either way can't reach it (#208). A mild quadratic stays
+    under it: the ratio (4L + 16Q) / (L + Q) reaches 8 only when the quadratic part
+    Q at size n is half the linear part L.
+    It is a ratio, not an absolute time, because a loaded or slower machine slows
+    both sizes alike. The runs of the two sizes interleave, so a slow phase on a
+    shared machine hits both sizes, and the best of runs sheds a run that a
+    collection or a context switch slowed. A small run that reads under two clock
+    ticks doubles n and measures again, rather than dividing by zero or one tick.
+    Choose n so that read(make(n)) takes tens of milliseconds."""
+    floor = 2 * tick()
+    while True:
+        small, large = make(n), make(4 * n)
+        smalls, larges = [], []
+        for _ in range(runs):
+            for text, times in ((small, smalls), (large, larges)):
+                start = time.process_time()
+                read(text)
+                times.append(time.process_time() - start)
+        if min(smalls) >= floor:
+            return min(larges) / min(smalls)
+        n *= 2
+
+
+class Growth(unittest.TestCase):
+    def test_a_small_run_under_two_ticks_grows_n(self):
+        sizes = []
+
+        def read(size):
+            """Takes no time below size 8, then 2 ms of CPU time per unit of size."""
+            sizes.append(size)
+            if size >= 8:
+                end = time.process_time() + size / 500
+                while time.process_time() < end:
+                    pass
+        self.assertLess(growth(read, lambda n: n, 1), GROWTH)
+        self.assertLessEqual({1, 2, 4, 8, 32}, set(sizes))
+
+
 class Directories(unittest.TestCase):
     def test_cd_and_carries_to_the_next_command(self):
         self.assertEqual(where("cd a && git status", ["git", "status"]), {"/start/a"})
@@ -266,10 +320,9 @@ class SimpleCommands(unittest.TestCase):
                          [(["grep", "x", "f"], ()), (["psql", "-c", "y"], ())])
 
     def test_many_nested_commands_read_in_linear_time(self):
-        command = "psql -c x $(" * 20000 + ")" * 20000
-        start = time.monotonic()
-        self.assertEqual(len(self.found(command)), 20000)
-        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertEqual(len(self.found("psql -c x $(" * 20000 + ")" * 20000)), 20000)
+        self.assertLess(growth(self.found, lambda n: "psql -c x $(" * n + ")" * n, 1250),
+                        GROWTH)
 
 
 class AsBefore(unittest.TestCase):
@@ -299,27 +352,42 @@ class AsBefore(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
+    """Each test asserts how the reader's time grows as its input quadruples, through
+    growth(), not an absolute time: an absolute bound measures the machine (#206,
+    #207, #208)."""
+
+    @staticmethod
+    def read(command):
+        list(shell_commands.commands(command, START))
+        list(shell_commands.heredocs(command))
+
     def test_a_long_command_line_reads_in_linear_time(self):
-        lines = 5000
-        for command in ("python3 -c '" + "x = 1\n" * lines + "'",
-                        'python3 -c "' + "x = 1\n" * lines + '"',
-                        "cat <<E\nx\nE\n" * lines,
-                        "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * lines,
-                        "echo $(cat <<E " * 2000 + "\nb\nE\n" * 2000 + ")" * 2000):
+        for make, n in ((lambda n: "cat <<E\nx\nE\n" * n, 1250),
+                        (lambda n: "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * n, 625),
+                        (lambda n: "echo $(cat <<E " * n + "\nb\nE\n" * n + ")" * n, 1000)):
+            with self.subTest(make(1)[:20]):
+                self.assertLess(growth(self.read, make, n), GROWTH)
+
+    def test_a_long_quoted_word_reads_within_a_cpu_bound(self):
+        """Not growth-checked: one quoted word's time is quadratic in its length,
+        because stdlib shlex builds a token with `token += nextchar` (about 2.8x per
+        doubling at this size). too_long() caps a command line at LONGEST characters,
+        and that cap is what bounds this time, so the bound here is a generous
+        absolute one (#207)."""
+        for command in ("python3 -c '" + "x = 1\n" * 5000 + "'",
+                        'python3 -c "' + "x = 1\n" * 5000 + '"'):
             with self.subTest(command[:20]):
-                start = time.monotonic()
-                list(shell_commands.commands(command, START))
-                list(shell_commands.heredocs(command))
-                self.assertLess(time.monotonic() - start, 1.0)
+                start = time.process_time()
+                self.read(command)
+                self.assertLess(time.process_time() - start, 5.0)
 
     def test_nested_parameters_read_in_linear_time(self):
         """#190: each `${…}` nesting another is one placeholder, not its text again."""
-        for depth in (5000, 60000):
-            command = "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
-            with self.subTest(depth):
-                start = time.monotonic()
-                self.assertEqual(list(shell_commands.heredocs(command)), [(["psql"], "b\n")])
-                self.assertLess(time.monotonic() - start, 1.0)
+        def make(depth):
+            return "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
+        self.assertEqual(list(shell_commands.heredocs(make(60000))), [(["psql"], "b\n")])
+        self.assertLess(growth(lambda c: list(shell_commands.heredocs(c)), make, 7500),
+                        GROWTH)
 
 
 class ReadOptions(unittest.TestCase):

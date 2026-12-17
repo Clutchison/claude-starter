@@ -210,6 +210,16 @@ class EndToEnd(unittest.TestCase):
                                  "typescript": code_seeds | {"test-copies.json"}})
         self.assertEqual(sorted(frozen), [])
 
+    def test_a_code_project_registers_the_data_guardrail_on_bash_write_and_edit(self):
+        # #189: beside git_guardrails.py (a matcher is a regex)
+        proj = self.new("--code")
+        settings = json.loads((proj / ".claude/settings.json").read_text())
+        guarded = [e["matcher"] for e in settings["hooks"]["PreToolUse"]
+                   if any(h["command"].endswith("/data_guardrails.py") for h in e["hooks"])]
+        for tool in ("Bash", "Write", "Edit"):
+            self.assertTrue(any(re.fullmatch(m, tool) for m in guarded), (tool, guarded))
+        self.assertTrue((proj / ".claude/hooks/data_guardrails.py").exists())
+
     def test_core_only_project_is_docs_and_skills(self):
         proj = self.new()
         self.assertFalse((proj / "scripts/check").exists())

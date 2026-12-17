@@ -1,5 +1,6 @@
 """A Bash command line read as the simple commands it runs. Not a hook: no setting
-runs it. git_guardrails.py imports it, beside it in this folder.
+runs it. git_guardrails.py and data_guardrails.py import it, beside it in this
+folder.
 
 commands(command, directory) yields one Command per simple command, with:
 - env: its leading NAME=value assignments, as a dict;
@@ -15,6 +16,20 @@ commands(command, directory) yields one Command per simple command, with:
 Before it is split, the command line loses the lines _HEREDOC finds to be heredoc
 bodies; each newline left becomes `;`. A command of only assignments yields nothing,
 and so does a command line whose quoting can't be parsed.
+
+unwrapped(words) is a command's words less the sudo, env, exec or command
+before the program they run, with those wrappers' options and, after sudo and env,
+the leading assignments (read by the rule a Command's env is: any x=y word not
+starting with `-`); [] for `command -v`/`-V`, which runs nothing. Its fields are
+commands()' own, unchanged: a caller applies it to `words`.
+
+read_options(words, options, permute) is (operands, [(option, value)]) of a
+program's words after its name, read as getopt reads them from an Options table
+(longs() builds its long part): a short-option cluster ends at a letter that takes
+a value, which is the rest of the cluster or else the next word; a long option is
+`--name=value`, or `--name value` when it requires one, and with abbreviations any
+unambiguous prefix names it; `--` ends the options. With permute (GNU) options may
+follow operands; without, the first operand ends them.
 
 heredocs(command) yields (words, body) for each heredoc bash would open, in order:
 words are those of the simple command whose `<<` opened it, and body is the text
@@ -171,6 +186,104 @@ def commands(command, directory):
                     dirs = moved
                 elif after == "||":
                     dirs = dirs | moved
+
+
+# --- options and wrappers -------------------------------------------------------
+
+class Options(NamedTuple):
+    """How a program reads its options, for read_options()."""
+    short_value: str  # the short option letters that take a value
+    long: dict  # each long option's name: "required", "optional" (only after =), "none"
+    abbreviations: bool = True  # getopt_long: an unambiguous prefix names an option
+
+
+def longs(required=(), optional=(), none=()):
+    """An Options.long table from the names of each kind."""
+    return {**{n: "none" for n in none}, **{n: "optional" for n in optional},
+            **{n: "required" for n in required}}
+
+
+# Commands that run the command after their options: sudo and env (each also after
+# NAME=value words), exec and command (bash builtins; `command -v`/`-V` runs nothing).
+_WRAPPERS = {
+    "sudo": Options("CDghpRrTUut", longs(
+        required=("chdir", "chroot", "close-from", "command-timeout", "group", "host",
+                  "other-user", "prompt", "role", "type", "user"),
+        optional=("preserve-env",),
+        none=("askpass", "background", "bell", "edit", "help", "list", "login",
+              "non-interactive", "preserve-groups", "remove-timestamp",
+              "reset-timestamp", "set-home", "shell", "stdin", "validate", "version"))),
+    "env": Options("uCS", longs(
+        required=("unset", "chdir", "split-string"),
+        optional=("default-signal", "ignore-signal", "block-signal"),
+        none=("ignore-environment", "null", "list-signal-handling", "debug", "help",
+              "version"))),
+    "exec": Options("a", {}, abbreviations=False),
+    "command": Options("", {}, abbreviations=False),
+}
+
+
+def _long_option(word, options):
+    """(the option a `--name[=value]` word names, or None when it names none or more
+    than one; its value after `=`, or None)."""
+    given, equals, value = word[2:].partition("=")
+    if given in options.long:
+        name = given
+    else:
+        found = [n for n in options.long if n.startswith(given)] \
+            if options.abbreviations else []
+        name = found[0] if len(found) == 1 else None
+    return name, (value if equals else None)
+
+
+def read_options(words, options, permute):
+    """(the operands, [(option letter or long name, its value or None)]) of words,
+    read as getopt does: a cluster of short options ends at a letter that takes a
+    value, which is the rest of the cluster or else the next word; `--` ends the
+    options. With permute (GNU) options may follow operands; else the first operand
+    ends them."""
+    operands, found, i = [], [], 0
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if word == "--":
+            operands.extend(words[i:])
+            break
+        if word.startswith("--"):
+            name, value = _long_option(word, options)
+            if options.long.get(name) == "required" and value is None and i < len(words):
+                value = words[i]
+                i += 1
+            found.append((name, value))
+        elif word.startswith("-") and word != "-":
+            for j, letter in enumerate(word[1:], start=2):
+                if letter not in options.short_value:
+                    found.append((letter, None))
+                    continue
+                value = word[j:]
+                if not value and i < len(words):
+                    value = words[i]
+                    i += 1
+                found.append((letter, value))
+                break
+        elif permute:
+            operands.append(word)
+        else:
+            operands.extend(words[i - 1:])
+            break
+    return operands, found
+
+
+def unwrapped(words):
+    """words without the _WRAPPERS before the command they run; [] when they run none."""
+    while words and os.path.basename(words[0]) in _WRAPPERS:
+        name = os.path.basename(words[0])
+        words, found = read_options(words[1:], _WRAPPERS[name], permute=False)
+        if name == "command" and any(k in ("v", "V") for k, _ in found):
+            return []
+        if name in ("sudo", "env"):
+            words = _split_env(words)[1]  # the rule a Command's env is read by
+    return words
 
 
 # --- heredocs() ------------------------------------------------------------------

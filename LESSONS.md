@@ -767,7 +767,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
 - **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
 - **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
-- **Enforced:** user `CLAUDE.md` › Data and publishing. Doc only.
+- **Enforced:** code `data_guardrails.py` (blocks a `cp`, `mv`, `ln`, `install` or `rsync` of an env file from outside a worktree into it, and a Write or Edit of one inside it); user `CLAUDE.md` › Data and publishing for what its docstring says it can't see (a copy by a script, a rename after copying, a redirection).
 
 ### Check a third-party content source before scaffolding a project around it
 - **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.

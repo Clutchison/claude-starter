@@ -236,5 +236,77 @@ class Speed(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 1.0)
 
 
+class ReadOptions(unittest.TestCase):
+    """read_options(), as getopt reads a program's options (#189)."""
+    CP = shell_commands.Options("St", {"suffix": "required", "backup": "optional",
+                                       "target-directory": "required", "verbose": "none"})
+
+    def read(self, words, permute=True, options=CP):
+        return shell_commands.read_options(words.split(), options, permute)
+
+    def test_a_cluster_ends_at_a_letter_that_takes_a_value(self):
+        self.assertEqual(self.read("-vt . a"), (["a"], [("v", None), ("t", ".")]))
+        self.assertEqual(self.read("-vt. a"), (["a"], [("v", None), ("t", ".")]))
+        self.assertEqual(self.read("-St x a"), (["x", "a"], [("S", "t")]))
+
+    def test_a_long_option_by_an_unambiguous_prefix(self):
+        self.assertEqual(self.read("--targ . a"), (["a"], [("target-directory", ".")]))
+        self.assertEqual(self.read("--targ=. a"), (["a"], [("target-directory", ".")]))
+        self.assertEqual(self.read("--verb a"), (["a"], [("verbose", None)]))
+
+    def test_an_optional_value_is_only_after_equals(self):
+        self.assertEqual(self.read("--backup a b"), (["a", "b"], [("backup", None)]))
+        self.assertEqual(self.read("--backup=t a"), (["a"], [("backup", "t")]))
+
+    def test_without_abbreviations_a_prefix_names_nothing(self):
+        exact = shell_commands.Options("", {"suffix": "required"}, abbreviations=False)
+        self.assertEqual(self.read("--suf x a", options=exact),
+                         (["x", "a"], [(None, None)]))
+
+    def test_double_dash_ends_the_options(self):
+        self.assertEqual(self.read("-v -- -t a"), (["-t", "a"], [("v", None)]))
+
+    def test_permute_reads_options_after_operands_else_stops(self):
+        self.assertEqual(self.read("a -S .bak b"), (["a", "b"], [("S", ".bak")]))
+        self.assertEqual(self.read("a -S .bak b", permute=False),
+                         (["a", "-S", ".bak", "b"], []))
+
+
+class Unwrapped(unittest.TestCase):
+    """unwrapped(words): the words of the command sudo, env, exec or command runs
+    (#189)."""
+
+    def test_each_wrapper_and_its_options_go(self):
+        for words, expected in (
+                ("sudo cp a b", "cp a b"),
+                ("sudo -u root -- cp a b", "cp a b"),
+                ("sudo -uroot cp a b", "cp a b"),
+                ("sudo --user root cp a b", "cp a b"),
+                ("env -u X A=1 B=2 psql -c x", "psql -c x"),
+                ("sudo A=1 env command exec -a n cp a b", "cp a b"),
+                ("/usr/bin/sudo cp a b", "cp a b"),
+                ("cp a b", "cp a b")):
+            with self.subTest(words):
+                self.assertEqual(shell_commands.unwrapped(words.split()),
+                                 expected.split())
+
+    def test_command_v_runs_nothing(self):
+        for words in ("command -v cp", "command -V cp", "sudo command -pv cp"):
+            with self.subTest(words):
+                self.assertEqual(shell_commands.unwrapped(words.split()), [])
+
+    def test_an_assignment_is_what_commands_reads_as_env(self):
+        """The same rule as a Command's env: any leading x=y word not starting
+        with -."""
+        self.assertEqual(shell_commands.unwrapped("env a.b=1 cp x y".split()),
+                         "cp x y".split())
+        self.assertEqual(only("a.b=1 cp x y").env, {"a.b": "1"})
+
+    def test_commands_fields_are_unchanged_by_a_wrapper(self):
+        record = only("sudo cp a b")
+        self.assertEqual(record.words, ["sudo", "cp", "a", "b"])
+        self.assertEqual(record.argv, ["sudo", "cp", "a", "b"])
+
+
 if __name__ == "__main__":
     unittest.main()

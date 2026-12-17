@@ -267,9 +267,9 @@ class SimpleCommands(unittest.TestCase):
 
     def test_many_nested_commands_read_in_linear_time(self):
         command = "psql -c x $(" * 20000 + ")" * 20000
-        start = time.monotonic()
+        start = time.process_time()
         self.assertEqual(len(self.found(command)), 20000)
-        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertLess(time.process_time() - start, 2.0)
 
 
 class AsBefore(unittest.TestCase):
@@ -299,6 +299,9 @@ class AsBefore(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
+    """Each bound is this process's CPU time, not wall time: the test runner runs
+    modules side by side, and their load slows the wall clock, not the reader (#206)."""
+
     def test_a_long_command_line_reads_in_linear_time(self):
         lines = 5000
         for command in ("python3 -c '" + "x = 1\n" * lines + "'",
@@ -307,19 +310,19 @@ class Speed(unittest.TestCase):
                         "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * lines,
                         "echo $(cat <<E " * 2000 + "\nb\nE\n" * 2000 + ")" * 2000):
             with self.subTest(command[:20]):
-                start = time.monotonic()
+                start = time.process_time()
                 list(shell_commands.commands(command, START))
                 list(shell_commands.heredocs(command))
-                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertLess(time.process_time() - start, 1.0)
 
     def test_nested_parameters_read_in_linear_time(self):
         """#190: each `${…}` nesting another is one placeholder, not its text again."""
         for depth in (5000, 60000):
             command = "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
             with self.subTest(depth):
-                start = time.monotonic()
+                start = time.process_time()
                 self.assertEqual(list(shell_commands.heredocs(command)), [(["psql"], "b\n")])
-                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertLess(time.process_time() - start, 1.0)
 
 
 class ReadOptions(unittest.TestCase):

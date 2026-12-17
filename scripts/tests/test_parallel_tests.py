@@ -364,5 +364,108 @@ class Steps(CheckDCase, unittest.TestCase):
         self.assertRegex(out.stdout, r"\A\[test_x\] ok ")
 
 
+class TicketBranchPicks(Sandbox):
+    """#203: with STARTER_CHANGED_PATHS naming a file of NUL-separated changed paths and
+    no modules given, the runner runs only the picked modules of its folder; `--picks
+    <file>` prints the line scripts/check shows."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("test_a.py", "test_b.py", "sub/__init__.py", "sub/test_s.py"):
+            self.write(name, "" if name.endswith("__init__.py") else PASSING)
+        self.write("helper.py", "X = 1\n")
+        (self.root / "more/tests").mkdir(parents=True)
+        (self.root / "more/tests/test_c.py").write_text(PASSING)
+
+    def changed(self, *paths):
+        file = self.root / "changed"
+        file.write_bytes(b"".join(p.encode() + b"\0" for p in paths))
+        return {"STARTER_CHANGED_PATHS": str(file)}
+
+    def picks(self, *paths):
+        out = subprocess.run(command([RUNNER, "--picks", self.changed(*paths)[
+            "STARTER_CHANGED_PATHS"]]), cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.strip()
+
+    def test_the_picks_line(self):
+        cases = [
+            (("tests/test_a.py",), "tests: test_a"),
+            (("tests/test_a.py", "tests/test_a.py", "README.md"), "tests: test_a"),
+            (("tests/sub/test_s.py", "more/tests/test_c.py", "docs/x.md"),
+             "more/tests: test_c; tests: sub.test_s"),
+            (("README.md", "docs/agents/x.md"), "none"),
+            (("tests/test_a.py", "lib.py"), "all"),
+            (("tests/helper.py",), "all"),
+            (("scripts/tool",), "all"),
+            (("tests/fixtures/data.json",), "all"),
+            (("test_x.py",), "all"),  # under no folder named tests
+            (("scripts/check.d/test_step",), "all"),
+            (("docs/agents/triage-labels.md",), "all"),  # not a doc: workflow.is_doc
+        ]
+        for paths, line in cases:
+            with self.subTest(paths=paths):
+                self.assertEqual(self.picks(*paths), line)
+
+    def test_a_changed_test_module_runs_alone_in_its_folder(self):
+        out = self.run_runner(env=self.changed("tests/test_a.py"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.ran(out), ["test_a"])
+        out = self.run_runner(folder="more/tests", env=self.changed("tests/test_a.py"))
+        self.assertEqual((out.returncode, self.ran(out)), (0, []), out.stdout)
+        self.assertIn("no test module in more/tests changed", out.stdout)
+
+    def test_a_changed_module_in_a_subpackage_runs_by_its_dotted_name(self):
+        out = self.run_runner(env=self.changed("tests/sub/test_s.py", "tests/test_b.py"))
+        self.assertEqual(self.ran(out), ["sub.test_s", "test_b"], out.stdout)
+
+    def test_any_other_change_runs_every_module(self):
+        for path in ("lib.py", "tests/helper.py", "scripts/check.d/10-x"):
+            with self.subTest(path):
+                out = self.run_runner(env=self.changed("tests/test_a.py", path))
+                self.assertEqual(self.ran(out), ["sub.test_s", "test_a", "test_b"])
+
+    def test_docs_alone_run_nothing(self):
+        out = self.run_runner(env=self.changed("README.md"))
+        self.assertEqual((out.returncode, self.ran(out)), (0, []), out.stdout)
+
+    def test_a_deleted_module_runs_nothing(self):
+        out = self.run_runner(env=self.changed("tests/test_gone.py"))
+        self.assertEqual((out.returncode, self.ran(out)), (0, []), out.stdout)
+
+    def test_a_changed_test_shaped_file_discovery_does_not_load_runs_every_module(self):
+        # test_*.py discovery doesn't load testdata.py (the pattern) or a module in a
+        # folder that is no package.
+        self.write("testdata.py", "X = 1\n")
+        self.write("plain/test_p.py", PASSING)
+        for path in ("tests/testdata.py", "tests/plain/test_p.py"):
+            with self.subTest(path):
+                out = self.run_runner(env=self.changed(path))
+                self.assertEqual(self.ran(out), ["sub.test_s", "test_a", "test_b"])
+                self.assertIn("not a test module discovery loads", out.stdout)
+
+    def test_an_unreadable_file_runs_every_module(self):
+        out = self.run_runner(env={"STARTER_CHANGED_PATHS": str(self.root / "nowhere")})
+        self.assertEqual(self.ran(out), ["sub.test_s", "test_a", "test_b"])
+        self.assertIn("can't read STARTER_CHANGED_PATHS", out.stdout)
+
+    def test_given_modules_win_over_the_changed_paths(self):
+        out = self.run_runner("test_b", env=self.changed("tests/test_a.py"))
+        self.assertEqual(self.ran(out), ["test_b"])
+
+    def test_a_failing_picked_module_fails_and_is_named(self):
+        self.write("test_a.py", PASSING.replace("pass", "self.fail()"))
+        out = self.run_runner(env=self.changed("tests/test_a.py"))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("1 of 1 modules failed: test_a", out.stderr)
+
+    def test_module_processes_never_see_the_variable(self):
+        self.write("test_a.py", "import os, unittest\n\n\nclass T(unittest.TestCase):\n"
+                   "    def test_env(self):\n"
+                   "        self.assertNotIn('STARTER_CHANGED_PATHS', os.environ)\n")
+        out = self.run_runner(env=self.changed("tests/test_a.py"))
+        self.assertEqual((out.returncode, self.ran(out)), (0, ["test_a"]), out.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

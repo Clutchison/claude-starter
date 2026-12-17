@@ -28,11 +28,21 @@ A module that raises unittest.SkipTest as it is imported is skipped, as
 discover skips it. A package whose __init__ defines load_tests runs as one
 module, as discover hands that package's whole tree to its load_tests.
 
+In a ticket-branch run (scripts/check --ticket-branch) the environment
+variable STARTER_CHANGED_PATHS names a file of the NUL-separated paths that
+differ from the spec branch, and with no modules given the runner runs only
+the modules picked from them (pick(), below); `parallel_tests.py --picks
+<file>` prints the line scripts/check shows before the steps. A file it can't
+read means every module runs, and so does a changed file under <folder> that
+looks like a test module but that discovery doesn't load. Module processes
+never see the variable, so a test that runs a check of its own picks nothing.
+
 Exits 0 when every module passed (a folder with no test modules passes), 1
 naming every failing module at the end, 2 when it can't run (no such folder,
 an unknown module, discovery itself dying), and 130 on Ctrl-C or SIGTERM,
 after killing every module still running. Once its reader is gone (`| head`)
 its output goes nowhere and it runs on to its exit code, with no traceback."""
+import fnmatch
 import json
 import os
 import shutil
@@ -47,6 +57,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "..", ".claude", "hooks"))
 import workflow  # noqa: E402
 
+# The variable naming a ticket-branch run's file of changed paths.
+CHANGED_PATHS = "STARTER_CHANGED_PATHS"
 # Module processes running at once: the machine rule of at most 4 test workers,
 # since up to four agents share one machine.
 WORKERS = 4
@@ -149,7 +161,8 @@ class Module:
         with open(out, "wb") as f:
             self.proc = subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                env={**{k: v for k, v in os.environ.items() if k != CHANGED_PATHS},
+                     "PYTHONDONTWRITEBYTECODE": "1"},
                 start_new_session=True)
         self.seconds = None
 
@@ -239,7 +252,82 @@ def run_all(jobs):
     return failed
 
 
+def changed(file):
+    """The paths in the NUL-separated file, as git printed them."""
+    with open(file, "rb") as f:
+        return [os.fsdecode(p) for p in f.read().split(b"\0") if p]
+
+
+def test_folder(path):
+    """The folder path is a test module of, or None: a `.py` file whose name
+    starts with `test` is one of the nearest folder above it named `tests`."""
+    parts = path.split("/")
+    if not (fnmatch.fnmatchcase(parts[-1], "test*.py") and "tests" in parts[:-1]):
+        return None
+    return "/".join(parts[:len(parts) - 1 - parts[:-1][::-1].index("tests")])
+
+
+# The picking rule. Tests reach the code they test through paths and subprocesses
+# as often as through imports, so no import scan can say which modules a change
+# affects: a test folder narrows only when every changed path is a test module
+# or a doc (workflow.is_doc), and then runs just its own changed modules (none,
+# for docs alone). Any other changed path (a script, a step, a hook, a library
+# module, a test helper, a fixture) runs every module of every folder.
+#
+# What the changed paths leave out, each covered by the squash's full check and
+# by CI, which run every step and every module:
+# - files outside the checkout, such as a step's `# reads: outside` file (the
+#   user layer's CLAUDE.md) and anything under $HOME;
+# - environment variables (CI, PATH, a tool's settings);
+# - tool versions: python3, git, shellcheck and uvx's pinned tools as installed;
+# - ignored files (a build output, a .venv);
+# - the spec branch itself: paths changed on it since this branch's merge base
+#   are not this ticket's, and the squash checks them merged with it.
+def pick(paths):
+    """None when every module runs; else {test folder: [module paths in it]},
+    a folder absent when none of its modules changed."""
+    picked = {}
+    for path in dict.fromkeys(paths):  # a path can be committed, staged and unstaged
+        if workflow.is_doc(path):
+            continue
+        folder = test_folder(path)
+        if folder is None:
+            return None
+        picked.setdefault(folder, []).append(path)
+    return picked
+
+
+def picks_line(file):
+    """`all`, `none`, or `<folder>: <module> <module>; ...` for the paths in file."""
+    picked = pick(changed(file))
+    if picked is None:
+        return "all"
+    if not picked:
+        return "none"
+    return "; ".join(f"{folder}: " + " ".join(sorted(
+        p[len(folder) + 1:-3].replace("/", ".") for p in paths))
+        for folder, paths in sorted(picked.items()))
+
+
+def picked_here(folder, file):
+    """The paths under folder that pick() picked, as given relative to the
+    project root; None when every module runs."""
+    try:
+        picked = pick(changed(file))
+    except OSError as e:
+        say(f"parallel_tests: can't read {CHANGED_PATHS} ({e}); running every module\n")
+        return None
+    if picked is None:
+        return None
+    here = os.path.normpath(folder)
+    return [p for paths in picked.values() for p in paths
+            if os.path.normpath(p).startswith(here + os.sep)]
+
+
 def main(argv):
+    if argv[:1] == ["--picks"] and len(argv) == 2:
+        say(picks_line(argv[1]) + "\n")
+        return 0
     if len(argv) < 2:
         say("usage: parallel_tests.py <folder> <pattern> [<module> ...]\n", err=True)
         return 2
@@ -247,10 +335,18 @@ def main(argv):
     if not os.path.isdir(folder):
         say(f"parallel_tests: no such folder: {folder}\n", err=True)
         return 2
+    picked = None
+    if not wanted and os.environ.get(CHANGED_PATHS):
+        picked = picked_here(folder, os.environ[CHANGED_PATHS])
+        if picked is not None:
+            picked = [p for p in picked if os.path.isfile(p)]  # a deleted module runs nothing
+            if not picked:
+                say(f"parallel_tests: ticket-branch run: no test module in {folder} changed\n")
+                return 0
     signal.signal(signal.SIGTERM, _terminated)
     tmp = tempfile.mkdtemp(prefix="parallel-tests-")
     try:
-        return run(folder, pattern, wanted, tmp)
+        return run(folder, pattern, wanted, tmp, picked)
     except (KeyboardInterrupt, Interrupted):
         say("parallel_tests: interrupted; every module process stopped\n", err=True)
         return 130
@@ -258,8 +354,9 @@ def main(argv):
         shutil.rmtree(tmp, ignore_errors=True)  # on Windows a leftover may hold a file
 
 
-def run(folder, pattern, wanted, tmp):
-    """main()'s work, its files in the folder tmp."""
+def run(folder, pattern, wanted, tmp, picked=None):
+    """main()'s work, its files in the folder tmp; picked: the changed paths under
+    folder whose modules alone run, or None."""
     found = os.path.join(tmp, "found.json")
     discovery = Module("discovery", [sys.executable, "-c", DISCOVER, folder, pattern, found],
                        os.path.join(tmp, "discovery.out"))
@@ -270,6 +367,15 @@ def run(folder, pattern, wanted, tmp):
         return 2
     with open(found) as f:
         counts = json.load(f)
+    if picked is not None:
+        here = os.path.normpath(folder)
+        wanted = [os.path.normpath(p)[len(here) + 1:-3].replace(os.sep, ".") for p in picked]
+        if any(m not in counts for m in wanted):
+            say(f"parallel_tests: ticket-branch run: a changed file in {folder} is not a "
+                "test module discovery loads; running every module\n")
+            wanted = []
+        else:
+            say(f"parallel_tests: ticket-branch run: only {', '.join(sorted(wanted))}\n")
     unknown = [m for m in wanted if m not in counts]
     if unknown:
         say(f"parallel_tests: not a test module in {folder}: {', '.join(unknown)}\n",

@@ -76,6 +76,10 @@ _Avoid_: check cache, green marker, pass marker
 The run `scripts/check` takes when `CI` is unset and every changed path is a doc: only the steps that declare `# reads: docs` run, every other one is named as skipped, and it writes no **Green stamp**. When it applies: `scripts/check`'s comment.
 _Avoid_: quick check, fast check
 
+**Ticket-branch run**:
+The run `scripts/check --ticket-branch` takes on a spec's ticket branch, which the pre-commit hook passes when the branch has a `branch.<branch>.starterSpec` git config key: only the steps that declare `# runs: ticket-branch` or `# reads: docs` run, its test steps only the test modules picked from the changed paths (a step that reads docs runs whole), and it writes no **Green stamp**. The squash's full check and CI stay the gate (ADR 0009). When it applies: `scripts/check`'s comment.
+_Avoid_: partial check, light check
+
 **Usage gate**:
 The user layer's hook `user/hooks/usage-gate` and the rule it enforces on the subagent tool, while the five-hour usage window is open: it denies a new subagent at the deny threshold or above, and from the warn threshold unless the prompt's stated projected cost keeps the window under the deny threshold. The thresholds and the line's form are in its docstring.
 _Avoid_: usage guard, quota gate

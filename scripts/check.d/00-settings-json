@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # .claude/settings.json (and settings.local.json, if present) parse as JSON.
 status=0
 for f in .claude/settings.json .claude/settings.local.json; do

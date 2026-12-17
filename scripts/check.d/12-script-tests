@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Every test in scripts/tests/ (test_*.py): the managed scripts' and check steps'
 # tests, and any the project adds there, run in parallel by
 # scripts/lib/parallel_tests.py.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # The hooks' tests (.claude/hooks/tests), against throwaway repos and a fake gh,
 # run in parallel by scripts/lib/parallel_tests.py.
 exec "$(dirname "$0")/../lib/parallel_tests.py" .claude/hooks/tests 'test_*.py'

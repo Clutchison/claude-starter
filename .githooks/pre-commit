@@ -11,8 +11,12 @@
 # that steps declare they read, with their blob ids (`scripts/check --outside-key`), so
 # an edit to one of them runs the check too.
 #
-# Otherwise scripts/check works out a docs-only run for itself (its comment says when).
-# Its union of committed, staged, unstaged and untracked paths covers this commit: every
+# Otherwise, on a branch with a git config key branch.<branch>.starterSpec (a spec's
+# ticket branch), it runs `scripts/check --ticket-branch` (ADR 0009); scripts/check's
+# comment starting "The ticket-branch run" says what that runs. Only local git config
+# is read, with no network call. On any other branch scripts/check works out a
+# docs-only run for itself (its comment says when). Either run's union of committed,
+# staged, unstaged and untracked paths covers this commit: every
 # entry of the index git hands this hook (.git/index, index.lock for `-a`,
 # next-index-*.lock for `--only`) comes from HEAD, the real index or the work tree, so
 # every path the commit changes against the merge base is among those paths. The union
@@ -25,4 +29,6 @@ if [ -f "$stamp" ] && tree=$(git write-tree 2>/dev/null) && key=$("$check" --out
 	echo "pre-commit: scripts/check passed on this exact tree; skipping"
 	exit 0
 fi
+branch=$(git symbolic-ref --quiet --short HEAD) &&
+	git config --get "branch.$branch.starterSpec" >/dev/null && exec "$check" --ticket-branch
 exec "$check"

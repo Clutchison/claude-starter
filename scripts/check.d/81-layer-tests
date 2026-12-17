@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Every layer's tests, where they are written: each tests/ dir under template/,
 # except the vendored skills (.agents), each run in parallel by
 # scripts/lib/parallel_tests.py.

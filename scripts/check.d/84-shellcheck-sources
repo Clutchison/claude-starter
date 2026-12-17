@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Shellcheck on the shell scripts under template/ and user/ (a sh, bash or dash #!), except
 # the vendored skills (.agents). The managed 15-shellcheck covers the root scripts/ and
 # .githooks/; this covers the sources, including layers the Starter does not install.

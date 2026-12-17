@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# runs: ticket-branch
 """No `npm` or `npx` command in .github/workflows/*.yml or package.json `scripts`:
 dependencies go through pnpm (`pnpm add`, `pnpm install`), tools run with
 `pnpm exec` (or `pnpm dlx` for one not in the lockfile). npm and npx ignore

@@ -1,4 +1,5 @@
 #!/bin/sh
+# runs: ticket-branch
 # Lint with oxlint; rules in .oxlintrc.json.
 set -eu
 cd "$(dirname "$0")/../.."

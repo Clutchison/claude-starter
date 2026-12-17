@@ -165,6 +165,21 @@ class Happy(SquashTicket):
         self.assertEqual(self.writes(), [["issue", "comment", "17", "--body",
                                           f"Review fixes squashed into XX-17 as {tip}."]])
 
+    def test_the_squash_runs_the_full_check_on_a_branch_without_the_key(self):
+        # #203: the squash's check is the gate after a ticket-branch run, so it passes
+        # no --ticket-branch and runs on the spec branch, which has no starterSpec key.
+        record = self.s.root / "check-args"
+        self.s.commit("recording check", {"scripts/check": (
+            '#!/bin/sh\nb=$(git symbolic-ref --quiet --short HEAD)\n'
+            f'echo "args=[$*] branch=[$b] key=[$(git config --get "branch.$b.starterSpec")]"'
+            f' >> "{record}"\n')}, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+        self.ticket_of("feature.txt")
+        self.s.git("config", "branch.XX-21.starterSpec", "17")
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(record.read_text(), "args=[] branch=[XX-17] key=[]\n")
+
     def test_local_green_checks_the_tip_locally_and_posts_the_status(self):
         self.s.set_gh(runs=[])
         out = self.squash("--local-green", "21")

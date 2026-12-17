@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# runs: ticket-branch
 # reads: docs
 # reads: outside ~/.claude/CLAUDE.md
 """Caps what agents must read, so the docs can't grow back: the words an

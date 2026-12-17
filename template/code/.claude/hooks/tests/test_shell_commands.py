@@ -30,25 +30,58 @@ def where(command, first):
     return next(r.dirs for r in records(command) if r.argv[:2] == first)
 
 
-GROWTH = 3.0
+GROWTH = 8.0
 
 
-def growth(read, make, n, runs=3):
-    """How many times longer read(make(2 * n)) takes than read(make(n)), each timed
-    as the best of runs in this process's CPU time. A linear reader gives about 2 and
-    a quadratic one about 4, so tests assert it is under GROWTH (#207). It is a ratio,
-    not an absolute time, because a loaded or slower machine slows both runs alike,
-    and the best of runs sheds a run that a collection or a context switch slowed.
-    Choose n so that read(make(n)) takes tens of milliseconds: far above the clock's
-    tick (about 15.6 ms on Windows), yet quick enough to run each size runs times."""
-    def best(text):
-        times = []
+def tick():
+    """The process clock's step: the first change it shows (about 15.6 ms on Windows,
+    a microsecond or less on Linux)."""
+    start = time.process_time()
+    while (now := time.process_time()) == start:
+        pass
+    return now - start
+
+
+def growth(read, make, n, runs=5):
+    """How many times longer read(make(4 * n)) takes than read(make(n)), each timed
+    as the best of runs in this process's CPU time. A linear reader gives about 4 and
+    a quadratic one about 16; tests assert it is under GROWTH, their geometric middle,
+    so noise of up to 2x either way can't reach it (#208). A mild quadratic stays
+    under it: the ratio (4L + 16Q) / (L + Q) reaches 8 only when the quadratic part
+    Q at size n is half the linear part L.
+    It is a ratio, not an absolute time, because a loaded or slower machine slows
+    both sizes alike. The runs of the two sizes interleave, so a slow phase on a
+    shared machine hits both sizes, and the best of runs sheds a run that a
+    collection or a context switch slowed. A small run that reads under two clock
+    ticks doubles n and measures again, rather than dividing by zero or one tick.
+    Choose n so that read(make(n)) takes tens of milliseconds."""
+    floor = 2 * tick()
+    while True:
+        small, large = make(n), make(4 * n)
+        smalls, larges = [], []
         for _ in range(runs):
-            start = time.process_time()
-            read(text)
-            times.append(time.process_time() - start)
-        return min(times)
-    return best(make(2 * n)) / best(make(n))
+            for text, times in ((small, smalls), (large, larges)):
+                start = time.process_time()
+                read(text)
+                times.append(time.process_time() - start)
+        if min(smalls) >= floor:
+            return min(larges) / min(smalls)
+        n *= 2
+
+
+class Growth(unittest.TestCase):
+    def test_a_small_run_under_two_ticks_grows_n(self):
+        sizes = []
+
+        def read(size):
+            """Takes no time below size 8, then 2 ms of CPU time per unit of size."""
+            sizes.append(size)
+            if size >= 8:
+                end = time.process_time() + size / 500
+                while time.process_time() < end:
+                    pass
+        self.assertLess(growth(read, lambda n: n, 1), GROWTH)
+        self.assertLessEqual({1, 2, 4, 8, 32}, set(sizes))
 
 
 class Directories(unittest.TestCase):
@@ -288,7 +321,7 @@ class SimpleCommands(unittest.TestCase):
 
     def test_many_nested_commands_read_in_linear_time(self):
         self.assertEqual(len(self.found("psql -c x $(" * 20000 + ")" * 20000)), 20000)
-        self.assertLess(growth(self.found, lambda n: "psql -c x $(" * n + ")" * n, 5000),
+        self.assertLess(growth(self.found, lambda n: "psql -c x $(" * n + ")" * n, 1250),
                         GROWTH)
 
 
@@ -319,9 +352,9 @@ class AsBefore(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
-    """Each test asserts how the reader's time grows as its input doubles, through
+    """Each test asserts how the reader's time grows as its input quadruples, through
     growth(), not an absolute time: an absolute bound measures the machine (#206,
-    #207)."""
+    #207, #208)."""
 
     @staticmethod
     def read(command):
@@ -329,8 +362,8 @@ class Speed(unittest.TestCase):
         list(shell_commands.heredocs(command))
 
     def test_a_long_command_line_reads_in_linear_time(self):
-        for make, n in ((lambda n: "cat <<E\nx\nE\n" * n, 2500),
-                        (lambda n: "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * n, 1250),
+        for make, n in ((lambda n: "cat <<E\nx\nE\n" * n, 1250),
+                        (lambda n: "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * n, 625),
                         (lambda n: "echo $(cat <<E " * n + "\nb\nE\n" * n + ")" * n, 1000)):
             with self.subTest(make(1)[:20]):
                 self.assertLess(growth(self.read, make, n), GROWTH)
@@ -353,7 +386,7 @@ class Speed(unittest.TestCase):
         def make(depth):
             return "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
         self.assertEqual(list(shell_commands.heredocs(make(60000))), [(["psql"], "b\n")])
-        self.assertLess(growth(lambda c: list(shell_commands.heredocs(c)), make, 15000),
+        self.assertLess(growth(lambda c: list(shell_commands.heredocs(c)), make, 7500),
                         GROWTH)
 
 

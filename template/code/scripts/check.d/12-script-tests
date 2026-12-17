@@ -1,6 +1,6 @@
 #!/bin/sh
 # Every test in scripts/tests/ (test_*.py): the managed scripts' and check steps'
-# tests, and any the project adds there.
+# tests, and any the project adds there, run in parallel by
+# scripts/lib/parallel_tests.py.
 [ -d scripts/tests ] || exit 0
-exec env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
-	-s scripts/tests -t scripts/tests -p 'test_*.py'
+exec "$(dirname "$0")/../lib/parallel_tests.py" scripts/tests 'test_*.py'

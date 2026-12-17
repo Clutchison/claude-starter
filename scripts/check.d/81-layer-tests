@@ -1,9 +1,10 @@
 #!/bin/sh
 # Every layer's tests, where they are written: each tests/ dir under template/,
-# except the vendored skills (.agents).
+# except the vendored skills (.agents), each run in parallel by
+# scripts/lib/parallel_tests.py.
 status=0
 for d in $(find template -type d -name tests -not -path '*/.agents/*' | sort); do
 	echo "-- $d"
-	env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q -s "$d" -t "$d" || status=1
+	scripts/lib/parallel_tests.py "$d" 'test*.py' || status=1
 done
 exit $status

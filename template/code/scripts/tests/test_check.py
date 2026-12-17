@@ -6,6 +6,7 @@ docs-only run, which keeps only the steps that declare `# reads: docs` when CI i
 and every changed path is a doc, and writes no stamp."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -116,6 +117,54 @@ class CiOnly(Project):
         out = self.check(ci="1")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("ci/90-heavy: skipped (skip_checks", out.stdout)
+
+
+DURATION = re.compile(r"^<-- (\S+): (\d+)s$", re.M)
+
+
+class Durations(Project):
+    """#200: after each step that ran, a line `<-- NN-name: <n>s` (whole seconds) follows
+    its output, and its FAILED line on a failure; a skipped step prints none, and the
+    `==>` and skip lines are as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.step("20-slow", "echo slow out; sleep 1")
+        self.step("30-fail", "echo fail out; exit 1")
+        self.step("40-skipped", "exit 0")
+        self.step("ci/90-heavy", "exit 0")
+        self.manifest(skip_checks=["40-skipped"])
+
+    def merged(self):
+        """scripts/check's stdout and stderr as one stream, in the order written."""
+        return subprocess.run(command([self.root / "scripts/check"]), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              env={**os.environ, "CI": ""}).stdout
+
+    def test_each_step_that_ran_prints_its_duration_after_its_output(self):
+        out = self.merged()
+        self.assertEqual([name for name, _ in DURATION.findall(out)],
+                         ["10-pass", "20-slow", "30-fail"])
+        self.assertIn("==> 20-slow\nslow out\n<-- 20-slow: ", out)
+        self.assertIn("==> 30-fail\nfail out\n--> 30-fail FAILED\n<-- 30-fail: ", out)
+        seconds = dict(DURATION.findall(out))
+        self.assertIn(seconds["20-slow"], ("1", "2"))
+        self.assertIn(seconds["10-pass"], ("0", "1"))
+
+    def test_a_skipped_step_prints_no_duration(self):
+        out = self.merged()
+        names = [name for name, _ in DURATION.findall(out)]
+        self.assertNotIn("40-skipped", names)
+        self.assertNotIn("ci/90-heavy", names)
+
+    def test_the_step_and_skip_lines_are_as_before(self):
+        out = self.merged()
+        self.assertEqual([line for line in out.splitlines() if line.startswith("==>")],
+                         ["==> 10-pass",
+                          "==> 20-slow",
+                          "==> 30-fail",
+                          "==> 40-skipped: skipped (skip_checks in .claude/starter.json)",
+                          "==> ci/90-heavy: skipped (CI-only; CI is not set)"])
 
 
 class HookRepo(unittest.TestCase):
@@ -522,6 +571,12 @@ class DocsOnly(HookRepo):
         self.assertEqual([line for line in out.stdout.splitlines() if "skipped" in line],
                          [f"==> 05-wait: {DOCS_ONLY}", f"==> 10-record: {DOCS_ONLY}"])
         self.assertIn("==> 30-docs\n", out.stdout)
+
+    def test_a_docs_only_run_prints_a_duration_only_for_the_steps_it_ran(self):
+        self.commit("notes", {"notes.md": "notes\n"})
+        out = self.run_check()
+        self.assertShort(out)
+        self.assertEqual([name for name, _ in DURATION.findall(out.stdout)], ["30-docs"])
 
     def reset(self):
         """Back to origin/main, with no untracked file."""

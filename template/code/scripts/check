@@ -212,6 +212,8 @@ docs_only && docs=1
 
 failed=""
 # run_step <path> <name>: run one step, or say why not, adding failures to $failed.
+# A step that ran is followed, after its output and any FAILED line, by a line
+# `<-- <name>: <n>s`, the whole seconds it took; a skipped step prints none.
 run_step() {
 	if skipped "$2"; then
 		echo "==> $2: skipped (skip_checks in .claude/starter.json)"
@@ -227,10 +229,12 @@ run_step() {
 		return
 	fi
 	echo "==> $2"
+	started=$(date +%s)
 	if ! "$1"; then
 		echo "--> $2 FAILED" >&2
 		failed="$failed $2"
 	fi
+	echo "<-- $2: $(($(date +%s) - started))s"
 }
 
 for step in scripts/check.d/*; do

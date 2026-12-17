@@ -97,6 +97,16 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** over-notes spec #1 (#7).
 - **Enforced:** code `scripts/check` runs `scripts/check.d/ci/*` after the other steps only when `CI` is set, and names each one it skips; CI sets `CI`, and so does `--local-green`. Documented in `git-workflow.md` › Green. Tests: `test_check.py` `CiOnly`.
 
+### The test steps run their modules in parallel through one shared runner, at most 4 at a time
+- **Why:** In spec #172 one `scripts/check` here took about 11½ minutes and ran about 35 times; `12-script-tests` alone took 214 s in a freshly built full-process project, running its modules one after another. One runner, shared by every test step, keeps the speed-up and its fixes in one place, and it must be exactly as strict as the serial step it replaces: the same modules, and a step that fails whenever any module fails or can't run. A function that starts processes must end them on every path, and output from parallel processes must never interleave; the runner's docstring says how it does both. The cap of 4 is the machine rule for test workers (user `CLAUDE.md` › This machine), a constant with no setting, so a parallel step never starves the agents sharing the machine.
+- **Origin:** spec #199, ticket #200.
+- **Enforced:** code `scripts/lib/parallel_tests.py` (`WORKERS`), called by `check.d/10-hook-tests` and `12-script-tests`, and here by `81-layer-tests`. Tests: `test_parallel_tests.py`.
+
+### `scripts/check` prints each step's duration after it runs
+- **Why:** Spec #199's speed-ups were found by timing steps by hand; with a duration line after each step, the next slow step shows in any check's output. Only a line is added: the `==>` and skip lines stay byte-for-byte, so anything reading the output reads what it read before, and a skipped step prints no duration.
+- **Origin:** spec #199, ticket #200.
+- **Enforced:** code `scripts/check`'s `run_step` (`<-- NN-name: <n>s`). Tests: `test_check.py` `Durations`, and `DocsOnly` `test_a_docs_only_run_prints_a_duration_only_for_the_steps_it_ran`.
+
 ### A standard that can be a check becomes a check
 - **Why:** "A check can fail; a sentence can't."
 - **Origin:** poker-coach `coding-standards` skill; `glossary-avoid.txt`.
@@ -187,7 +197,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 ### Bytecode is never tracked; Python test steps set `PYTHONDONTWRITEBYTECODE=1`
 - **Why:** The template shipped seven `.pyc` files as managed files; every test run rewrote them, so the tree was dirty after `scripts/check` and an agent mid-squash had to work out the change wasn't its own.
 - **Origin:** over-notes spec #14, tickets #15 and #17 (#10).
-- **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `check.d/10-hook-tests` and `12-script-tests` set `PYTHONDONTWRITEBYTECODE=1`; `.gitignore` fragment ignores `__pycache__/`.
+- **Enforced:** `bin/starter` never copies `__pycache__/` and `update`/`upgrade` run `git rm --cached` on every tracked `.pyc` (`untrack_bytecode()`, test `test_starter.py`); code `scripts/lib/parallel_tests.py`, which `check.d/10-hook-tests` and `12-script-tests` run their tests through, sets `PYTHONDONTWRITEBYTECODE=1` for each test module's process; `.gitignore` fragment ignores `__pycache__/`.
 
 ### A test module puts its own folder on `sys.path` before importing its shared base, so it runs from any working directory
 - **Why:** The six test modules that import `check_d_case` ran from their own folder and by discovery, but `python3 -m unittest scripts.tests.test_check_step` from a project's top failed with `ModuleNotFoundError: check_d_case`; spec #104 lost two diagnosis rounds to it before running a module the way that worked.
@@ -836,7 +846,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Cap test workers; recognise and recover from earlyoom kills
 - **Why:** Uncapped vitest started 23 workers (~9 GB); two agents running suites triggered earlyoom.
 - **Origin:** `swantisserie/CLAUDE.md`. The old CLI-flag form (`--maxWorkers=4`) was superseded by config in a-1 (`ng test` rejects the flag).
-- **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); user `CLAUDE.md`.
+- **Enforced:** typescript `vitest.config.ts` (`maxWorkers`); code `scripts/lib/parallel_tests.py` (`WORKERS`, the Python test steps); user `CLAUDE.md`.
 
 ### A socket-heavy suite runs under a machine-wide `flock`, taken by the project's check step
 - **Why:** Two api suites at once ran the machine out of ephemeral ports; the only fix was a lock every agent had to remember. Taken by the check step, the lock holds without anyone remembering it.

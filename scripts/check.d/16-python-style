@@ -11,12 +11,14 @@ None, nothing tracked yet included: exit 0.
 
 Given file paths (`16-python-style <path>...`, as the per-edit hook
 .claude/hooks/python_style.py runs it), it checks only those of them it would
-check above, tracked or not (an agent's new file is untracked until it is
-added): each is resolved from the current directory, then taken from the top
-of the checkout, and must be under "paths", be Python (check_step.python_file)
-and be under no `.agents/` folder. Any other given path is skipped silently;
-when none is left, exit 0 without starting uvx. The settings are read and
-checked first either way, so a refused settings file still exits 2.
+check above, tracked or untracked but not ignored (an agent's new file is
+untracked until it is added; an ignored one never is): each is resolved from
+the current directory, then taken from the top of the checkout, and must be
+under "paths" and pass the whole-tree run's per-file rule
+(check_step.python_target: Python, under no `.agents/` folder). Any other
+given path is skipped silently; when none is left, exit 0 without starting
+uvx. The settings are read and checked first either way, so a refused
+settings file still exits 2.
 
 ruff is a tool, not a dependency: it runs pinned (RUFF) through uvx only,
 never from PATH, so every machine runs the same version, with `--isolated` so
@@ -27,7 +29,8 @@ as `path:line:column: rule-name: message` and fail the step (exit 1) when any
 batch has one. A step that can't run exits 2: no uvx (with an install hint),
 a `ruff --version` that fails first (uv exits 1 when it can't fetch ruff, as
 ruff does on a finding, so it is asked apart), uvx or ruff exiting other than
-0 or 1, or a command that can't start.
+0 or 1, a command that can't start, or the step itself crashing (its
+traceback printed): exit 1 means findings and nothing else.
 
 Settings: the project's own .claude/checks/python-style.json, one JSON object:
 
@@ -41,14 +44,17 @@ import os
 import shutil
 import subprocess
 import sys
+import traceback
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (fail_settings, git_top, python_file,  # noqa: E402
-                        python_files, read_settings)
+from check_step import (fail_settings, git_top, python_files,  # noqa: E402
+                        python_target, read_settings, tracked)
 
 STEP = "python-style"
 DEFAULTS = {"paths": ["scripts"]}
+# The pristine vendored skills, never checked.
+EXCLUDE = (".agents",)
 RUFF = "ruff==0.17.7"
 RULES = ["--isolated", "--no-cache", "--output-format", "concise",
          "--preview", "--select", "E3,E501,W", "--line-length", "100"]
@@ -72,13 +78,14 @@ def batches(command, files):
         yield run
 
 
-def given(root, paths, folders, skip):
-    """The files of paths (each absolute or from the current directory) that are
-    under one of folders and under no folder named skip, and are Python files,
-    as paths from root; the rest, a path outside root included, are left out."""
+def given(root, paths, folders, exclude):
+    """The files of paths (each absolute or from the current directory) that the
+    whole-tree run would check once they are added, as paths from root: listed
+    by check_step.tracked under one of folders, tracked or untracked but never
+    ignored, and taken by check_step.python_target. The rest, a path outside
+    root included, are left out."""
     top = os.path.realpath(root)
-    under = [os.path.normpath(folder).replace(os.sep, "/") for folder in folders]
-    found = []
+    rels = []
     for path in paths:
         full = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))),
                             os.path.basename(path))
@@ -86,14 +93,12 @@ def given(root, paths, folders, skip):
             rel = os.path.relpath(full, top).replace(os.sep, "/")
         except ValueError:  # Windows: on another drive
             continue
-        if rel == ".." or rel.startswith("../"):
-            continue
-        if not any(f in (".", rel) or rel.startswith(f + "/") for f in under):
-            continue
-        if skip in rel.split("/")[:-1] or not python_file(full):
-            continue
-        found.append(rel)
-    return found
+        if rel != ".." and not rel.startswith("../"):
+            rels.append(rel)
+    if not rels:
+        return []
+    listed = set(tracked(root, *folders, untracked=True))
+    return [rel for rel in rels if rel in listed and python_target(root, rel, exclude)]
 
 
 def main(paths):
@@ -107,9 +112,9 @@ def main(paths):
         if not os.path.lexists(os.path.join(root, entry)):
             fail_settings(settings.path, f'"paths" entry "{entry}" names nothing on disk')
     if paths:
-        files = given(root, paths, settings["paths"], ".agents")
+        files = given(root, paths, settings["paths"], EXCLUDE)
     else:
-        files = python_files(root, settings["paths"], exclude=(".agents",))
+        files = python_files(root, settings["paths"], exclude=EXCLUDE)
     if not files:
         return 0
     uvx = shutil.which("uvx")
@@ -144,4 +149,9 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Exception:  # noqa: BLE001  (a crash is not a finding: exit 2, not 1)
+        traceback.print_exc()
+        code = 2
+    sys.exit(code)

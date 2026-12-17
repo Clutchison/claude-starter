@@ -103,7 +103,7 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Enforced:** code `scripts/lib/parallel_tests.py` (`WORKERS`), called by `check.d/10-hook-tests` and `12-script-tests`, and here by `81-layer-tests`. Tests: `test_parallel_tests.py`.
 
 ### `scripts/check` prints each step's duration after it runs
-- **Why:** Spec #199's speed-ups were found by timing steps by hand; with a duration line after each step, the next slow step shows in any check's output. Only a line is added: the `==>` and skip lines stay byte-for-byte, so anything reading the output reads what it read before, and a skipped step prints no duration.
+- **Why:** Spec #199's speed-ups were found by timing steps by hand; with a duration line after each step, the next slow step shows in any check's output. Only a line is added: the `==>` and skip lines stay byte-for-byte, so anything reading the output reads what it read before, and a skipped step prints no duration. The check doesn't read a step's output, so a step whose output lacks a final newline gets its duration on its last line.
 - **Origin:** spec #199, ticket #200.
 - **Enforced:** code `scripts/check`'s `run_step` (`<-- NN-name: <n>s`). Tests: `test_check.py` `Durations`, and `DocsOnly` `test_a_docs_only_run_prints_a_duration_only_for_the_steps_it_ran`.
 

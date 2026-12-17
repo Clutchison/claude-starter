@@ -168,6 +168,25 @@ class Durations(Project):
                           "==> ci/90-heavy: skipped (CI-only; CI is not set)"])
 
 
+class DurationLine(Project):
+    """Review of #199, items 23 and 24: the duration line is on stdout, and follows
+    a step's last line on that line when its output lacks a final newline."""
+
+    def test_the_duration_line_is_on_stdout_alone(self):
+        self.step("20-out", "echo to stdout")
+        self.step("30-err", "echo to stderr >&2; exit 1")
+        out = self.check()
+        self.assertEqual([name for name, _ in DURATION.findall(out.stdout)],
+                         ["10-pass", "20-out", "30-err"])
+        self.assertEqual(DURATION.findall(out.stderr), [])
+        self.assertNotIn("<-- ", out.stderr)
+
+    def test_output_without_a_final_newline_gets_the_duration_on_its_last_line(self):
+        self.step("20-bare", "printf 'no newline'")
+        out = self.check()
+        self.assertRegex(out.stdout, r"(?m)^no newline<-- 20-bare: \d+s$")
+
+
 class HookRepo(unittest.TestCase):
     """A GitSandbox holding scripts/check, the pre-commit hook (core.hooksPath), the
     hooks' workflow.py (the docs-only run asks its is_doc()), a step 10-record counting
@@ -1324,6 +1343,55 @@ class TicketBranch(HookRepo):
         self.assertIn("check FAILED: 45-doc-tests", out.stderr)
         # 40-tests, which doesn't read docs, still picks none.
         self.assertIn("no test module in tests changed", out.stdout)
+
+    # --- review of #199
+
+    def test_an_empty_or_non_string_prefix_runs_every_step_saying_why(self):
+        # Item 5: the prefix comes from workflow.config(); a missing one is
+        # test_no_prefix_runs_every_step.
+        manifest = self.sb.repo / ".claude/starter.json"
+        settings = json.loads(manifest.read_text())
+        for prefix in ("", 17, None, ["XX"]):
+            with self.subTest(prefix=prefix):
+                self.commit("code", {".claude/starter.json": json.dumps(
+                    {**settings, "prefix": prefix})})
+                self.assertFull(self.run_check("--ticket-branch"),
+                                "no prefix in .claude/starter.json")
+
+    def test_a_failed_picking_runs_every_step_naming_the_picking(self):
+        # Item 8: each fallback line names its own cause.
+        self.commit("code", {"lib.py": "x = 2\n"})
+        self.write("scripts/lib/parallel_tests.py", "import sys\nsys.exit(1)\n")
+        out = self.run_check("--ticket-branch")
+        self.assertFull(out, "picking the test modules failed: "
+                             "scripts/lib/parallel_tests.py --picks")
+        self.assertNotIn("can't be read", out.stdout)
+
+    def whole(self, out):
+        return re.search(r"^==> ticket-branch run: steps run whole \(they read docs\): (.*)$",
+                         out.stdout, re.M).group(1)
+
+    def test_the_announcement_names_the_steps_that_run_whole(self):
+        # Item 29: a doc-reading test step runs whole though the picks line says none.
+        self.commit("doc", {"README.md": "changed\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual((self.picks(out), self.whole(out)), ("none", "none"))
+        add_step(self.sb.repo, "45-doc-tests", "# runs: ticket-branch\n# reads: docs\n"
+                 "exec scripts/lib/parallel_tests.py tests 'test_*.py'")
+        add_step(self.sb.repo, "46-docs", "# reads: docs\nexit 0")
+        add_step(self.sb.repo, "47-skipped", "# reads: docs\nexit 0")
+        self.sb.git("config", "--unset", "branch.XX-21.starterSpec")
+        manifest = self.sb.repo / ".claude/starter.json"
+        self.commit("steps", {".claude/starter.json": json.dumps(
+            {**json.loads(manifest.read_text()), "skip_checks": ["47-skipped"]})})
+        self.sb.git("push", "--quiet", "origin", "HEAD:XX-17")
+        self.sb.git("config", "branch.XX-21.starterSpec", "17")
+        self.commit("doc", {"README.md": "changed again\n"})
+        out = self.run_check("--ticket-branch")
+        self.assertShort(out)
+        self.assertEqual((self.picks(out), self.whole(out)), ("none", "45-doc-tests 46-docs"))
+        self.assertIn("[test_a] ok", out.stdout)  # 45-doc-tests ran every module
 
     # --- two runs at once, and Ctrl-C
 

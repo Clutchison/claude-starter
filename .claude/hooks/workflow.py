@@ -1,9 +1,8 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
-Not a hook: no setting runs it. git_guardrails.py, data_guardrails.py, catch_up.py,
-python_style.py, scripts/merge-pr, scripts/apply-ruleset, scripts/squash-ticket,
-scripts/ci-run and scripts/spec-log import it from this directory. Rules it encodes
-are the Branch rules in docs/agents/issue-tracker.md:
+Not a hook: no setting runs it. The hooks beside it and the scripts that need it
+import it from this directory (`git grep -l "import workflow"` lists them). Rules it
+encodes are the Branch rules in docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -36,7 +35,8 @@ call in a wait may pass when asked again: the one rule for every wait's failed r
 that aren't timeouts (scripts/ci-run, scripts/merge-pr; a GhTimeout is each script's
 own call: ci-run re-raises it, merge-pr tries the read again). gh_timeout() gives a
 single gh call its timeout: GH_READ, GH_WRITE or GH_MERGE, or for every call the
-STARTER_GH_TIMEOUT setting, which tests set to wait about 1 s.
+STARTER_GH_TIMEOUT setting, which tests set to wait about 1 s. seconds_setting() reads
+any such setting of seconds (gh_timeout(), python_style.py's step timeout).
 Deadline is a wait's bound (look_up(), catch_up(), scripts/merge-pr, scripts/ci-run).
 
 ci_workflow() names the project's CI workflow, and whether the project chose it,
@@ -155,7 +155,10 @@ def run(argv, cwd, timeout=None, encoding=None):
         proc.communicate()
         return None, "", ""
     except BaseException:
-        kill_tree(proc)
+        try:
+            kill_tree(proc)
+        except OSError:
+            pass  # the whole group has already exited; the exception still propagates
         proc.wait()
         raise
     return proc.returncode, out, err
@@ -212,23 +215,33 @@ GH_TIMEOUT_SETTING = "STARTER_GH_TIMEOUT"
 GH_TIMEOUT_FLOOR = 1.0
 
 
+def seconds_setting(name, default, floor):
+    """default, or the environment variable name's value as seconds when it is set;
+    ValueError, naming the setting, when that isn't a finite number of at least floor
+    seconds. Each caller decides what a bad value does to it."""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = math.nan
+    if not (math.isfinite(seconds) and seconds >= floor):
+        raise ValueError(f"{name}={value!r} is not a number of seconds of at least "
+                         f"{floor:g}: unset it, or set it to one")
+    return seconds
+
+
 def gh_timeout(seconds):
     """The timeout for a gh call bounded by seconds (GH_READ, GH_WRITE or GH_MERGE): seconds, or
     STARTER_GH_TIMEOUT's value when it is set. Read when a gh call is about to run, so
     a script that calls no gh never reads it; a value that isn't a finite number of at
     least GH_TIMEOUT_FLOOR seconds exits 2 naming the setting."""
-    value = os.environ.get(GH_TIMEOUT_SETTING)
-    if value is None:
-        return seconds
     try:
-        override = float(value)
-    except ValueError:
-        override = math.nan
-    if not (math.isfinite(override) and override >= GH_TIMEOUT_FLOOR):
-        print(f"{GH_TIMEOUT_SETTING}={value!r} is not a number of seconds of at least "
-              f"{GH_TIMEOUT_FLOOR:g}: unset it, or set it to one", file=sys.stderr)
+        return seconds_setting(GH_TIMEOUT_SETTING, seconds, GH_TIMEOUT_FLOOR)
+    except ValueError as e:
+        print(e, file=sys.stderr)
         sys.exit(2)
-    return override
 
 
 def gh_out(cwd, *args, timeout=None):

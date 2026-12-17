@@ -37,6 +37,7 @@
     ".claude/hooks/tests/test_workflow_ci_os.py",
     ".claude/hooks/tests/test_workflow_deadline.py",
     ".claude/hooks/tests/test_workflow_gh_out.py",
+    ".claude/hooks/tests/test_workflow_run.py",
     ".claude/hooks/tests/test_workflow_status.py",
     ".claude/hooks/tests/test_workflow_tee.py",
     ".claude/hooks/workflow.py",

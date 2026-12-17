@@ -26,12 +26,16 @@ file_path or one that isn't a non-empty string, a file that isn't on disk (delet
 or missing), a file in no git checkout, and a checkout without the step. A bug in the
 hook lets the call through with run_hook's note, a systemMessage naming this hook.
 
+Ctrl-C, SIGTERM or SIGHUP while the step runs kills the step's whole process group
+(uvx and ruff with it) before the hook exits (128 plus the signal's number for SIGTERM
+and SIGHUP).
+
 It keeps no file of its own, so two runs at once don't meet. TIMEOUT_SETTING
 (STARTER_STYLE_HOOK_TIMEOUT), when set, replaces STEP_TIMEOUT so a test waits a
 second; a value that isn't a finite number of at least TIMEOUT_FLOOR seconds is an
 error, reported through run_hook's note, and the step doesn't run."""
-import math
 import os
+import signal
 import subprocess
 import sys
 
@@ -51,18 +55,9 @@ TIMEOUT_FLOOR = 1.0
 
 def step_timeout():
     """STEP_TIMEOUT, or TIMEOUT_SETTING's value when it is set; ValueError, naming the
-    setting, when that isn't a finite number of at least TIMEOUT_FLOOR seconds."""
-    value = os.environ.get(TIMEOUT_SETTING)
-    if value is None:
-        return STEP_TIMEOUT
-    try:
-        seconds = float(value)
-    except ValueError:
-        seconds = math.nan
-    if not (math.isfinite(seconds) and seconds >= TIMEOUT_FLOOR):
-        raise ValueError(f"{TIMEOUT_SETTING}={value!r} is not a number of seconds of at "
-                         f"least {TIMEOUT_FLOOR:g}: unset it, or set it to one")
-    return seconds
+    setting, when that isn't a finite number of at least TIMEOUT_FLOOR seconds
+    (workflow.seconds_setting)."""
+    return workflow.seconds_setting(TIMEOUT_SETTING, STEP_TIMEOUT, TIMEOUT_FLOOR)
 
 
 def checkout_of(path):
@@ -106,7 +101,16 @@ def check(tool, tool_input, cwd, notes):
     return could_not_run(path, f"{why} (exit {code})", notes)
 
 
+def _stopped(signum, _frame):
+    """SIGTERM or SIGHUP: raise, as Ctrl-C does, so workflow.run() kills the step's
+    process group before the hook exits."""
+    raise SystemExit(128 + signum)
+
+
 def main():
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):  # Windows has no SIGHUP
+            signal.signal(getattr(signal, name), _stopped)
     workflow.run_hook(NAME, check, context_event="PostToolUse")
 
 

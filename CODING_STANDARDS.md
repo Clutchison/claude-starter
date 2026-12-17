@@ -19,7 +19,7 @@ _Hard._ Never call the function under test, or a helper it shares, to compute wh
 
 ### Test a rule over every input of a kind over the kind, never over named examples alone
 
-_Hard._ The test feeds generated values, runs differentially against the old code, or walks the source's own list (a tool's `--help`, a grammar); which one the ticket names (**Writing tickets** in `docs/agents/writing-tickets.md`). Why: named examples pass while the kind fails; all three of #172's third review rounds came from such a rule tested only on the inputs a reviewer had named. Origin: Clutchison/claude-starter#172, its retro (spec #199).
+_Hard._ The kinds of test that count, and why: **Writing tickets** in `docs/agents/writing-tickets.md`; the ticket names which one. Origin: Clutchison/claude-starter#172, its retro (spec #199).
 
 ### Build test state from the test side; a test-only option on production code throws on input it cannot honour exactly
 

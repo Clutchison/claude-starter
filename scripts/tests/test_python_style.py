@@ -5,14 +5,15 @@ ruff's findings. One test runs the real pinned ruff, when uvx is installed."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
-from check_d_case import CheckDCase, remove_tree  # noqa: E402
-from gitsandbox import FAKE_UVX  # noqa: E402
+from check_d_case import CheckDCase, command, remove_tree  # noqa: E402
+from gitsandbox import FAKE_UVX_REPLY, FakeUvx, no_uvx_path  # noqa: E402
 
 
 PINNED = ["--from", "ruff==0.17.7", "ruff", "check", "--isolated", "--no-cache",
@@ -28,29 +29,20 @@ class PythonStyle(CheckDCase, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.fake = Path(tempfile.mkdtemp())
+        self.uvx = FakeUvx(tempfile.mkdtemp())
+        self.fake = self.uvx.folder
         self.addCleanup(remove_tree, self.fake)
-        (self.fake / "bin").mkdir()
-        uvx = self.fake / "bin" / "uvx"
-        uvx.write_text(f"#!{sys.executable}\n" + FAKE_UVX)
-        uvx.chmod(0o755)
-        self.reply()
 
     def reply(self, code=0, output="", fail_on=None, version_code=0):
-        (self.fake / "reply.json").write_text(json.dumps(
-            {"code": code, "output": output, "fail_on": fail_on, "version_code": version_code}))
+        self.uvx.reply(code=code, output=output, fail_on=fail_on, version_code=version_code)
 
     def run_step(self, *args, cwd=None, env=None):
         return super().run_step(*args, cwd=cwd, env={
-            "FAKE_UVX_DIR": str(self.fake),
-            "PATH": str(self.fake / "bin") + os.pathsep + os.environ["PATH"],
-            **(env or {})})
+            **self.uvx.env(os.environ["PATH"]), **(env or {})})
 
     def calls(self):
         """The fake's runs, less the `ruff --version` that checks ruff can be fetched."""
-        log = self.fake / "calls"
-        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        return [call for call in calls if call[-1] != "--version"]
+        return self.uvx.checks()
 
     def test_the_pinned_ruff_runs_with_the_fixed_rules_on_each_python_file(self):
         self.write("scripts/tool.py", "x = 1\n")
@@ -173,9 +165,7 @@ class PythonStyle(CheckDCase, unittest.TestCase):
         """A PATH with git and python but no uvx, so a step that starts uvx fails."""
         bare = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, bare)
-        (bare / "git").symlink_to(shutil.which("git"))
-        (bare / "python3").symlink_to(sys.executable)
-        return {"PATH": str(bare)}
+        return no_uvx_path(bare / "bin")
 
     def test_a_given_file_with_a_finding_fails_and_only_it_is_checked(self):
         self.write("scripts/a.py", "x = 1 \n")
@@ -242,6 +232,86 @@ class PythonStyle(CheckDCase, unittest.TestCase):
         out = self.run_step("scripts/a.py", env=self.no_uvx_path())
         self.assertEqual(out.returncode, 2, out.stderr)
         self.assertIn("uvx is not installed", out.stderr)
+
+
+@unittest.skipIf(os.name == "nt", NOT_WINDOWS)
+class GivenCoverage(CheckDCase, unittest.TestCase):
+    """Review of #199, items 6 and 22: given paths, the step checks exactly the files
+    the whole-tree run checks, plus the untracked files that run would check once
+    added; an ignored file, tracked or not, is checked only when the whole-tree run
+    checks it."""
+    step = "16-python-style"
+
+    def setUp(self):
+        super().setUp()
+        self.uvx = FakeUvx(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, self.uvx.folder)
+
+    def run_step(self, *args):
+        return super().run_step(*args, env=self.uvx.env(os.environ["PATH"]))
+
+    def checked(self):
+        """The files the fake's check runs were given, since the last forget()."""
+        return [f for call in self.uvx.checks() for f in call[call.index("--") + 1:]]
+
+    def forget(self):
+        (self.uvx.folder / "calls").unlink(missing_ok=True)
+
+    def test_a_run_given_every_path_checks_what_the_whole_tree_run_checks(self):
+        # Over the kind: one file of each kind the whole-tree run tells apart.
+        self.write(".gitignore", "ignored*\nscripts/build/\n")
+        self.write(SETTINGS, json.dumps({"paths": ["scripts", ".agents"]}))
+        kinds = {
+            "scripts/a.py": "x = 1\n",                                # tracked .py
+            "scripts/check.d/10-step": "#!/usr/bin/env python3\n",   # python #!
+            "scripts/run": "#!/bin/sh\n",                            # shell #!
+            "scripts/notes.md": "text\n",                            # not Python
+            "scripts/.agents/x.py": "x = 1\n",                       # under .agents
+            ".agents/skills/y.py": "x = 1\n",                        # under .agents
+            "src/b.py": "x = 1\n",                                   # outside "paths"
+        }
+        for path, text in kinds.items():
+            self.write(path, text)
+        self.write("scripts/ignored_kept.py", "x = 1\n", track=False)
+        self.git("add", "-f", "scripts/ignored_kept.py")              # tracked, ignored
+        self.write("scripts/gone.py", "x = 1\n").unlink()            # tracked, deleted
+        self.write("scripts/new.py", "x = 1\n", track=False)         # untracked
+        self.write("scripts/ignored_new.py", "x = 1\n", track=False)  # untracked, ignored
+        self.write("scripts/build/out.py", "x = 1\n", track=False)    # in an ignored folder
+        self.assertPasses()
+        whole = self.checked()
+        self.assertEqual(sorted(whole), ["scripts/a.py", "scripts/check.d/10-step",
+                                         "scripts/ignored_kept.py"])
+        every = [*kinds, "scripts/ignored_kept.py", "scripts/gone.py", "scripts/new.py",
+                 "scripts/ignored_new.py", "scripts/build/out.py"]
+        for path in every:
+            with self.subTest(path):
+                self.forget()
+                self.assertEqual(self.run_step(path).returncode, 0)
+                self.assertEqual(self.checked(),
+                                 [path] if path in [*whole, "scripts/new.py"] else [])
+
+
+class Crash(CheckDCase, unittest.TestCase):
+    """Review of #199, item 20: the step exits 1 only on ruff's findings; a crash in it
+    exits 2 with its traceback, so the hook reports a crash as one."""
+
+    def test_a_crash_in_the_step_exits_2_not_1(self):
+        copy = self.root / "copy"
+        (copy / "check.d").mkdir(parents=True)
+        (copy / "lib").mkdir()
+        step = copy / "check.d" / "16-python-style"
+        shutil.copy(Path(__file__).resolve().parents[1] / "check.d" / "16-python-style", step)
+        lib = (Path(__file__).resolve().parents[1] / "lib" / "check_step.py").read_text()
+        (copy / "lib" / "check_step.py").write_text(
+            lib + "\n\ndef python_target(*_args):\n    raise RuntimeError('the step broke')\n")
+        self.write("scripts/a.py", "x = 1\n")
+        for args in ((), ("scripts/a.py",)):
+            with self.subTest(args=args):
+                out = subprocess.run(command([step, *args]), cwd=self.root, capture_output=True,
+                                     text=True, timeout=60)
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertIn("RuntimeError: the step broke", out.stderr)
 
 
 class NoUvx(CheckDCase, unittest.TestCase):

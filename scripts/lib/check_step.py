@@ -17,7 +17,7 @@ names the keys it set.
 The helpers, each documented where it is defined:
 
 - the checkout and its files: git_top, git_paths, tracked, python_files,
-  python_file, managed (the Starter manifest's managed list),
+  python_target, python_file, managed (the Starter manifest's managed list),
   added_lines (the lines added since a ref);
 - reading: read_text, read_json_object, numbered_lines (a text's lines
   numbered as git numbers them), fenced (each line with the fence it is in),
@@ -175,16 +175,24 @@ def python_file(path):
 
 
 def python_files(root, folders, exclude=()):
-    """The tracked files under `folders` (paths from root) that end in .py or
-    whose first line is a `#!` naming python, as paths from root. The first
-    line is read as bytes, so a binary file is never decoded; a path with a
-    folder named in `exclude` (".agents") is left out, and so is a file that
-    isn't on disk or can't be opened (deleted and not yet staged, a symlink to
-    a folder)."""
-    skip = {name.strip("/") for name in exclude}
+    """The tracked files under `folders` (paths from root) that python_target
+    takes, as paths from root: those that end in .py or whose first line is a
+    `#!` naming python, under no folder named in `exclude` (".agents"). The
+    first line is read as bytes, so a binary file is never decoded; a file
+    that isn't on disk or can't be opened (deleted and not yet staged, a
+    symlink to a folder) is left out."""
     return [path for path in tracked(root, *folders)
-            if not skip.intersection(path.split("/")[:-1])
-            and python_file(os.path.join(root, path))]
+            if python_target(root, path, exclude)]
+
+
+def python_target(root, path, exclude=()):
+    """Whether the file at path (from root, as git lists it) is one python_files
+    checks once it is listed: under no folder named in `exclude`, and Python
+    (python_file). The one per-path rule of python_files and of a step given
+    paths of its own."""
+    skip = {name.strip("/") for name in exclude}
+    return (not skip.intersection(path.split("/")[:-1])
+            and python_file(os.path.join(root, path)))
 
 
 def read_text(path, skip_undecodable=False, name=None):

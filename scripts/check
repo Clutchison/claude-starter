@@ -28,8 +28,8 @@
 #
 # The ticket-branch run (below), only with --ticket-branch, which the pre-commit hook
 # passes on a spec's ticket branch: only the steps whose header holds
-# `# runs: ticket-branch` run, and a pass writes no stamp. The squash and CI run every
-# step.
+# `# runs: ticket-branch` or `# reads: docs` run, and a pass writes no stamp. The
+# squash and CI run every step.
 
 # A git hook runs with these set; left set they point every git call at the wrong repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -232,10 +232,12 @@ reads_docs() {
 # `# reads: docs`, which runs whole, since a changed doc can fail it. Every other step
 # is named `skipped (ticket-branch run)`, and a pass writes no green stamp and ends `check passed
 # (ticket-branch run; the squash and CI run every step)`. Before the steps, one line
-# names the picked test modules. It falls back to the full run, saying why on one line,
-# when CI is set, HEAD is on no branch, the key is missing or not a whole number, there
-# is no "prefix" in .claude/starter.json, refs/remotes/origin/<prefix>-<key> doesn't
-# resolve, or changed_paths against it, or the picking, fails. The changed paths go to
+# names the picked test modules, and the next the steps that run whole because they
+# read docs (`none` when there are none). It falls back to the full run, saying why on
+# one line, when CI is set, HEAD is on no branch, the key is missing or not a whole
+# number, there is no "prefix" (a non-empty string) in .claude/starter.json as
+# workflow.config() reads it, refs/remotes/origin/<prefix>-<key> doesn't resolve,
+# changed_paths against it fails, or the picking fails, each with its own reason. The changed paths go to
 # a mktemp file, named to the steps by STARTER_CHANGED_PATHS and removed on exit and on
 # Ctrl-C, so two runs in two worktrees never share one. A ticket-branch run is never
 # also a docs-only run; a fallback is the full run, docs-only when docs_only says so.
@@ -258,9 +260,12 @@ spec_ref() {
 		return 1
 		;;
 	esac
-	prefix=$(python3 -I -c 'import json
-p=json.load(open(".claude/starter.json")).get("prefix")
-assert isinstance(p, str) and p
+	prefix=$(python3 -B -I -c 'import os, sys
+sys.path.insert(0, os.path.join(".claude", "hooks"))
+import workflow
+p = workflow.config(".").get("prefix")
+if not (isinstance(p, str) and p):
+    sys.exit(1)
 print(p)' 2>/dev/null) || {
 		echo "no prefix in .claude/starter.json"
 		return 1
@@ -285,13 +290,20 @@ if [ "${1:-}" = --ticket-branch ]; then
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
 	if ref=$(spec_ref); then
-		if changed_paths "$ref" "$paths" &&
-			picks=$(python3 -B -I "scripts/lib/parallel_tests.py" --picks "$paths"); then
+		if ! changed_paths "$ref" "$paths"; then
+			echo "==> ticket-branch run not taken (the changed paths against $ref can't be read); running every step"
+		elif ! picks=$(python3 -B -I "scripts/lib/parallel_tests.py" --picks "$paths"); then
+			echo "==> ticket-branch run not taken (picking the test modules failed: scripts/lib/parallel_tests.py --picks); running every step"
+		else
 			ticket=1
 			export STARTER_CHANGED_PATHS="$paths"
 			echo "==> ticket-branch run against $ref; test modules: $picks"
-		else
-			echo "==> ticket-branch run not taken (the changed paths against $ref can't be read); running every step"
+			whole=""
+			for step in scripts/check.d/*; do
+				[ -f "$step" ] && [ -x "$step" ] && ! skipped "${step##*/}" &&
+					reads_docs "$step" && whole="$whole ${step##*/}"
+			done
+			echo "==> ticket-branch run: steps run whole (they read docs):${whole:- none}"
 		fi
 	else
 		echo "==> ticket-branch run not taken ($ref); running every step"
@@ -304,7 +316,9 @@ docs=""
 failed=""
 # run_step <path> <name>: run one step, or say why not, adding failures to $failed.
 # A step that ran is followed, after its output and any FAILED line, by a line
-# `<-- <name>: <n>s`, the whole seconds it took; a skipped step prints none.
+# `<-- <name>: <n>s` on stdout, the whole seconds it took; a skipped step prints none.
+# The step's output is not read, so when it doesn't end in a newline the duration
+# follows its last line on that same line.
 run_step() {
 	if skipped "$2"; then
 		echo "==> $2: skipped (skip_checks in .claude/starter.json)"

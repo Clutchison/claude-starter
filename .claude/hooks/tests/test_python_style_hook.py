@@ -13,12 +13,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from gitsandbox import FAKE_UVX, HERE, GitSandbox, HookCase, command
+from gitsandbox import (FAKE_UVX_REPLY, HERE, FakeUvx, GitSandbox, HookCase, command,
+                        no_uvx_path)
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
@@ -39,29 +41,19 @@ class PythonStyleHook(HookCase):
         self.s = GitSandbox()
         self.addCleanup(self.s.close)
         self.s.install(STEP, "scripts/lib/check_step.py")
-        self.fake = self.s.root / "uvx"
-        (self.fake / "bin").mkdir(parents=True)
-        uvx = self.fake / "bin" / "uvx"
-        uvx.write_text(f"#!{sys.executable}\n" + FAKE_UVX)
-        uvx.chmod(0o755)
+        self.uvx = FakeUvx(self.s.root / "uvx")
+        self.fake = self.uvx.folder
         self.reply(code=1, output=FINDING)
 
     def reply(self, code=0, output="", fail_on=None, sleep=0):
-        (self.fake / "reply.json").write_text(json.dumps(
-            {"code": code, "output": output, "fail_on": fail_on, "version_code": 0,
-             "sleep": sleep}))
+        self.uvx.reply(code=code, output=output, fail_on=fail_on, sleep=sleep)
 
     def env(self, **more):
-        return {"FAKE_UVX_DIR": str(self.fake),
-                "PATH": f"{self.fake / 'bin'}{os.pathsep}{self.s.env['PATH']}", **more}
+        return {**self.uvx.env(self.s.env["PATH"]), **more}
 
     def no_uvx(self):
         """An env whose PATH has git and python but no uvx."""
-        bare = self.s.root / "bare"
-        bare.mkdir()
-        (bare / "git").symlink_to(shutil.which("git"))
-        (bare / "python3").symlink_to(sys.executable)
-        return {"PATH": str(bare)}
+        return no_uvx_path(self.s.root / "bare")
 
     def file(self, rel, text="x = 1 \n", where=None):
         path = (where or self.s.repo) / rel
@@ -89,13 +81,23 @@ class PythonStyleHook(HookCase):
 
     def checks(self):
         """The fake's check runs (its `ruff --version` left out)."""
-        log = self.fake / "calls"
-        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        return [call for call in calls if call[-1] != "--version"]
+        return self.uvx.checks()
 
     def pids(self):
-        log = self.fake / "pids"
-        return [int(n) for n in log.read_text().split()] if log.exists() else []
+        return self.uvx.pids()
+
+    def assertGone(self, pid):
+        """pid has exited (a zombie waiting on its reaper counts as gone)."""
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            except OSError:
+                return
+            if state == "Z":
+                return
+            time.sleep(0.05)
+        self.fail(f"process {pid} is still running")
 
 
 class Findings(PythonStyleHook):
@@ -204,19 +206,6 @@ class CouldNotRun(PythonStyleHook):
         self.assertIn(python_style.TIMEOUT_SETTING, answer["systemMessage"])
         self.assertEqual(self.checks(), [])
 
-    def assertGone(self, pid):
-        """pid has exited (a zombie waiting on its reaper counts as gone)."""
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-            except OSError:
-                return
-            if state == "Z":
-                return
-            time.sleep(0.05)
-        self.fail(f"process {pid} is still running")
-
     @unittest.skipUnless(Path("/proc").is_dir(), "reads /proc to see the process")
     def test_ctrl_c_while_the_step_runs_leaves_no_ruff_process(self):
         self.reply(code=1, output=FINDING, sleep=60)
@@ -237,6 +226,66 @@ class CouldNotRun(PythonStyleHook):
         hook.stdout.close()
         hook.stderr.close()
         self.assertGone(pid)
+
+
+class Stopped(PythonStyleHook):
+    """Review of #199, items 20 and 21: however the hook is stopped, no step, uvx or
+    ruff process outlives it; and a crash in the step is reported as a crash."""
+
+    @unittest.skipUnless(Path("/proc").is_dir(), "reads /proc to see the process")
+    def test_no_step_process_outlives_the_hook_whatever_signal_stops_it(self):
+        # Over the kind: each signal that stops a hook (Ctrl-C, a kill, a closed terminal).
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal.Signals(signum).name):
+                (self.fake / "pids").unlink(missing_ok=True)
+                self.reply(code=1, output=FINDING, sleep=60)
+                payload = json.dumps({"tool_name": "Write", "tool_input": {
+                    "file_path": str(self.file("scripts/a.py"))}, "cwd": str(self.s.repo)})
+                hook = subprocess.Popen(command([HOOK]), cwd=self.s.repo, text=True,
+                                        env={**self.s.env, **self.env()},
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE)
+                hook.stdin.write(payload)
+                hook.stdin.close()
+                deadline = time.monotonic() + 15
+                while not self.pids() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                [pid] = self.pids()
+                hook.send_signal(signum)
+                hook.wait(timeout=15)
+                hook.stdout.close()
+                hook.stderr.close()
+                self.assertGone(pid)
+
+    def test_a_crash_in_the_step_is_reported_as_one_not_as_findings(self):
+        lib = self.s.repo / "scripts/lib/check_step.py"
+        lib.write_text(lib.read_text() + "\n\ndef python_target(*_args):\n"
+                       "    raise RuntimeError('the step broke')\n")
+        answer = self.told(self.file("scripts/a.py"))
+        context = answer["hookSpecificOutput"]["additionalContext"]
+        for text in (context, answer["systemMessage"]):
+            self.assertIn("couldn't run", text)
+        self.assertIn("RuntimeError: the step broke", context)
+        self.assertNotIn("found style problems", context)
+        self.assertEqual(self.checks(), [])
+
+
+class SharedFakeUvx(unittest.TestCase):
+    """Review of #199, item 3: the style step's suite and this one share one fake uvx,
+    whose reply.json always holds the same keys."""
+
+    def test_reply_json_holds_every_key_the_fake_reads(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        uvx = FakeUvx(folder)
+        for kwargs in ({}, {"code": 1, "output": "x"}, {"sleep": 1}, {"version_code": 1},
+                       {"fail_on": "a.py"}):
+            with self.subTest(kwargs):
+                uvx.reply(**kwargs)
+                self.assertEqual(sorted(json.loads((folder / "reply.json").read_text())),
+                                 sorted(["code", "output", "fail_on", "version_code", "sleep"]))
+        self.assertEqual(sorted(FAKE_UVX_REPLY),
+                         sorted(["code", "output", "fail_on", "version_code", "sleep"]))
 
 
 class Checkouts(PythonStyleHook):

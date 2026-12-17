@@ -10,8 +10,10 @@ It runs exactly the modules `python3 -m unittest discover -s <folder> -t
 `pkg.test_y` in a subpackage); with modules given, only those, each of which
 must be one discovery finds. Run it from the directory the serial step ran
 in: each module runs there, in its own `python3` process with
-PYTHONDONTWRITEBYTECODE=1 and <folder> first on its path, as discover imports
-it. At most WORKERS modules run at once; no setting changes that.
+PYTHONDONTWRITEBYTECODE=1, PYTHONUNBUFFERED=1 (so its output reads in the order
+it was written) and <folder> first on its path, as discover imports it.
+<folder> may be relative to that directory or absolute. At most WORKERS
+modules run at once; no setting changes that.
 
 Each module's output (stdout and stderr together) goes to a file in a fresh
 temp folder, never a fixed path, and is printed whole once the module ends,
@@ -19,7 +21,9 @@ under a line `[<module>] ok (<n>s)` or `[<module>] FAILED (<why>, <n>s)`, in
 module order (sorted by name): two modules' outputs never interleave. The
 runner waits for each module's own process, never for its output to close,
 then kills what is left of its process tree (workflow.kill_tree), so a child
-a module leaves running can't hang the step.
+a module leaves running can't hang the step. On POSIX each module process
+also dies with the runner, its children with it, however the runner dies
+(SIGKILL included): WATCH, below.
 
 A module fails when its tests fail or error, it can't be imported, its
 process dies or exits nonzero, it ends before reporting its result (an
@@ -40,7 +44,8 @@ never see the variable, so a test that runs a check of its own picks nothing.
 Exits 0 when every module passed (a folder with no test modules passes), 1
 naming every failing module at the end, 2 when it can't run (no such folder,
 an unknown module, discovery itself dying), and 130 on Ctrl-C or SIGTERM,
-after killing every module still running. Once its reader is gone (`| head`)
+after killing every module still running (a second Ctrl-C or SIGTERM during
+that cleanup is ignored, so it stops every one). Once its reader is gone (`| head`)
 its output goes nowhere and it runs on to its exit code, with no traceback."""
 import fnmatch
 import json
@@ -64,6 +69,26 @@ CHANGED_PATHS = "STARTER_CHANGED_PATHS"
 WORKERS = 4
 # Seconds between looks at the running module processes.
 POLL = 0.05
+
+# Prefixed to DISCOVER and MODULE, whose last argv entry is the runner's pid: a
+# daemon thread that, once the process's parent is no longer the runner (the
+# runner died, even by SIGKILL, and the process was reparented), kills the
+# process's own group, its children with it. Each module process leads its own
+# group (start_new_session), so a signal to the runner's group never reaches it;
+# this is how it dies with the runner, within the 0.2 s between its looks.
+# POSIX only: Windows has no killpg.
+WATCH = r"""
+import os, signal, sys, threading, time
+_runner = int(sys.argv.pop())
+
+def _watch():
+    while os.getppid() == _runner:
+        time.sleep(0.2)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+if hasattr(os, "killpg"):
+    threading.Thread(target=_watch, daemon=True).start()
+"""
 
 # Run in its own process, with argv <folder> <pattern> <out>: discover the way
 # `unittest discover` does, recording each module it loads (or fails to import,
@@ -152,17 +177,24 @@ def say(text, err=False):
         stream.flush()
 
 
+def script(code):
+    """argv that runs code (DISCOVER or MODULE) under WATCH in a new python3."""
+    return [sys.executable, "-c", WATCH + code]
+
+
 class Module:
-    """One module's process, its output file and its start time."""
+    """One module's process, its output file and its start time. argv's last
+    entry, the runner's pid, is added here (WATCH reads it)."""
 
     def __init__(self, name, argv, out, result=None):
         self.name, self.out, self.result = name, out, result
         self.started = time.monotonic()
         with open(out, "wb") as f:
             self.proc = subprocess.Popen(
-                argv, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                [*argv, str(os.getpid())], stdin=subprocess.DEVNULL, stdout=f,
+                stderr=subprocess.STDOUT,
                 env={**{k: v for k, v in os.environ.items() if k != CHANGED_PATHS},
-                     "PYTHONDONTWRITEBYTECODE": "1"},
+                     "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"},
                 start_new_session=True)
         self.seconds = None
 
@@ -188,6 +220,19 @@ class Module:
             return f.read().decode("utf-8", "replace")
 
 
+def stop_all(modules):
+    """Stop each module (kill_tree, then a wait), once each, with Ctrl-C and SIGTERM
+    ignored until every one is stopped, so a second signal can't cut the cleanup
+    short and orphan the rest; then the handlers are put back."""
+    held = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        for module in modules:
+            module.stop()
+    finally:
+        for s, handler in held.items():
+            signal.signal(s, handler)
+
+
 def wait(module):
     """Wait for module's process to end; Ctrl-C or SIGTERM stops it first."""
     try:
@@ -195,7 +240,7 @@ def wait(module):
             time.sleep(POLL)
     finally:
         if module.seconds is None:
-            module.stop()
+            stop_all([module])
 
 
 def state(module):
@@ -247,8 +292,7 @@ def run_all(jobs):
             if running:
                 time.sleep(POLL)
     finally:
-        for module in running:
-            module.stop()
+        stop_all(running)
     return failed
 
 
@@ -269,13 +313,17 @@ def test_folder(path):
 
 # The picking rule. Tests reach the code they test through paths and subprocesses
 # as often as through imports, so no import scan can say which modules a change
-# affects: a test folder narrows only when every changed path is a test module
-# or a doc (workflow.is_doc), and then runs just its own changed modules (none,
-# for docs alone). Any other changed path (a script, a step, a hook, a library
-# module, a test helper, a fixture) runs every module of every folder.
+# affects: when every changed path is a test module (in any test folder) or a doc
+# (workflow.is_doc), each test folder runs just its own changed test modules, or
+# none; any other changed path (a script, a step, a hook, a library module, a test
+# helper, a fixture) runs every test folder in full. A test module is told by its
+# path alone (test_folder()): a `test*.py` file under a folder named `tests`.
 #
 # What the changed paths leave out, each covered by the squash's full check and
 # by CI, which run every step and every module:
+# - the modules that import a changed test module: a shared base or helper named
+#   like a test module (`tests/test_base.py`) is taken as one, so changing it runs
+#   it alone (when discovery loads it), not the modules built on it;
 # - files outside the checkout, such as a step's `# reads: outside` file (the
 #   user layer's CLAUDE.md) and anything under $HOME;
 # - environment variables (CI, PATH, a tool's settings);
@@ -297,6 +345,24 @@ def pick(paths):
     return picked
 
 
+def module_name(folder, path):
+    """The dotted name discover gives the test module at path (from the project
+    root, the current directory) in the tests folder folder (relative to it or
+    absolute), or None when path is not under folder. Both are resolved against
+    the project root first, so either form of folder names the same modules."""
+    here = os.path.relpath(os.path.abspath(folder)).replace(os.sep, "/")
+    rel = os.path.relpath(os.path.abspath(path)).replace(os.sep, "/")
+    if here == ".":
+        inside = rel
+    elif rel.startswith(here + "/"):
+        inside = rel[len(here) + 1:]
+    else:
+        return None
+    if inside.startswith("../") or not inside.endswith(".py"):
+        return None
+    return inside[:-3].replace("/", ".")
+
+
 def picks_line(file):
     """`all`, `none`, or `<folder>: <module> <module>; ...` for the paths in file."""
     picked = pick(changed(file))
@@ -304,14 +370,13 @@ def picks_line(file):
         return "all"
     if not picked:
         return "none"
-    return "; ".join(f"{folder}: " + " ".join(sorted(
-        p[len(folder) + 1:-3].replace("/", ".") for p in paths))
-        for folder, paths in sorted(picked.items()))
+    return "; ".join(f"{folder}: " + " ".join(sorted(module_name(folder, p) for p in paths))
+                     for folder, paths in sorted(picked.items()))
 
 
 def picked_here(folder, file):
-    """The paths under folder that pick() picked, as given relative to the
-    project root; None when every module runs."""
+    """The paths under folder (module_name) that pick() picked, as given relative to
+    the project root; None when every module runs."""
     try:
         picked = pick(changed(file))
     except OSError as e:
@@ -319,9 +384,8 @@ def picked_here(folder, file):
         return None
     if picked is None:
         return None
-    here = os.path.normpath(folder)
     return [p for paths in picked.values() for p in paths
-            if os.path.normpath(p).startswith(here + os.sep)]
+            if module_name(folder, p) is not None]
 
 
 def main(argv):
@@ -358,7 +422,7 @@ def run(folder, pattern, wanted, tmp, picked=None):
     """main()'s work, its files in the folder tmp; picked: the changed paths under
     folder whose modules alone run, or None."""
     found = os.path.join(tmp, "found.json")
-    discovery = Module("discovery", [sys.executable, "-c", DISCOVER, folder, pattern, found],
+    discovery = Module("discovery", [*script(DISCOVER), folder, pattern, found],
                        os.path.join(tmp, "discovery.out"))
     wait(discovery)
     if state(discovery)[1] or not os.path.exists(found):
@@ -368,8 +432,7 @@ def run(folder, pattern, wanted, tmp, picked=None):
     with open(found) as f:
         counts = json.load(f)
     if picked is not None:
-        here = os.path.normpath(folder)
-        wanted = [os.path.normpath(p)[len(here) + 1:-3].replace(os.sep, ".") for p in picked]
+        wanted = [module_name(folder, p) for p in picked]
         if any(m not in counts for m in wanted):
             say(f"parallel_tests: ticket-branch run: a changed file in {folder} is not a "
                 "test module discovery loads; running every module\n")
@@ -385,8 +448,8 @@ def run(folder, pattern, wanted, tmp, picked=None):
     jobs = []
     for i, name in enumerate(names):
         out, result = (os.path.join(tmp, f"{i}.{kind}") for kind in ("out", "result"))
-        jobs.append((name, [sys.executable, "-c", MODULE, folder, pattern, name,
-                            str(counts[name]), result], out, result))
+        jobs.append((name, [*script(MODULE), folder, pattern, name, str(counts[name]),
+                            result], out, result))
     failed = run_all(jobs)
     if failed:
         say(f"parallel_tests: {len(failed)} of {len(names)} modules failed: "

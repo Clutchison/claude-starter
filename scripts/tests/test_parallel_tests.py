@@ -3,16 +3,20 @@ tests folder: it runs exactly the modules `unittest discover` loads, each in
 its own process, at most 4 at once, prints each module's output whole in
 module order, and fails when any module fails, crashes, can't be imported or
 loads fewer tests than discovery found."""
+import contextlib
 import os
+import random
 import re
 import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
@@ -364,10 +368,9 @@ class Steps(CheckDCase, unittest.TestCase):
         self.assertRegex(out.stdout, r"\A\[test_x\] ok ")
 
 
-class TicketBranchPicks(Sandbox):
-    """#203: with STARTER_CHANGED_PATHS naming a file of NUL-separated changed paths and
-    no modules given, the runner runs only the picked modules of its folder; `--picks
-    <file>` prints the line scripts/check shows."""
+class PicksSandbox(Sandbox):
+    """Test modules tests/test_a, test_b and sub.test_s, a helper tests/helper.py, and
+    more/tests/test_c; changed() writes a file of changed paths."""
 
     def setUp(self):
         super().setUp()
@@ -387,6 +390,12 @@ class TicketBranchPicks(Sandbox):
             "STARTER_CHANGED_PATHS"]]), cwd=self.root, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout.strip()
+
+
+class TicketBranchPicks(PicksSandbox):
+    """#203: with STARTER_CHANGED_PATHS naming a file of NUL-separated changed paths and
+    no modules given, the runner runs only the picked modules of its folder; `--picks
+    <file>` prints the line scripts/check shows."""
 
     def test_the_picks_line(self):
         cases = [
@@ -465,6 +474,175 @@ class TicketBranchPicks(Sandbox):
                    "        self.assertNotIn('STARTER_CHANGED_PATHS', os.environ)\n")
         out = self.run_runner(env=self.changed("tests/test_a.py"))
         self.assertEqual((out.returncode, self.ran(out)), (0, ["test_a"]), out.stdout)
+
+
+class PicksMatchTheRun(PicksSandbox):
+    """Review of #199, items 7 and 28: `--picks` names exactly the modules the runner
+    then runs in each folder, whether the folder is given relative or absolute."""
+
+    FOLDERS = ("tests", "more/tests")
+    PATHS = ("tests/test_a.py", "tests/test_b.py", "tests/sub/test_s.py",
+             "more/tests/test_c.py", "README.md", "docs/x.md")
+
+    def named(self, line, folder):
+        """The modules the picks line names for folder; None for `all`."""
+        if line == "all":
+            return None
+        for part in ("" if line == "none" else line).split("; "):
+            if part.startswith(folder + ": "):
+                return part[len(folder) + 2:].split()
+        return []
+
+    def test_the_picks_line_names_what_each_folder_runs(self):
+        # Over the kind: generated sets of changed test modules and docs, each folder
+        # run by a relative and an absolute path.
+        rng = random.Random(199)
+        cases = [rng.sample(self.PATHS, rng.randint(1, len(self.PATHS))) for _ in range(6)]
+        cases.append(["tests/test_a.py", "lib.py"])  # any other path: every module
+        for paths in cases:
+            line = self.picks(*paths)
+            for folder in self.FOLDERS:
+                for given in (folder, str(self.root / folder)):
+                    with self.subTest(paths=paths, folder=given):
+                        out = self.run_runner(folder=given, env=self.changed(*paths))
+                        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                        expected = self.named(line, folder)
+                        if expected is None:
+                            every = (["sub.test_s", "test_a", "test_b"] if folder == "tests"
+                                     else ["test_c"])
+                            self.assertEqual(self.ran(out), every)
+                        else:
+                            self.assertEqual(self.ran(out), sorted(expected))
+
+    def test_a_changed_module_runs_with_the_folder_given_either_way(self):
+        for given in ("tests", str(self.root / "tests"), "./tests", "tests/"):
+            with self.subTest(given):
+                out = self.run_runner(folder=given, env=self.changed("tests/test_a.py"))
+                self.assertEqual((out.returncode, self.ran(out)), (0, ["test_a"]), out.stdout)
+
+
+class OutputOrder(Sandbox):
+    """Review of #199, item 25: a module's output reads in the order it was written."""
+
+    def test_a_tests_print_comes_before_its_modules_summary(self):
+        self.write("test_a.py", PASSING.replace("pass", "print('printed by the test')"))
+        out = self.run_runner()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertLess(out.stdout.index("printed by the test"), out.stdout.index("Ran 1 test"))
+
+
+def gone(pid):
+    """Whether process pid has exited, waiting up to 5 s (a zombie counts as gone)."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@unittest.skipUnless(Path("/proc").is_dir(), "reads /proc to see the processes")
+class DieWithTheRunner(Sandbox):
+    """Review of #199, items 12 and 13: no module process, nor a child it started,
+    outlives the runner however it dies; Ctrl-C and SIGTERM still end with 130 and one
+    "interrupted" line; a second signal can't cut the cleanup short."""
+
+    def start(self, modules=2):
+        """The runner on `modules` modules, each recording its pid and its child's in
+        pids/ and sleeping; returns the runner and, once all have started, the pids."""
+        pids = self.root / "pids"
+        pids.mkdir()
+        for i in range(modules):
+            self.write(f"test_{i}.py", PASSING.replace("pass", textwrap.dedent(f"""\
+                import os, subprocess, time
+                        child = subprocess.Popen(["sleep", "600"])
+                        for pid in (os.getpid(), child.pid):
+                            open(os.path.join({str(pids)!r}, str(pid)), "w").close()
+                        time.sleep(600)""")))
+        proc = subprocess.Popen([str(RUNNER), "tests", "test_*.py"], cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                start_new_session=True)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 60
+        while len(list(pids.iterdir())) < 2 * modules:
+            self.assertLess(time.monotonic(), deadline, "the modules never started")
+            time.sleep(0.05)
+        found = [int(p.name) for p in pids.iterdir()]
+        self.addCleanup(self.kill_left, found)
+        return proc, found
+
+    def kill_left(self, pids):
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+    def test_a_sigkilled_runner_leaves_no_module_or_child_running(self):
+        proc, pids = self.start()
+        os.kill(proc.pid, signal.SIGKILL)
+        proc.communicate(timeout=30)
+        for pid in pids:
+            self.assertTrue(gone(pid), f"process {pid} outlived the runner")
+
+    def test_ctrl_c_and_sigterm_end_with_130_and_one_interrupted_line(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal.Signals(signum).name):
+                remove_tree(self.root / "pids")
+                proc, pids = self.start()
+                os.killpg(proc.pid, signum)
+                _, stderr = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 130, stderr)
+                self.assertEqual(stderr.count("interrupted"), 1, stderr)
+                for pid in pids:
+                    self.assertTrue(gone(pid), f"process {pid} still runs")
+
+
+sys.path.insert(0, str(RUNNER.parent))
+import parallel_tests  # noqa: E402
+
+
+@unittest.skipIf(os.name == "nt", "POSIX signals")
+class CleanupUnderSignals(unittest.TestCase):
+    """Review of #199, item 13: each module started gets kill_tree and a wait exactly
+    once, with a further Ctrl-C arriving during every kill."""
+
+    def test_every_module_is_stopped_once_however_many_signals_arrive(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, tmp)
+        started, killed = [], []
+
+        class Recorded(parallel_tests.Module):
+            def __init__(self, *args):
+                super().__init__(*args)
+                started.append(self)
+                self_test.addCleanup(lambda p=self.proc: (p.poll() is None and p.kill(),
+                                                          p.wait()))
+
+        self_test = self
+        real_kill = parallel_tests.workflow.kill_tree
+
+        def kill(proc):
+            killed.append(proc)
+            os.kill(os.getpid(), signal.SIGINT)  # another Ctrl-C, mid-cleanup
+            real_kill(proc)
+
+        jobs = [(f"m{i}", [sys.executable, "-c", "import time; time.sleep(600)"],
+                 str(tmp / f"{i}.out"), None) for i in range(3)]
+        timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGINT))
+        with mock.patch.object(parallel_tests, "Module", Recorded), \
+                mock.patch.object(parallel_tests.workflow, "kill_tree", kill):
+            timer.start()
+            with self.assertRaises(KeyboardInterrupt):
+                parallel_tests.run_all(jobs)
+        timer.join()
+        self.assertEqual(len(started), 3)
+        self.assertEqual(sorted(p.pid for p in killed), sorted(m.proc.pid for m in started))
+        for module in started:
+            self.assertIsNotNone(module.proc.returncode, f"{module.name} was never waited on")
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
 
 if __name__ == "__main__":

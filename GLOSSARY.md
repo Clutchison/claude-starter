@@ -109,7 +109,7 @@ A finding of a ticket's own review that sends the ticket back to its implementer
 _Avoid_: must-fix finding, blocker finding
 
 **Follow-up ticket**:
-A sub-issue of the spec that the orchestrator files for a new **Blocking finding** in code a ticket's first fix round added, so the ticket is squashed without another round. It is blocked only by its source ticket's squash, is built beside the frontier, and is squashed before the whole-spec review starts.
+A sub-issue of the spec holding a new **Blocking finding** in code a ticket's first fix round added, so the ticket is squashed without another round. Filing it: `docs/agents/orchestrating.md` › Squashing into the spec branch; when it must be squashed: `docs/agents/orchestrating.md` › Review before the PR to `main`.
 _Avoid_: follow-on ticket, spin-off ticket
 
 **Safety finding**:

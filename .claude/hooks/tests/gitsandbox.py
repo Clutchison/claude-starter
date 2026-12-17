@@ -13,7 +13,8 @@ inside it hit the sandbox, never a real repo or GitHub. HOME and git's global an
 system config are isolated too.
 
 `FAKE_UVX` is a fake uvx's script, for the style step's tests and the style hook's
-(its comment says what it does).
+(its comment says what it does); `FakeUvx` installs it in a folder and reads what it
+recorded, and `no_uvx_path` makes a PATH with no uvx on it.
 
 `HookCase` is the base of a hook's tests: `hook()` runs the hook named by its HOOK on
 one tool call in the sandbox `self.s` (its subclass's setUp builds it), and
@@ -458,6 +459,57 @@ if reply.get("fail_on") and reply["fail_on"] not in sys.argv:
 print(reply["output"], end="")
 sys.exit(reply["code"])
 """
+
+# The keys of FAKE_UVX's reply.json, each always written by FakeUvx.reply().
+FAKE_UVX_REPLY = ("code", "output", "fail_on", "version_code", "sleep")
+
+
+class FakeUvx:
+    """FAKE_UVX installed as `bin/uvx` in folder (made if missing), answering with
+    reply()'s values: the one fake uvx of the style step's and the style hook's
+    tests. Put env(path) over a run's environment to put it first on PATH."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        (self.folder / "bin").mkdir(parents=True, exist_ok=True)
+        uvx = self.folder / "bin" / "uvx"
+        uvx.write_text(f"#!{sys.executable}\n" + FAKE_UVX)
+        uvx.chmod(0o755)
+        self.reply()
+
+    def reply(self, code=0, output="", fail_on=None, version_code=0, sleep=0):
+        """Set what the fake answers (FAKE_UVX's comment says what each key does)."""
+        values = {"code": code, "output": output, "fail_on": fail_on,
+                  "version_code": version_code, "sleep": sleep}
+        (self.folder / "reply.json").write_text(json.dumps(
+            {key: values[key] for key in FAKE_UVX_REPLY}))
+
+    def env(self, path):
+        """The variables that make a run find this fake before path's commands."""
+        return {"FAKE_UVX_DIR": str(self.folder),
+                "PATH": f"{self.folder / 'bin'}{os.pathsep}{path}"}
+
+    def checks(self):
+        """The fake's check runs' argv, its `ruff --version` runs left out."""
+        log = self.folder / "calls"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [call for call in calls if call[-1] != "--version"]
+
+    def pids(self):
+        """The pids of the check runs that slept (`sleep`)."""
+        log = self.folder / "pids"
+        return [int(n) for n in log.read_text().split()] if log.exists() else []
+
+
+def no_uvx_path(folder):
+    """{"PATH": folder}, folder made to hold links to git and python3 only, so a run
+    with it finds no uvx."""
+    bare = Path(folder)
+    bare.mkdir(parents=True, exist_ok=True)
+    (bare / "git").symlink_to(shutil.which("git"))
+    (bare / "python3").symlink_to(sys.executable)
+    return {"PATH": str(bare)}
+
 
 FAST_GH = {workflow.GH_TIMEOUT_SETTING: "1"}
 

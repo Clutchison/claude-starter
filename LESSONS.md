@@ -627,15 +627,25 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 - **Origin:** triage of Clutchison/bean-gpt#121, item 4 (claude-starter#148) → spec #151.
 - **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets. Doc only.
 
-### Each fix-list item states the invariant its fix must keep, and the fixer tests it
-- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader).
-- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main`. Doc only.
+### Each fix-list item states the invariant its fix must keep, and the fixer tests it, over the whole kind for an invariant over every input of a kind
+- **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each. Fix lists said how to fix a bug but not what the fix had to keep working, and the whole-spec fix round added two regressions of its own (one: `tee` dropped queued output under a slow reader). In spec #172 all three third review rounds came from a rule over every input of a kind tested only on the inputs a reviewer had named, so such an invariant, and a ticket criterion like it, is tested over the kind: generated values, a differential run against the old code, or the source's own list.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137); retro of spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/orchestrating.md` › Review before the PR to `main` and `docs/agents/writing-tickets.md` › Writing tickets; this repo's `CODING_STANDARDS.md` › Tests. Doc only.
 
-### When a ticket's second re-review finds a new bug in its own fixes, the orchestrator asks the user before a third round
-- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds.
-- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137).
-- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch. Doc only.
+### A ticket lands after one fix round: a new bug in that round's fixes becomes a Follow-up ticket, and a round the user is asked about starts while asking
+- **Why:** In claude-starter spec #116 the process and timing tickets took three or four review rounds each, and each round's fixes brought new findings; nothing said when to stop sending rounds. In spec #172 the rounds that fixed the previous round's own bugs, and the waits on the user before a third round, held back every ticket that depended on them: about 3 h 55 min of the chain, of which this rule with starting while asking would have saved about 2½ hours. A Safety finding still gets its round, and every Follow-up ticket lands before the whole-spec review, so nothing reaches `main` unfixed.
+- **Origin:** retro of claude-starter spec #116 (PR #130) → spec #134 (claude-starter#137); retro of spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/orchestrating.md` › Squashing into the spec branch, › Review before the PR to `main` and › Retro (incident 2); `docs/agents/spec-workflow.md` step 6. Doc only.
+
+### A ticket that reads shell command lines, SQL or a tool's options states its threat model and the forms it reads
+- **Why:** In claude-starter spec #172 the reviewers of the shell, SQL and option readers had no stated scope, so every new input form they found was Blocking and cost a fix round. A form outside the stated scope is now Deferred unless it lets an in-scope command through.
+- **Origin:** retro of claude-starter spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/writing-tickets.md` › Writing tickets; `docs/agents/orchestrating.md` › Squashing into the spec branch (the reviewer's labels). Doc only.
+
+### A fix round lands as one commit
+- **Why:** Each commit pays for a check through the pre-commit hook. In claude-starter spec #172 a fix round committed in three parts took about 28 minutes more than one commit would have, and `squash-ticket` squashes the branch anyway.
+- **Origin:** retro of claude-starter spec #172 → spec #199 (#202).
+- **Enforced:** full `docs/agents/building-a-ticket.md` › Building a ticket. Doc only.
 
 ### Before a review finding changes a spec decision, check the new rule against every reader of the state it touches
 - **Why:** In claude-starter spec #116 the three process and timing tickets took three or four review rounds each, and the green stamp's rule changed in review (#120): some steps read only tracked files and others read the disk, so with an untracked file present a commit could skip a check that would fail. A rule checked only against the finding in hand leaves the next reader to the next round.

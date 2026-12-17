@@ -101,8 +101,16 @@ The file in the temp dir where `scripts/squash-ticket` keeps the full output of 
 _Avoid_: squash log, output log
 
 **Blocking finding**:
-A finding of a ticket's own review that sends the ticket back to its implementer before it is squashed: a bug, or a gap against the spec.
+A finding of a ticket's own review that sends the ticket back to its implementer before it is squashed: a bug, or a gap against the spec. One found in a first fix round's own fixes becomes a **Follow-up ticket** instead, unless it is a **Safety finding**: `docs/agents/orchestrating.md` › Squashing into the spec branch.
 _Avoid_: must-fix finding, blocker finding
+
+**Follow-up ticket**:
+A sub-issue of the spec that the orchestrator files for a new **Blocking finding** in code a ticket's first fix round added, so the ticket is squashed without another round. It is blocked only by its source ticket's squash, is built beside the frontier, and is squashed before the whole-spec review starts.
+_Avoid_: follow-on ticket, spin-off ticket
+
+**Safety finding**:
+A **Blocking finding** that would let through what the spec's guard must block, lose or expose data, or turn the spec branch's check red. It still gets another fix round before the squash, never a **Follow-up ticket**.
+_Avoid_: critical finding, security finding
 
 **Deferred finding**:
 A finding of a ticket's own review that waits for the whole-spec fix round instead: a sentence the tip doesn't bear out, a duplicated fact, a stale docstring, or a Standards judgement call.

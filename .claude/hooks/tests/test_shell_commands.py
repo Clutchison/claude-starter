@@ -1,0 +1,240 @@
+"""shell_commands, called directly (#188): commands(), one record per simple command
+with the directories it may run in, and heredocs(), each heredoc's body paired with
+the words of the command that reads it."""
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import shell_commands  # noqa: E402
+
+START = "/start"
+
+
+def records(command):
+    return list(shell_commands.commands(command, START))
+
+
+def only(command):
+    """The one record command yields."""
+    found = records(command)
+    if len(found) != 1:
+        raise AssertionError(f"{command!r} gave {len(found)} records: {found}")
+    return found[0]
+
+
+def where(command, first):
+    """The dirs of the record whose argv starts with first."""
+    return next(r.dirs for r in records(command) if r.argv[:2] == first)
+
+
+class Directories(unittest.TestCase):
+    def test_cd_and_carries_to_the_next_command(self):
+        self.assertEqual(where("cd a && git status", ["git", "status"]), {"/start/a"})
+
+    def test_cd_or_leaves_both_directories(self):
+        self.assertEqual(where("cd a || git status", ["git", "status"]),
+                         {"/start", "/start/a"})
+
+    def test_a_cd_ends_with_its_subshell(self):
+        command = "(cd a; git x); git y"
+        self.assertEqual(where(command, ["git", "x"]), {"/start/a"})
+        self.assertEqual(where(command, ["git", "y"]), {"/start"})
+
+
+class Env(unittest.TestCase):
+    def test_leading_assignments_are_env_not_argv(self):
+        record = only("FOO=1 BAR=2 git x")
+        self.assertEqual(record.env, {"FOO": "1", "BAR": "2"})
+        self.assertEqual(record.argv, ["git", "x"])
+
+
+class Words(unittest.TestCase):
+    def test_a_heredoc_body_is_not_a_command(self):
+        record = only("cat <<EOF\ngit push\nEOF")
+        self.assertEqual(record.argv, ["cat", "<<", "EOF"])
+        self.assertEqual(record.words, ["cat"])
+
+    def test_redirections_leave_words(self):
+        for command, words in (("cp a b 2>/dev/null", ["cp", "a", "b"]),
+                               ("cmd 2>&1", ["cmd"]),
+                               ("cmd &>log x", ["cmd", "x"]),
+                               ("cmd >|out <in x >>log", ["cmd", "x"]),
+                               ("cmd <<<'text' 0<&3 &>>log", ["cmd"]),
+                               ("psql <<- SQL\n\tq\n\tSQL", ["psql"]),
+                               ("psql <<-SQL\n\tq\n\tSQL", ["psql"])):
+            with self.subTest(command):
+                self.assertEqual(only(command).words, words)
+
+    def test_a_spaced_fd_number_reads_as_the_redirections_fd(self):
+        # a form not read: bash passes `2` as an argument here
+        self.assertEqual(only("echo 2 > out").words, ["echo"])
+
+    def test_process_substitution_is_not_a_command(self):
+        # a form not read: `<(` stays a word, and its `)` ends the command
+        self.assertEqual([r.argv for r in records("diff <(git a) x")],
+                         [["diff", "<(", "git", "a"], ["x"]])
+
+    def test_a_leading_redirection_keeps_a_last_number_word(self):
+        self.assertEqual(only(">out 2").words, ["2"])
+
+    def test_unparseable_quoting_yields_nothing(self):
+        self.assertEqual(records("git commit -m 'oops"), [])
+
+
+class Heredocs(unittest.TestCase):
+    def heredocs(self, command):
+        return list(shell_commands.heredocs(command))
+
+    def test_body_pairs_with_the_reading_commands_words(self):
+        self.assertEqual(self.heredocs("psql \"$DATABASE_URL\" <<'SQL'\nDROP TABLE t;\nSQL"),
+                         [(["psql", "$DATABASE_URL"], "DROP TABLE t;\n")])
+
+    def test_dash_forms_end_at_a_tab_indented_delimiter(self):
+        for command in ("psql <<-SQL\n\tDROP TABLE t;\n\tSQL\necho after",
+                        "psql <<- SQL\n\tDROP TABLE t;\n\tSQL\necho after"):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [(["psql"], "DROP TABLE t;\n")])
+
+    def test_a_redirection_after_the_delimiter_is_not_a_word(self):
+        self.assertEqual(self.heredocs("psql <<SQL >out.txt\nselect 1;\nSQL"),
+                         [(["psql"], "select 1;\n")])
+
+    def test_in_a_pipeline_the_body_goes_to_the_command_holding_the_heredoc(self):
+        self.assertEqual(self.heredocs("cat <<EOF | psql x\nDROP TABLE t;\nEOF"),
+                         [(["cat"], "DROP TABLE t;\n")])
+
+    def test_bodies_pair_in_order(self):
+        command = "psql a <<A; psql b <<B\none\nA\ntwo\nB"
+        self.assertEqual(self.heredocs(command), [(["psql", "a"], "one\n"),
+                                                  (["psql", "b"], "two\n")])
+
+    def test_each_body_pairs_with_the_command_that_opened_it(self):
+        for opening, delimiter in (("<<\\EOF", "EOF"), ("<<'END SQL'", "END SQL"),
+                                   ("<<2X", "2X"), ('<<"E"', "E"), ("<< -x", "-x")):
+            command = f"cat {opening}\nx y\n{delimiter}\npsql <<SQL\nDROP TABLE t;\nSQL"
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [(["cat"], "x y\n"),
+                                                          (["psql"], "DROP TABLE t;\n")])
+
+    def test_a_quoted_marker_opens_no_heredoc(self):
+        for command in ('echo "<<EOF"; psql <<SQL\nDROP TABLE t;\nSQL',
+                        "echo '<<' SQL; psql <<SQL\nDROP TABLE t;\nSQL",
+                        'echo "a\n<<EOF b"; psql <<SQL\nDROP TABLE t;\nSQL'):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [(["psql"], "DROP TABLE t;\n")])
+
+    def test_a_heredoc_in_a_quoted_command_substitution_goes_to_its_command(self):
+        for body in ('Say "hi\n', 'Fix "foo"\n', "it's\n"):
+            command = f"""git commit -m "$(cat <<'EOF'\n{body}EOF\n)" && psql x"""
+            with self.subTest(body):
+                self.assertEqual(self.heredocs(command), [(["cat"], body)])
+        self.assertEqual(self.heredocs("x=`psql <<SQL\nDROP TABLE t;\nSQL\n`"),
+                         [(["psql"], "DROP TABLE t;\n")])
+
+    def test_a_hash_inside_a_word_starts_no_comment(self):
+        self.assertEqual(self.heredocs("curl http://x/#frag <<EOF\ngit status\nEOF"),
+                         [(["curl", "http://x/#frag"], "git status\n")])
+        self.assertEqual(self.heredocs("# psql <<SQL\necho hi"), [])
+
+    def test_shifts_and_here_strings_open_no_heredoc(self):
+        for command in ("echo $((1<<2))\nDROP TABLE t;", "((x <<= 1))\nDROP TABLE t;",
+                        "cat <<<SQL\nDROP TABLE t;"):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [])
+
+    def test_a_backslash_newline_joins_the_lines(self):
+        self.assertEqual(self.heredocs("psql \\\n  <<SQL\nDROP TABLE t;\nSQL"),
+                         [(["psql"], "DROP TABLE t;\n")])
+
+    def test_a_substitution_is_one_word_of_the_command_holding_it(self):
+        for command, words in (
+                ("psql $(heroku config:get DATABASE_URL) <<SQL", ["psql", "$(…)"]),
+                ("psql <<SQL $(cat url)", ["psql", "$(…)"]),
+                ("psql <<SQL `cat url`", ["psql", "`…`"]),
+                ("cat <<SQL $((1+(2)))", ["cat", "$((…))"]),
+                ("echo $((1<<2)) <<SQL", ["echo", "$((…))"]),
+                ('psql "x$(cat url)y" <<SQL', ["psql", "x$(…)y"]),
+                ("psql $(cat <<A\nurl\nA\n) <<SQL", ["psql", "$(…)"])):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command + "\nDROP TABLE t;\nSQL")[-1],
+                                 (words, "DROP TABLE t;\n"))
+
+    def test_quoted_parens_and_parameters_are_words(self):
+        for command, words in (('echo "$(echo ")" <<E\nb\nE\n)"', ["echo", ")"]),
+                               ("echo ${x:-)} <<E\nb\nE", ["echo", "${x:-)}"]),
+                               ("{ cat <<E; }\nb\nE", ["cat"]),
+                               ("if psql <<E; then :; fi\nb\nE", ["psql"])):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [(words, "b\n")])
+
+    def test_a_function_definition_reads_its_name_as_a_word(self):
+        # a form not read: bash runs `cat` alone
+        self.assertEqual(self.heredocs("f() { cat <<E\nb\nE\n}"),
+                         [(["f(…)", "{", "cat"], "b\n")])
+
+    def test_ansi_c_quoting_hides_no_heredoc(self):
+        self.assertEqual(self.heredocs("echo $'it\\'s'; psql <<SQL\nDROP TABLE t;\nSQL"),
+                         [(["psql"], "DROP TABLE t;\n")])
+
+    def test_two_heredocs_on_one_command_read_in_order(self):
+        self.assertEqual(self.heredocs("cat <<A <<B\na\nA\nb\nB"),
+                         [(["cat"], "a\n"), (["cat"], "b\n")])
+
+    def test_an_unterminated_heredoc_feeds_the_rest_of_the_input(self):
+        for command, body in (("psql <<SQL\nDROP TABLE t;", "DROP TABLE t;\n"),
+                              ("psql <<SQL\nDROP TABLE t;\nSQL ", "DROP TABLE t;\nSQL \n")):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command), [(["psql"], body)])
+
+    def test_bodies_before_an_unclosed_quote_are_still_yielded(self):
+        command = 'psql <<SQL\nDROP TABLE t;\nSQL\necho "open'
+        self.assertEqual(records(command), [])
+        self.assertEqual(self.heredocs(command), [(["psql"], "DROP TABLE t;\n")])
+
+
+class AsBefore(unittest.TestCase):
+    """commands() reads as the parser git_guardrails.py had before #188, which hides
+    no git command it saw; the module docstring lists these forms as not read."""
+
+    def argvs(self, command):
+        return [r.argv for r in records(command)]
+
+    def test_the_claude_commit_form_is_one_command(self):
+        command = """git commit -m "$(cat <<'EOF'\nSay "hi\nEOF\n)\""""
+        self.assertEqual(self.argvs(command), [["git", "commit", "-m", "$(cat <<'EOF' ; )"]])
+
+    def test_a_body_heredoc_regex_misses_is_read_as_commands(self):
+        for command in ("echo '<<' EOF\ngit push --force",
+                        "cat << -x\nbody\n-x\ngit push --force",
+                        "cat <<\\EOF\ngit push --force\nEOF"):
+            with self.subTest(command):
+                self.assertIn(["git", "push", "--force"], self.argvs(command))
+
+    def test_a_quoted_heredoc_marker_strips_the_lines_after_it(self):
+        self.assertEqual(self.argvs('echo "<<EOF"\ngit push\nEOF'), [["echo", "<<EOF"]])
+
+    def test_a_comment_runs_to_the_end_of_the_command_line(self):
+        self.assertEqual(self.argvs("# note\ngit push"), [])
+        self.assertEqual(self.argvs("echo a#b <<EOF\ngit commit -m x\nEOF"), [["echo", "a"]])
+
+
+class Speed(unittest.TestCase):
+    def test_a_long_command_line_reads_in_linear_time(self):
+        lines = 5000
+        for command in ("python3 -c '" + "x = 1\n" * lines + "'",
+                        'python3 -c "' + "x = 1\n" * lines + '"',
+                        "cat <<E\nx\nE\n" * lines,
+                        "echo \"$(cat <<'E'\nx \"\nE\n)\"\n" * lines,
+                        "echo $(cat <<E " * 2000 + "\nb\nE\n" * 2000 + ")" * 2000):
+            with self.subTest(command[:20]):
+                start = time.monotonic()
+                list(shell_commands.commands(command, START))
+                list(shell_commands.heredocs(command))
+                self.assertLess(time.monotonic() - start, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -39,6 +39,7 @@ user/                      user layer; user/install symlinks CLAUDE.md, each ski
 template/                  what projects are built from, one dir per layer: core, code, full, overlays/<stack> (how they stack: docs/agents/layer-contract.md)
 scripts/check.d/80-99      this repo's own check steps (the ranges: docs/agents/layer-contract.md). Each step's header says what it checks
 .claude/hooks/actions_yaml.py  lives under hooks/ but serves the check steps that read workflows (22, 24, overlay 51 and 53) (managed; from template/code/.claude/hooks/)
+.claude/hooks/shell_commands.py  not a hook: splits a Bash command line into simple commands for git_guardrails.py (managed; from template/code/.claude/hooks/)
 .claude/checks/            this repo's settings for its check steps (16, 26, 85); doc-pointers.json leaves template/ out of its heading rule
 tests/                     this repo's own tests; each layer's tests live under template/, beside the layer's code
 docs/agents/layer-contract.md  owned; the other files in docs/agents/ are managed, installed from template/

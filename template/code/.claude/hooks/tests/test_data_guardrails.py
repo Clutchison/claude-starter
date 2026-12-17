@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -255,6 +256,255 @@ class Unrelated(DataGuardrails):
         (wt / CONFIG).parent.mkdir(exist_ok=True)
         (wt / CONFIG).write_text("{not json")
         self.assertEqual(self.allowed("cp README.md x", cwd=wt).stdout, "")
+
+
+REMOTE = "postgres://u:p@db.prod.example.com/app"
+
+
+class DestructiveOperations(DataGuardrails):
+    """#190: a listed operation that could reach a database other than a local one."""
+
+    def test_a_remote_reset_is_blocked_naming_the_operation_and_the_fix(self):
+        out = self.blocked(f"DATABASE_URL={REMOTE} npx prisma migrate reset",
+                           "prisma migrate reset", "own env var", "localhost")
+        self.assertIn("Production data is untouchable", out.stderr)
+
+    def test_the_refusals_fix_as_worded_passes(self):
+        """The refusal says: its own env var, naming a database on a local host."""
+        self.allowed("RESET_DATABASE_URL=postgres://u:p@localhost/app_test "
+                     "npx prisma migrate reset")
+        self.allowed('psql "$RESET_DATABASE_URL" -c "TRUNCATE users"')
+
+    def test_database_url_alone_triggers_it(self):
+        self.blocked('psql "$DATABASE_URL" -c "TRUNCATE users"', "TRUNCATE",
+                     "DATABASE_URL")
+        self.blocked("DATABASE_URL=postgres://localhost/app npx prisma migrate reset",
+                     "DATABASE_URL")
+
+    def test_each_way_of_naming_a_host(self):
+        for command in ('psql -h db.prod.example.com -c "DROP TABLE t"',
+                        'psql --host=db.prod.example.com -c "DROP TABLE t"',
+                        'psql --host db.prod.example.com -c "DROP TABLE t"',
+                        'psql -hdb.prod.example.com -c "DROP TABLE t"',
+                        'psql "host=db.prod.example.com dbname=app" -c "DROP TABLE t"',
+                        f'psql "{REMOTE}" -c "DROP TABLE t"',
+                        'psql postgres://db.prod.example.com:5432/app -c "drop table t"',
+                        'psql "host=localhost,db.prod.example.com" -c "DROP TABLE t"',
+                        'sudo -u postgres psql -h db.prod.example.com -c "DROP TABLE t"'):
+            with self.subTest(command):
+                self.blocked(command, "db.prod.example.com")
+
+    def test_a_host_that_cant_be_told_is_not_local(self):
+        self.blocked('psql -h "$PGHOST_PROD" -c "DROP TABLE t"', "$PGHOST_PROD")
+
+    def test_a_local_target_passes(self):
+        for command in ('psql -h localhost -c "DROP TABLE t"',
+                        "dropdb -h 127.0.0.1 test_db",
+                        'psql -h /var/run/postgresql -c "DROP TABLE t"',
+                        'psql -h ::1 -c "DROP TABLE t"',
+                        'psql "postgres://u@[::1]:5432/app" -c "DROP TABLE t"',
+                        'psql "postgres://u@localhost:5432/app" -c "DROP TABLE t"',
+                        'psql "postgresql:///app?host=/var/run/postgresql" -c "DROP TABLE t"',
+                        'psql "host=127.0.0.1 dbname=app" -c "DROP TABLE t"',
+                        'psql -h localhost -c "DROP TABLE t; insert into l values (\'https://x.com\')"'):
+            with self.subTest(command):
+                self.allowed(command)
+
+    def test_each_starting_operation_is_blocked(self):
+        for command in ('psql -h db.prod.example.com -c "drop database app"',
+                        'psql -h db.prod.example.com -c "DROP SCHEMA public CASCADE"',
+                        'mysql -h db.prod.example.com -e "TRUNCATE users"',
+                        'psql -h db.prod.example.com -c"truncate users"',
+                        f"DATABASE_URL={REMOTE} npx prisma db push --force-reset",
+                        f"DATABASE_URL={REMOTE} npx prisma db push --accept-data-loss "
+                        "--force-reset",
+                        f"DATABASE_URL={REMOTE} pnpm prisma --schema x.prisma migrate reset",
+                        f"DATABASE_URL={REMOTE} bin/rails db:drop",
+                        f"DATABASE_URL={REMOTE} bundle exec rails db:reset",
+                        "dropdb -h db.prod.example.com app",
+                        f"DATABASE_URL={REMOTE} alembic downgrade base",
+                        f"DATABASE_URL={REMOTE} alembic -c alembic.ini downgrade base",
+                        f"export DATABASE_URL={REMOTE} && npx prisma migrate reset",
+                        f"env DATABASE_URL={REMOTE} npx prisma migrate reset"):
+            with self.subTest(command):
+                self.blocked(command, "could reach")
+
+    def test_a_non_destructive_command_passes(self):
+        for command in ('psql "$DATABASE_URL" -c "select 1"',
+                        'psql "$DATABASE_URL" -c "DROP INDEX i; DROP VIEW v"',
+                        f"DATABASE_URL={REMOTE} npx prisma migrate deploy",
+                        f"DATABASE_URL={REMOTE} npx prisma db push",
+                        f"DATABASE_URL={REMOTE} alembic downgrade -1",
+                        f"DATABASE_URL={REMOTE} rails db:migrate",
+                        'mysql -h db.prod.example.com -e "SELECT TRUNCATE(1.23, 1)"',
+                        "psql -h db.prod.example.com -c \"select 'drop_table'\""):
+            with self.subTest(command):
+                self.allowed(command)
+
+
+class DestructiveHeredocs(DataGuardrails):
+    def test_a_heredoc_fed_to_a_client_is_scanned(self):
+        self.blocked("psql \"$DATABASE_URL\" <<'SQL'\nDROP TABLE t;\nSQL", "DROP TABLE")
+        self.blocked("psql -h db.prod.example.com <<SQL\nTRUNCATE users;\nSQL",
+                     "db.prod.example.com")
+        self.allowed("psql -h localhost <<SQL\nDROP TABLE t;\nSQL")
+        self.allowed("psql \"$DATABASE_URL\" <<'SQL'\nselect 1;\nSQL")
+
+    def test_a_commit_message_heredoc_passes(self):
+        self.allowed("git commit -F - <<'EOF'\nStop DROP TABLE on DATABASE_URL\nEOF")
+        self.allowed('git commit -m "$(cat <<\'EOF\'\nprisma migrate reset vs '
+                     'DATABASE_URL\nEOF\n)"')
+
+    def test_pairing_cant_hide_a_body(self):
+        for command in ('psql "$DATABASE_URL" 2>&1 <<SQL',
+                        'psql "$DATABASE_URL" &>/dev/null <<SQL',
+                        'psql "$DATABASE_URL" $(echo -q) <<SQL',
+                        'psql "$DATABASE_URL" -f - < /dev/null; cat <<SQL'):
+            with self.subTest(command):
+                self.blocked(command + "\nDROP TABLE x;\nSQL", "DROP TABLE")
+
+    def test_a_body_piped_to_a_client_is_read(self):
+        self.blocked('cat <<EOF | psql "$DATABASE_URL"\nDROP TABLE t;\nEOF', "DROP TABLE")
+        # a gap the docstring names: the client is inside a wrapper not read
+        self.allowed('cat <<EOF | bash -c "psql $DATABASE_URL"\nDROP TABLE t;\nEOF')
+
+    def test_a_body_is_read_when_the_command_line_cant_be(self):
+        self.blocked('psql "$DATABASE_URL" <<SQL\nDROP TABLE x;\nSQL\necho "open',
+                     "DROP TABLE")
+
+
+class DestructiveMessages(DataGuardrails):
+    def test_messages_are_not_commands(self):
+        for command in ('git commit -m "prisma migrate reset against DATABASE_URL"',
+                        'gh issue comment 1 --body "DROP TABLE t on DATABASE_URL"',
+                        f'gh pr create --body "TRUNCATE via {REMOTE}"',
+                        'echo "DROP TABLE t" && echo $DATABASE_URL'):
+            with self.subTest(command):
+                self.allowed(command)
+
+
+class ProjectOperations(DataGuardrails):
+    def test_a_projects_own_operations_count(self):
+        command = "DATABASE_URL=x scripts/reset-db"
+        self.allowed(command)
+        self.s.commit("config", {CONFIG: json.dumps(
+            {"destructive_commands": ["scripts/reset-db"]})})
+        self.blocked(command, "scripts/reset-db")
+        self.blocked("DATABASE_URL=x ./scripts/reset-db --yes", "scripts/reset-db")
+        self.allowed("scripts/reset-db")
+
+    def test_a_bad_list_is_reported_and_ignored(self):
+        self.s.commit("config", {CONFIG: json.dumps({"destructive_commands": "x"})})
+        self.blocked("DATABASE_URL=x npx prisma migrate reset")
+        out = self.allowed("DATABASE_URL=x scripts/reset-db")
+        self.assertIn("destructive_commands", json.loads(out.stdout)["systemMessage"])
+
+    def test_a_call_naming_no_target_never_reads_the_config(self):
+        (self.s.repo / CONFIG).parent.mkdir(exist_ok=True)
+        (self.s.repo / CONFIG).write_text("{not json")
+        self.assertEqual(self.allowed("psql -c 'DROP TABLE t'").stdout, "")
+
+
+class DestructiveSpeed(DataGuardrails):
+    def test_a_long_command_line_reads_in_linear_time(self):
+        """Each call reads the whole command line, so a long one stays fast. (A
+        megabyte takes seconds in commands()' shlex, shared with git_guardrails.)"""
+        big = 30000
+        for command in ("psql -h localhost -c '" + "DROP " * big + "'",
+                        "psql -h localhost <<SQL\n" + "x://" * big + "\nSQL",
+                        "npx prisma " + "-x " * big + "migrate",
+                        "psql " + "host=" * big):
+            with self.subTest(command[:20]):
+                start = time.monotonic()
+                self.hook(command)
+                self.assertLess(time.monotonic() - start, 3.0)
+
+
+class DestructiveFixRound1(DataGuardrails):
+    """#190 fix round 1: forms the first build let through or blocked wrongly."""
+
+    def test_a_substitution_in_a_clients_command_hides_nothing(self):
+        for command in ("psql $(heroku config:get DATABASE_URL) <<SQL\nDROP TABLE t;\nSQL",
+                        "psql $(heroku config:get DATABASE_URL) -c 'DROP TABLE t'",
+                        "psql `heroku config:get DATABASE_URL` -c 'DROP TABLE t'",
+                        "psql -h prod.example.com -U $(whoami) -c 'DROP TABLE t'",
+                        "DATABASE_URL=$(heroku config:get DATABASE_URL -a prod) "
+                        "npx prisma migrate reset --force"):
+            with self.subTest(command):
+                self.blocked(command, "could reach")
+
+    def test_a_reserved_word_before_a_client_hides_nothing(self):
+        for command in ('for t in a b; do psql -h prod -c "DROP TABLE $t"; done',
+                        "if x; then psql -h prod -c 'DROP TABLE t'; fi",
+                        "if x; then :; else psql -h prod -c 'DROP TABLE t'; fi",
+                        "while x; do psql -h prod -c 'TRUNCATE t'; done",
+                        "time psql -h prod -c 'DROP TABLE t'",
+                        "! psql -h prod -c 'DROP TABLE t'",
+                        "{ psql -h prod -c 'DROP TABLE t'; }",
+                        "(psql -h prod -c 'DROP TABLE t')"):
+            with self.subTest(command):
+                self.blocked(command, "prod")
+
+    def test_a_here_string_fed_to_a_client_is_read(self):
+        for command in ("psql \"$DATABASE_URL\" <<< 'TRUNCATE t'",
+                        'mysql -hprod app <<< "DROP TABLE t"'):
+            with self.subTest(command):
+                self.blocked(command, "could reach")
+        self.allowed("psql -h localhost <<< 'TRUNCATE t'")
+
+    def test_host_options_are_read_only_where_they_name_a_host(self):
+        for command in ("sqlite3 -header dev.db 'DROP TABLE t'",
+                        "sqlite3 -html dev.db 'DROP TABLE t'",
+                        "npx prisma migrate reset -h",
+                        "rails -h db:drop"):
+            with self.subTest(command):
+                self.allowed(command)
+        for command in ("dropdb -h prod app", "mysql --host prod -e 'DROP TABLE t'",
+                        "psql -hprod -c 'DROP TABLE t'"):
+            with self.subTest(command):
+                self.blocked(command, "prod")
+
+    def test_many_clients_and_bodies_read_in_linear_time(self):
+        for command in ("psql -h localhost <<E\nDROP TABLE t\nE\n" * 4000,
+                        "export A=1;" * 4000 + "psql -h localhost -c 'DROP TABLE t';" * 4000):
+            with self.subTest(command[:20]):
+                start = time.monotonic()
+                self.allowed(command)
+                self.assertLess(time.monotonic() - start, 4.0)
+
+    def test_a_runner_alone_does_not_open_bodies_to_the_scan(self):
+        self.allowed("yarn build && git commit -F - <<EOF\nStop DROP TABLE on "
+                     "DATABASE_URL\nEOF")
+        self.blocked(f"DATABASE_URL={REMOTE} bundle exec rails db:reset", "db:reset")
+
+
+class DestructiveFixRound2(DataGuardrails):
+    """#190 fix round 2: operations as the shell passes them; `inside` per command."""
+
+    def test_an_operation_is_read_in_the_words_as_the_shell_passes_them(self):
+        for command in ("psql -h prod -c DROP\\ TABLE\\ t", "psql -h prod -c TRUNCATE\\ t",
+                        "psql -hprod -cTRUNCATE\\ t",
+                        "mysql -h prod -e DROP\\ DATABASE\\ app",
+                        'psql -h prod -c "DROP"" TABLE t"'):
+            with self.subTest(command):
+                self.blocked(command, "prod")
+
+    def test_an_assignments_substitution_is_not_inside_the_next_command(self):
+        self.allowed("DB=$(grep DATABASE_URL .env.test); "
+                     "psql -h localhost -c 'DROP TABLE t'")
+
+    def test_a_url_read_into_another_variable_is_not_seen(self):
+        # a gap the docstring names; the written rule covers it
+        self.allowed("x=$(heroku config:get DATABASE_URL); psql $x -c 'DROP TABLE t'")
+
+
+class DestructiveDocstring(unittest.TestCase):
+    def test_it_names_the_operations_gaps(self):
+        doc = HOOK.read_text()
+        for gap in ("reads the host or the operation itself",
+                    'cat <<EOF | psql "$DATABASE_URL"',
+                    "an env var other than DATABASE_URL"):
+            self.assertIn(gap, doc)
 
 
 # `-S, --suffix=SUFFIX` (GNU) or `--block-size=SIZE, -B` (rsync): a long option that

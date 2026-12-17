@@ -194,6 +194,84 @@ class Heredocs(unittest.TestCase):
         self.assertEqual(records(command), [])
         self.assertEqual(self.heredocs(command), [(["psql"], "DROP TABLE t;\n")])
 
+    def test_an_ampersand_in_a_redirection_separates_nothing(self):
+        """#190: `2>&1`, `&>`, `>&2` and `0<&-` are redirections, not `&`."""
+        for command in ('psql "$URL" 2>&1 <<SQL', 'psql "$URL" &>/dev/null <<SQL',
+                        'psql "$URL" &>>log <<SQL', 'psql "$URL" >&2 <<SQL',
+                        'psql "$URL" 0<&- <<SQL', 'psql "$URL" <<SQL 2>&1'):
+            with self.subTest(command):
+                self.assertEqual(self.heredocs(command + "\nDROP TABLE x;\nSQL"),
+                                 [(["psql", "$URL"], "DROP TABLE x;\n")])
+
+    def test_an_ampersand_alone_still_separates(self):
+        self.assertEqual(self.heredocs("sleep 1 & psql <<SQL\nb\nSQL"),
+                         [(["psql"], "b\n")])
+        self.assertEqual(self.heredocs("true && psql <<SQL\nb\nSQL"),
+                         [(["psql"], "b\n")])
+
+    def test_a_heredoc_in_an_unquoted_parameter_default_is_yielded(self):
+        """#190: an unquoted `${…}` nests a substitution, as bash reads it."""
+        command = "echo ${x:-$(psql <<E\nDROP TABLE t;\nE\n)}"
+        self.assertEqual(self.heredocs(command), [(["psql"], "DROP TABLE t;\n")])
+        self.assertEqual(self.heredocs("echo ${x:-`psql <<E\nb\nE\n`} <<F\nc\nF")[0],
+                         (["psql"], "b\n"))
+
+    def test_parameter_forms_not_read(self):
+        """The module docstring's #190 forms: a `${…}` in double quotes is read as
+        double-quoted text (its inner `"` ends the quotes, so `<<E"}"` opens a heredoc
+        ending at `}`), and `$'\\''` in an unquoted `${…}` as `$` and a quote."""
+        self.assertEqual(self.heredocs('echo "${x:-"<<E"}"\nb\nE'),
+                         [(["echo", "${x:-"], "b\nE\n")])  # bash opens none
+        self.assertEqual(self.heredocs("echo ${x:-$'\\''} <<E\nb\nE\n'"), [])
+
+
+class SimpleCommands(unittest.TestCase):
+    """#190 fix 1: simple_commands(), every simple command heredocs()' scan reads:
+    its words, its own text (each substitution in it a placeholder) and the
+    indices of the commands inside it."""
+
+    def found(self, command):
+        return [tuple(c) for c in shell_commands.simple_commands(command)]
+
+    def test_a_substitution_is_a_placeholder_and_its_command_is_inside(self):
+        self.assertEqual(
+            self.found("psql $(heroku config:get DATABASE_URL) -c 'DROP TABLE t'"),
+            [(["heroku", "config:get", "DATABASE_URL"],
+              "heroku config:get DATABASE_URL", ()),
+             (["psql", "$(…)", "-c", "DROP TABLE t"], "psql '$(…)' -c 'DROP TABLE t'",
+              (0,))])
+
+    def test_commands_inside_quotes_and_nesting_are_inside_the_outer_one(self):
+        found = self.found('psql "$(a `b`)" $(c)')
+        self.assertEqual([(w, i) for w, _, i in found],
+                         [(["b"], ()), (["a", "`…`"], (0,)), (["c"], ()),
+                          (["psql", "$(…)", "$(…)"], (1, 2))])
+
+    def test_each_command_has_its_own_text(self):
+        self.assertEqual(self.found("a 1 && b 2; c 3 | d 4"),
+                         [(["a", "1"], "a 1 ", ()), (["b", "2"], " b 2", ()),
+                          (["c", "3"], " c 3 ", ()), (["d", "4"], " d 4", ())])
+
+    def test_a_reserved_word_is_not_a_word(self):
+        self.assertIn((["psql", "-h", "prod"], " do psql -h prod", ()),
+                      self.found("for t in a; do psql -h prod; done"))
+
+    def test_a_heredoc_body_is_not_in_the_text_and_a_here_string_is(self):
+        self.assertEqual(self.found("psql <<E; echo x\nbody\nE\nls <<< 'w'"),
+                         [(["psql"], "psql <<E", ()), (["echo", "x"], " echo x", ()),
+                          (["ls"], "ls <<< 'w'", ())])
+
+    def test_an_assignments_substitution_is_inside_no_command(self):
+        found = self.found("DB=$(grep x f); psql -c y")
+        self.assertEqual([(w, i) for w, _, i in found],
+                         [(["grep", "x", "f"], ()), (["psql", "-c", "y"], ())])
+
+    def test_many_nested_commands_read_in_linear_time(self):
+        command = "psql -c x $(" * 20000 + ")" * 20000
+        start = time.monotonic()
+        self.assertEqual(len(self.found(command)), 20000)
+        self.assertLess(time.monotonic() - start, 2.0)
+
 
 class AsBefore(unittest.TestCase):
     """commands() reads as the parser git_guardrails.py had before #188, which hides
@@ -233,6 +311,15 @@ class Speed(unittest.TestCase):
                 start = time.monotonic()
                 list(shell_commands.commands(command, START))
                 list(shell_commands.heredocs(command))
+                self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_nested_parameters_read_in_linear_time(self):
+        """#190: each `${…}` nesting another is one placeholder, not its text again."""
+        for depth in (5000, 60000):
+            command = "echo " + "${x:-" * depth + "$(psql <<E\nb\nE\n)" + "}" * depth
+            with self.subTest(depth):
+                start = time.monotonic()
+                self.assertEqual(list(shell_commands.heredocs(command)), [(["psql"], "b\n")])
                 self.assertLess(time.monotonic() - start, 1.0)
 
 

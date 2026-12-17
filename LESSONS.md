@@ -753,7 +753,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 
 ### Production data is untouchable; destructive tooling reads its own env var and refuses non-local hosts
 - **Origin:** swantisserie triage memory `never-wipe-prod-data.md` (#307, 2026-11-04); `local-dev-database.md`.
-- **Enforced:** user `CLAUDE.md`. Doc only.
+- **Enforced:** code `data_guardrails.py` (blocks a listed destructive operation, run by a database client or in a heredoc on its command line, when the call also mentions `DATABASE_URL` or names a host that isn't local); user `CLAUDE.md` › Data and publishing for what its docstring says it can't see (a script that reads the host or the operation itself, a host in another env var).
 
 ### A development run uses a fake and its own data folder by default; only the packaged or production build reaches the user's real account
 - **Why:** In bean-gpt spec #84 a development run could reach the user's real Google calendar: the fake was an opt-in switch, and only the whole-spec review caught it.

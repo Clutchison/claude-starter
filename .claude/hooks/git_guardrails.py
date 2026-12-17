@@ -38,16 +38,21 @@ shell would still be in; after `cd x || …` later commands are checked against 
 directories. Heredoc bodies are text, not commands. How the command line is split
 into commands and their directories: shell_commands.py, beside this hook.
 
-Notes on an allowed call go out as a JSON systemMessage on stdout.
+A command line longer than shell_commands.LONGEST characters is blocked before it
+is read (shell_commands.too_long()), since reading it could outlast the hook's time.
+
+Notes on an allowed call go out as a JSON systemMessage on stdout. Input that isn't
+a tool call (bad JSON, a `command` or `file_path` that isn't a string) is nothing to
+check, and an error inside the check lets the call through with a systemMessage
+naming this hook (workflow.run_hook()).
 """
-import json
 import os
 import re
 import sys
 
 sys.dont_write_bytecode = True
 import workflow  # noqa: E402  (this directory, beside the hook)
-from shell_commands import commands  # noqa: E402
+from shell_commands import commands, too_long  # noqa: E402
 from workflow import MAIN, RULES  # noqa: E402
 
 COMMITTING = {"commit", "merge", "pull", "cherry-pick", "revert", "am"}
@@ -381,6 +386,9 @@ def check_gh(argv, directory):
 # --- driver ----------------------------------------------------------------------
 
 def check_command(command, directory, notes):
+    refusal = too_long(command)
+    if refusal:
+        block(refusal)
     for record in commands(command, directory):
         name = os.path.basename(record.argv[0])
         if name == "git":
@@ -404,16 +412,20 @@ def check_file_path(path):
               "the single path")
 
 
-def main():
-    data = json.load(sys.stdin)
-    if data.get("tool_name") in ("Write", "Edit"):
-        check_file_path((data.get("tool_input") or {}).get("file_path") or "")
+def check(tool, tool_input, directory, notes):
+    """The hook's check of one tool call, for workflow.run_hook()."""
+    if tool in ("Write", "Edit"):
+        path = tool_input.get("file_path")
+        if isinstance(path, str):
+            check_file_path(path)
         return
-    command = (data.get("tool_input") or {}).get("command") or ""
-    notes = []
-    check_command(command, data.get("cwd") or os.getcwd(), notes)
-    if notes:
-        print(json.dumps({"systemMessage": " ".join(dict.fromkeys(notes))}))
+    command = tool_input.get("command")
+    if isinstance(command, str):
+        check_command(command, directory, notes)
+
+
+def main():
+    workflow.run_hook("git_guardrails", check)
 
 
 if __name__ == "__main__":

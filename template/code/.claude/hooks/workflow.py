@@ -1,8 +1,8 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
-Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
-scripts/apply-ruleset, scripts/squash-ticket, scripts/ci-run and scripts/spec-log
-import it from this directory. Rules it encodes are the Branch rules in
+Not a hook: no setting runs it. git_guardrails.py, data_guardrails.py, catch_up.py,
+scripts/merge-pr, scripts/apply-ruleset, scripts/squash-ticket, scripts/ci-run and
+scripts/spec-log import it from this directory. Rules it encodes are the Branch rules in
 docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
@@ -53,6 +53,11 @@ is_doc() says which paths are docs: scripts/check's docs-only run and
 scripts/squash-ticket both classify paths with it.
 
 git_paths() and status() read git's paths with -z, never parsing quoted output.
+
+run_hook() is the one driver of a PreToolUse hook (git_guardrails.py,
+data_guardrails.py): it reads the call, treats malformed input as nothing to
+check, and turns an error in the check into a systemMessage instead of a
+traceback.
 
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
@@ -1089,3 +1094,30 @@ def post_check_status(main, sha, why):
     if code != 0:
         return one_line(err or out) or "gh api timed out"
     return None
+
+
+def run_hook(name, check):
+    """Run the PreToolUse hook name: check(tool_name, tool_input, cwd, notes) on the
+    tool call that is JSON on stdin. Input that isn't a call (not JSON, not an
+    object, or a tool_input that isn't an object) is nothing to check. An exception
+    from check, or from reading the cwd when the call names none, lets the call
+    through with a note naming name, so a bug in a hook never blocks all work and
+    is never silent; check blocks with sys.exit(2).
+    Notes go out as a JSON systemMessage on stdout."""
+    try:
+        data = json.loads(sys.stdin.read())
+    except ValueError:  # a UnicodeDecodeError too
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("tool_input"), dict):
+        return
+    notes = []
+    try:
+        cwd = data.get("cwd")
+        if not (isinstance(cwd, str) and cwd):
+            cwd = os.getcwd()  # raises when the process's own directory is gone
+        check(data.get("tool_name"), data["tool_input"], cwd, notes)
+    except Exception as error:  # noqa: BLE001  (any bug: report it, never block)
+        notes.append(f"{name} could not check this call, so it was let through "
+                     f"unchecked: {type(error).__name__}: {one_line(error)}")
+    if notes:
+        print(json.dumps({"systemMessage": " ".join(dict.fromkeys(notes))}))

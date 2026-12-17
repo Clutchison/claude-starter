@@ -33,9 +33,11 @@ or any worktree. In order it:
    and ts_scan.leaves() in scripts/lib say what a leaf is and how its body is
    compared), unless the ticket's body lists it under `## Tests this ticket changes`,
    one `<file>: <full title>` per line, a moved test adding ` → <new file>: <new
-   title>` (listed_tests() reads it). With --review the list is read from the newest
-   comment on the spec that has that heading, the fix list. The refusal names each
-   test, in a line that can be pasted under the heading as it is. A test added never
+   title>` (listed_tests() reads it). With --review the list is read from the spec's
+   fix list: its newest comment whose first line starts with `## Fix list`
+   (is_fix_list()); no other comment counts, whoever posts it. The refusal names
+   each test, in a line that can be pasted under the heading as it is (a title
+   holding a line break shows it as `\\n`). A test added never
    refuses, even in an existing file, class or describe, or under a title the file
    already has (test_changes() matches bodies per title).
    Then CI on the branch's own tip is not required, since step 5's check on the
@@ -116,8 +118,7 @@ import workflow  # noqa: E402
 from workflow import say, warn  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-import pytest_scan  # noqa: E402
-import ts_scan  # noqa: E402
+import scanners  # noqa: E402
 
 USAGE = ("usage: scripts/squash-ticket [--local-green | --fixes-red-tip] <ticket#>\n"
          "       scripts/squash-ticket [--local-green | --fixes-red-tip] --review <spec#>\n"
@@ -243,31 +244,40 @@ def require_spec_open(main, spec_branch):
 
 
 TESTS_HEADING = "## Tests this ticket changes"
+FIX_LIST = "## Fix list"
 _HEADING = re.compile(r"^#{1,2}[ \t]")
-_MOVED = re.compile(r"[ \t]+(?:\u2192|->)[ \t]+")
+# an arrow with whitespace around it; the whitespace after it is left unread, so
+# it can also be the whitespace before a second arrow (`x -> → y`)
+_MOVED = re.compile(r"[ \t]+(?:\u2192|->)(?=[ \t])")
+# what follows a move's arrow: `<path>: <title>`, the title perhaps empty
+_NEW_PLACE = re.compile(r"[ \t]+\S+:(?: |$)")
 _OCCURRENCE = re.compile(r"[ \t]+\(occurrence (\d+)\)$")
 _BULLET = re.compile(r"^[-*][ \t]+")
 
 
 def is_tests_heading(line):
     """Whether line is TESTS_HEADING, whatever whitespace (a \\r included) is
-    around it: the one rule for the ticket's body and --review's comments."""
+    around it: the one rule for the ticket's body and the spec's fix list."""
     return line.strip() == TESTS_HEADING
+
+
+def is_fix_list(body):
+    """Whether a spec comment is its fix list: its first line starts with FIX_LIST."""
+    return body.split("\n", 1)[0].strip().startswith(FIX_LIST)
 
 
 def old_sides(entry):
     """Every reading of entry's old side, the whole entry first: a move is
     ` \u2192 <new path>: <new title>` (or `->`), and an arrow may start one when what
-    follows it is `<path>: `, the path any word with no whitespace (a path with a
-    space is never a move's). Each such arrow gives one more reading, the entry up
-    to it. A title may itself hold an arrow (`maps a -> b`, `draft -> published:
-    notifies`), so the line can't say which reading is meant, and every one is
-    kept: a line may list more than one test, such as `draft` as well as `draft ->
-    published: notifies`."""
+    follows it is `<path>: ` or a `<path>:` that ends the line (an empty title), the
+    path any word with no whitespace (a path with a space is never a move's). Each
+    such arrow gives one more reading, the entry up to it. A title may itself hold
+    an arrow (`maps a -> b`, `draft -> published: notifies`), so the line can't say
+    which reading is meant, and every one is kept: a line may list more than one
+    test, such as `draft` as well as `draft -> published: notifies`."""
     readings = [entry]
     for arrow in _MOVED.finditer(entry):
-        after = entry[arrow.end():]
-        if ": " in after and not re.search(r"\s", after.split(": ", 1)[0]):
+        if _NEW_PLACE.match(entry, arrow.end()):
             readings.append(entry[:arrow.start()])
     return readings
 
@@ -278,10 +288,11 @@ def listed_tests(text):
     `#` or `##` heading: `<file>: <title>`, optionally ` (occurrence <n>)`, and for
     a moved test ` \u2192 <new path>: <new title>` (or `->`), which names only where it
     went. Each reading old_sides() gives is listed, so one line may list more than
-    one test. File and title are split at the first `: `, and each is stripped of
-    whitespace at its ends, as title_key() strips a test's title. A leading `- ` or
-    `* ` is dropped, and so is a pair of backticks around the whole entry; a
-    reading with no `: ` is skipped. So each line the refusal prints, pasted as it
+    one test. File and title are split at the first `: ` (or a `:` ending the
+    reading: an empty title), and each is stripped of whitespace at its ends, as a
+    pasted line may lose it; listed() matches a test's title stripped too. A leading
+    `- ` or `* ` is dropped, and so is a pair of backticks around the whole entry; a
+    reading with neither is skipped. So each line the refusal prints, pasted as it
     is, lists its test, and so does each move line."""
     found, inside = {}, False
     for line in text.split("\n"):
@@ -295,32 +306,20 @@ def listed_tests(text):
         if len(entry) > 1 and entry[0] == entry[-1] == "`":
             entry = entry[1:-1]
         for reading in old_sides(entry):
-            if ": " not in reading:
+            if ": " in reading:
+                path, title = reading.split(": ", 1)
+            elif reading.endswith(":"):
+                path, title = reading[:-1], ""
+            else:
                 continue
-            path, title = reading.split(": ", 1)
             title = title.rstrip()
             occurrence = _OCCURRENCE.search(title)
-            key = (path.strip(), title_key(_OCCURRENCE.sub("", title)))
+            key = (path.strip(), _OCCURRENCE.sub("", title).strip())
             if occurrence and found.get(key, set()) is not None:
                 found.setdefault(key, set()).add(int(occurrence.group(1)))
             elif not occurrence:
                 found[key] = None
     return found
-
-
-def title_key(title):
-    """A title as a listing is matched against it: whitespace at its ends dropped, as
-    a pasted line may lose it."""
-    return title.strip()
-
-
-def leaves_reader(path):
-    """The leaves() that reads the test file at path, or None when it isn't one."""
-    if ts_scan.TEST_FILE.search(path):
-        return ts_scan.leaves
-    if pytest_scan.TEST_FILE.search(path):
-        return pytest_scan.leaves
-    return None
 
 
 def file_at(main, commit, path):
@@ -347,31 +346,45 @@ class TestChange(NamedTuple):
     occurrence: int  # which of the title's leaves at the merge base, from 1
     repeated: bool  # the title is on more than one leaf of path at the merge base
 
+    def shown_title(self):
+        """The title as a refusal line prints it: a line break as `\\n` or `\\r`, so
+        the line pastes back as one line."""
+        return self.title.replace("\r", "\\r").replace("\n", "\\n")
+
     def line(self):
-        return f"{self.path}: {self.title}" + (f" (occurrence {self.occurrence})"
-                                                if self.repeated else "")
+        return f"{self.path}: {self.shown_title()}" + (
+            f" (occurrence {self.occurrence})" if self.repeated else "")
+
+    def listed(self, listing):
+        """Whether listing (listed_tests()' answer) names this change: its title as
+        written or as line() shows it, each stripped of whitespace at its ends."""
+        for title in dict.fromkeys((self.title.strip(), self.shown_title().strip())):
+            occurrences = listing.get((self.path, title), set())
+            if occurrences is None or self.occurrence in occurrences:
+                return True
+        return False
 
 
-def test_changes(main, fork, tip):
+def test_changes(main, fork, tip, paths):
     """Each leaf test in a test file at fork that tip removed or whose body it
     changed, a leaf being what pytest_scan.leaves() and ts_scan.leaves() return. Leaves
     are compared per file and full title: each of fork's bodies is matched with an
     equal body at tip, each tip body used once, so a leaf moved within its file or a
     new leaf with a title the file already has changes nothing. A fork body left
     unmatched is named by its occurrence at fork: Removed when tip has fewer leaves
-    of that title, else Changed. Only files the diff from fork to tip touches are
-    read."""
+    of that title, else Changed. Only paths, the files the diff from fork to tip
+    touches, are read."""
     changes = []
-    for path in workflow.git_paths(main, "diff", "--name-only", "--no-renames", fork, tip):
-        reader = leaves_reader(path)
-        before = file_at(main, fork, path) if reader else None
+    for path in paths:
+        scanner = scanners.scanner_for(path)
+        before = file_at(main, fork, path) if scanner else None
         if before is None:
             continue
         after = file_at(main, tip, path)
         sides = []
         for commit, text in ((fork, before), (tip, after or "")):
             try:
-                sides.append(by_title(reader(text)))
+                sides.append(by_title(scanner.leaves(text)))
             except ValueError as why:
                 raise Refused(f"can't read the tests in {path} at {commit[:12]}: {why}") \
                     from why
@@ -387,12 +400,12 @@ def test_changes(main, fork, tip):
     return changes
 
 
-def require_listed(main, target, spec_branch, fork, tip):
+def require_listed(main, target, spec_branch, fork, tip, paths):
     """Refuse when target's branch removed or changed a test that was at fork (its
     merge base with the spec branch) and that target's listing doesn't name: the
-    ticket's body, or with --review the newest comment on the spec holding
-    TESTS_HEADING (its fix list). The listing is read only when a test changed."""
-    changes = test_changes(main, fork, tip)
+    ticket's body, or with --review the spec's fix list (is_fix_list()). paths: what
+    the branch's diff changes. The listing is read only when a test changed."""
+    changes = test_changes(main, fork, tip, paths)
     if not changes:
         return
     if target.ticket:
@@ -400,15 +413,12 @@ def require_listed(main, target, spec_branch, fork, tip):
     else:
         comments = workflow.issue_comments(main, target.spec,
                                            workflow.gh_timeout(workflow.GH_READ))
-        holding = [c.get("body") or "" for c in comments
-                   if any(map(is_tests_heading, (c.get("body") or "").split("\n")))]
-        listing = holding[-1] if holding else ""
-        where = (f"the newest comment on #{target.spec} that has that heading (the fix "
-                 f"list)")
+        lists = [c.get("body") or "" for c in comments if is_fix_list(c.get("body") or "")]
+        listing = lists[-1] if lists else ""
+        where = (f"the fix list (the newest comment on #{target.spec} whose first line "
+                 f"starts with `{FIX_LIST}`)")
     listed = listed_tests(listing)
-    unlisted = [c for c in changes
-                if listed.get((c.path, title_key(c.title)), set()) is not None
-                and c.occurrence not in listed.get((c.path, title_key(c.title)), set())]
+    unlisted = [c for c in changes if not c.listed(listed)]
     if not unlisted:
         say(f"{target.source} changes {len(changes)} listed test(s)")
         return
@@ -495,12 +505,8 @@ def ci_os_at(main, commit):
     """ci_os as .claude/starter.json at commit holds it (workflow.ci_os(), the rule
     check.yml's `os` job runs), MALFORMED for what that job would reject, a missing
     file included."""
-    spec = f"{commit}:{workflow.STARTER_JSON}"
-    text = None
-    if run(["git", "cat-file", "-e", spec], main, check=False).returncode == 0:
-        text = git(main, "cat-file", "blob", spec)
     try:
-        return workflow.ci_os(text)
+        return workflow.ci_os(file_at(main, commit, workflow.STARTER_JSON))
     except ValueError:
         return MALFORMED
 
@@ -643,8 +649,7 @@ def squash(local_green, fixes_red_tip, review, n):
     ci = None if local_green else workflow.ci_workflow(settings)
     require_labels(main)
     aim = target(main, prefix, review, n)
-    source, spec, ticket, subject, _ = aim
-    spec_branch = f"{prefix}-{spec}"
+    spec_branch = f"{prefix}-{aim.spec}"
     require_spec_open(main, spec_branch)
 
     trees = worktrees(main)
@@ -664,28 +669,28 @@ def squash(local_green, fixes_red_tip, review, n):
     if not local_green:
         red_tip = require_tip_not_red(main, spec_branch, spec_tip, ci, fixes_red_tip)
 
-    if git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{source}",
+    if git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{aim.source}",
            check=False) == "":
-        raise Refused(f"there is no local branch {source} to squash")
-    source_wt = next((p for p, b in trees.items() if b == source), None)
+        raise Refused(f"there is no local branch {aim.source} to squash")
+    source_wt = next((p for p, b in trees.items() if b == aim.source), None)
     if source_wt:
         require_clean(source_wt, ignored=True)
-    tip = git(main, "rev-parse", source)
+    tip = git(main, "rev-parse", aim.source)
     fork = git(main, "merge-base", remote, tip)
-    require_listed(main, aim, spec_branch, fork, tip)
+    changed = workflow.git_paths(main, "diff", "--name-only", "--no-renames", fork, tip)
+    require_listed(main, aim, spec_branch, fork, tip, changed)
     ci_required = False
     if local_green:
-        require_local_green(main, source, tip,
-                            check_log(spec_branch, ticket, LOCAL_GREEN_LOG))
+        require_local_green(main, aim.source, tip,
+                            check_log(spec_branch, aim.ticket, LOCAL_GREEN_LOG))
     else:
-        changed = workflow.git_paths(main, "diff", "--name-only", "--no-renames", fork, tip)
-        why = ci_needed(main, source, spec_branch, (fork, tip, spec_tip), changed)
+        why = ci_needed(main, aim.source, spec_branch, (fork, tip, spec_tip), changed)
         if why:
-            say(f"CI must pass on {source}'s tip: {why}")
-            require_green(main, source, tip, ci)
+            say(f"CI must pass on {aim.source}'s tip: {why}")
+            require_green(main, aim.source, tip, ci)
             ci_required = True
         else:
-            say(f"CI on {source}'s tip isn't required (no path only CI runs or reads "
+            say(f"CI on {aim.source}'s tip isn't required (no path only CI runs or reads "
                 f"changed, ci_os didn't change, and the squash's ci_os needs no other OS "
                 f"for it): the check on the squash is the gate")
     local = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{spec_branch}",
@@ -705,26 +710,27 @@ def squash(local_green, fixes_red_tip, review, n):
         say(f"created {spec_wt}")
     git(spec_wt, "merge", "--quiet", "--ff-only", remote)
     base = git(spec_wt, "rev-parse", "HEAD")
-    message = "\n\n".join([subject, "\n".join(co_authors(spec_wt, spec_branch, source))])
+    message = "\n\n".join([aim.subject,
+                           "\n".join(co_authors(spec_wt, spec_branch, aim.source))])
 
     def undo(why):
         git(spec_wt, "reset", "--quiet", "--hard", base)
         ci_run = (", run `scripts/ci-run` in its worktree (step 3 requires CI on its tip)"
                   if ci_required else "")
         return Refused(f"{why}; {spec_branch} is reset to {base[:12]} and nothing was "
-                       f"pushed. Fix it on {source}{ci_run} and re-run")
+                       f"pushed. Fix it on {aim.source}{ci_run} and re-run")
 
-    merged = run(["git", "merge", "--squash", source], spec_wt, check=False)
+    merged = run(["git", "merge", "--squash", aim.source], spec_wt, check=False)
     if merged.returncode != 0:
         try:
             conflicts = workflow.git_paths(spec_wt, "diff", "--name-only", "--diff-filter=U")
         except RuntimeError:
             conflicts = []  # merged.stderr says where instead
-        raise undo(f"squashing {source} into {spec_branch} conflicts in "
+        raise undo(f"squashing {aim.source} into {spec_branch} conflicts in "
                    f"{', '.join(conflicts) or merged.stderr.strip()}; merge {spec_branch} "
-                   f"into {source} and resolve it there")
+                   f"into {aim.source} and resolve it there")
     if run(["git", "diff", "--cached", "--quiet"], spec_wt, check=False).returncode == 0:
-        raise undo(f"{spec_branch} already holds all of {source}'s changes")
+        raise undo(f"{spec_branch} already holds all of {aim.source}'s changes")
     # --no-verify: the pre-commit hook runs scripts/check, which runs next anyway.
     committed = run(["git", "commit", "--quiet", "--no-verify", "-m", message.strip()],
                     spec_wt, check=False)
@@ -732,12 +738,12 @@ def squash(local_green, fixes_red_tip, review, n):
         raise undo(f"committing the squash failed: "
                    f"{committed.stderr.strip() or committed.stdout.strip()}")
     sha = git(spec_wt, "rev-parse", "HEAD")
-    say(f"committed {subject!r} on {spec_branch} as {sha}")
+    say(f"committed {aim.subject!r} on {spec_branch} as {sha}")
 
     if not workflow.set_up(str(spec_wt), say, piped=True):
         raise undo("scripts/setup failed on the squash")
     say(f"running scripts/check in {spec_wt}")
-    log = check_log(spec_branch, ticket, CHECK_LOG)
+    log = check_log(spec_branch, aim.ticket, CHECK_LOG)
     clear_log(log, undo)
     try:
         checked = workflow.tee(workflow.script(spec_wt / "scripts" / "check"), spec_wt,
@@ -753,17 +759,18 @@ def squash(local_green, fixes_red_tip, review, n):
         raise undo(f"pushing {spec_branch} failed: {pushed.stderr.strip()}")
     say(f"pushed {spec_branch}")
 
-    issue = ticket or spec
-    body = (f"Squashed into {spec_branch} as {sha}." if ticket
+    issue = aim.ticket or aim.spec
+    body = (f"Squashed into {spec_branch} as {sha}." if aim.ticket
             else f"Review fixes squashed into {spec_branch} as {sha}.")
     if red_tip:
         body += f" It landed over a red spec tip ({red_tip}), with --fixes-red-tip."
     writes = [Write(issue, ("issue", "comment", str(issue), "--body", body))]
-    if ticket:
-        writes.append(Write(ticket, ("issue", "close", str(ticket), "--reason", "completed")))
+    if aim.ticket:
+        writes.append(Write(aim.ticket, ("issue", "close", str(aim.ticket), "--reason",
+                                         "completed")))
     remove = (f"{shlex.join(['git', 'worktree', 'remove', str(source_wt)])} && "
-              if source_wt else "") + shlex.join(["git", "branch", "-D", source])
-    cleanup = f"{shlex.join(['git', 'push', 'origin', '--delete', source])} && {remove}"
+              if source_wt else "") + shlex.join(["git", "branch", "-D", aim.source])
+    cleanup = f"{shlex.join(['git', 'push', 'origin', '--delete', aim.source])} && {remove}"
     for at, write in enumerate(writes):
         try:
             workflow.gh_out(main, *write.args,
@@ -772,20 +779,21 @@ def squash(local_green, fixes_red_tip, review, n):
             raise Refused(f"{spec_branch} is pushed with {sha}, but {why}"
                           f"{pending(why, writes[at:])}; then finish the cleanup: "
                           f"`{cleanup}`") from why
-    say(f"commented {sha[:12]} on #{issue}" + (f" and closed #{ticket}" if ticket else ""))
+    say(f"commented {sha[:12]} on #{issue}"
+        + (f" and closed #{aim.ticket}" if aim.ticket else ""))
 
-    listed = run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{source}"], main,
+    listed = run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{aim.source}"], main,
                  check=False)
     if listed.returncode != 0 or listed.stdout.strip():
-        deleted = run(["git", "push", "--quiet", "origin", "--delete", source], main,
+        deleted = run(["git", "push", "--quiet", "origin", "--delete", aim.source], main,
                       check=False)
         if deleted.returncode == 0:
-            say(f"deleted {source} from origin")
+            say(f"deleted {aim.source} from origin")
         else:
             warn(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but "
-                 f"deleting {source} from origin failed "
+                 f"deleting {aim.source} from origin failed "
                  f"({deleted.stderr.strip() or deleted.stdout.strip()}); delete it by "
-                 f"hand: git push origin --delete {source}")
+                 f"hand: git push origin --delete {aim.source}")
 
     if source_wt and here.resolve().is_relative_to(source_wt.resolve()):
         say(f"you are inside {source_wt}, so it is kept; from elsewhere, remove it with: "
@@ -794,11 +802,11 @@ def squash(local_green, fixes_red_tip, review, n):
         try:
             if source_wt:
                 git(main, "worktree", "remove", str(source_wt))
-            git(main, "branch", "--quiet", "-D", source)
-            say(f"removed {source}'s worktree and branch")
+            git(main, "branch", "--quiet", "-D", aim.source)
+            say(f"removed {aim.source}'s worktree and branch")
         except Refused as why:
             warn(f"squash-ticket: warning: {spec_branch} is pushed with {sha}, but removing "
-                 f"{source}'s worktree and branch failed ({why}); remove them by hand: "
+                 f"{aim.source}'s worktree and branch failed ({why}); remove them by hand: "
                  f"{remove}")
 
 

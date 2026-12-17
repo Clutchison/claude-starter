@@ -44,10 +44,9 @@ class Directories(unittest.TestCase):
         self.assertEqual(where(command, ["git", "y"]), {"/start"})
 
 
-class Env(unittest.TestCase):
-    def test_leading_assignments_are_env_not_argv(self):
+class Assignments(unittest.TestCase):
+    def test_leading_assignments_are_not_argv(self):
         record = only("FOO=1 BAR=2 git x")
-        self.assertEqual(record.env, {"FOO": "1", "BAR": "2"})
         self.assertEqual(record.argv, ["git", "x"])
 
 
@@ -382,17 +381,92 @@ class Unwrapped(unittest.TestCase):
             with self.subTest(words):
                 self.assertEqual(shell_commands.unwrapped(words.split()), [])
 
-    def test_an_assignment_is_what_commands_reads_as_env(self):
-        """The same rule as a Command's env: any leading x=y word not starting
+    def test_an_assignment_is_what_commands_leaves_out_of_argv(self):
+        """The same rule as a Command's argv: any leading x=y word not starting
         with -."""
         self.assertEqual(shell_commands.unwrapped("env a.b=1 cp x y".split()),
                          "cp x y".split())
-        self.assertEqual(only("a.b=1 cp x y").env, {"a.b": "1"})
+        self.assertEqual(only("a.b=1 cp x y").argv, "cp x y".split())
 
     def test_commands_fields_are_unchanged_by_a_wrapper(self):
         record = only("sudo cp a b")
         self.assertEqual(record.words, ["sudo", "cp", "a", "b"])
         self.assertEqual(record.argv, ["sudo", "cp", "a", "b"])
+
+
+class ReviewFixes(unittest.TestCase):
+    """#172's review fixes (its fix list's items 2, 14, 16, 19 and 21)."""
+
+    def test_a_command_line_over_the_limit_is_refused_naming_its_size(self):
+        self.assertIsNone(shell_commands.too_long("x" * 131072))
+        refusal = shell_commands.too_long("x" * 131073)
+        self.assertIn("131,073 characters", refusal)
+        self.assertIn("--body-file", refusal)
+
+    def test_one_scan_gives_both_heredocs_and_simple_commands(self):
+        found = shell_commands.scan("psql -h x <<E; ls\nb\nE")
+        self.assertEqual(found.heredocs, [(["psql", "-h", "x"], "b\n")])
+        self.assertEqual([c.words for c in found.commands], [["psql", "-h", "x"], ["ls"]])
+
+    def test_an_ansi_c_quote_is_the_word_it_decodes_to(self):
+        found = list(shell_commands.simple_commands(
+            "psql -c $'DROP\\nTABLE \\'t\\'' $'\\x41\\101\\u00e9\\cA'"))
+        self.assertEqual(found[0].words, ["psql", "-c", "DROP\nTABLE 't'", "AA\u00e9\x01"])
+
+    def test_a_pid_parameter_starts_no_ansi_c_quote(self):
+        """`$$'a\\'` is `$$` and the single-quoted `a\\`, so the heredoc after it opens."""
+        self.assertEqual(list(shell_commands.heredocs("echo $$'a\\'; psql <<E\nb\nE")),
+                         [(["psql"], "b\n")])
+
+    def test_a_heredoc_in_a_backtick_assignment_has_its_commands_words(self):
+        self.assertEqual(list(shell_commands.heredocs("x=`cat <<EOF`")), [(["cat"], "")])
+        self.assertEqual(list(shell_commands.heredocs("x=`cat <<EOF\nb\nEOF\n`")),
+                         [(["cat"], "b\n")])
+
+    def test_a_here_string_is_read_as_the_shell_passes_it(self):
+        self.assertEqual(shell_commands.here_strings("psql <<< DROP\\ TABLE\\ t -X"),
+                         ["DROP TABLE t"])
+        self.assertEqual(shell_commands.here_strings("psql <<<'a b' <<< \"c\""), ["a b", "c"])
+        self.assertEqual(shell_commands.here_strings("psql -c x"), [])
+
+
+class ReadOptionsEdges(unittest.TestCase):
+    """read_options()' documented edges (#172 review, items 13, 14 and 19)."""
+    OPTIONS = shell_commands.Options("t", {"verbose": "none", "backup": "optional",
+                                           "suffix": "required"}, short_optional="p")
+
+    def read(self, words):
+        return shell_commands.read_options(words.split(), self.OPTIONS, permute=True)
+
+    def test_an_option_that_takes_no_value_has_none_even_after_equals(self):
+        self.assertEqual(self.read("--verbose=x a"), (["a"], [("verbose", None)]))
+
+    def test_an_unknown_long_option_is_none_with_its_value(self):
+        self.assertEqual(self.read("--nope=x --nope a"),
+                         (["a"], [(None, "x"), (None, None)]))
+
+    def test_a_value_wanted_by_the_last_word_is_empty_or_none(self):
+        self.assertEqual(self.read("a -t"), (["a"], [("t", "")]))
+        self.assertEqual(self.read("a --suffix"), (["a"], [("suffix", None)]))
+
+    def test_an_optional_short_value_is_only_the_rest_of_its_cluster(self):
+        self.assertEqual(self.read("-psecret a"), (["a"], [("p", "secret")]))
+        self.assertEqual(self.read("-p a"), (["a"], [("p", None)]))
+
+
+class UnwrappedEdges(unittest.TestCase):
+    """#172 review item 19: env's lone dash, and sudo's -h, whose value is only
+    attached."""
+
+    def test_envs_lone_dash_is_an_option(self):
+        for words in ("env - cp a b", "env -u X - A=1 cp a b"):
+            with self.subTest(words):
+                self.assertEqual(shell_commands.unwrapped(words.split()), ["cp", "a", "b"])
+
+    def test_sudos_h_takes_only_an_attached_value(self):
+        for words in ("sudo -h cp a b", "sudo -hother cp a b"):
+            with self.subTest(words):
+                self.assertEqual(shell_commands.unwrapped(words.split()), ["cp", "a", "b"])
 
 
 if __name__ == "__main__":

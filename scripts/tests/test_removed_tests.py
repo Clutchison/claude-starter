@@ -30,7 +30,8 @@ B = """it('stays in b', () => {});
 
 
 def install(s):
-    s.install("scripts/removed-tests", "scripts/lib/ts_scan.py", "scripts/lib/pytest_scan.py")
+    s.install("scripts/removed-tests", "scripts/lib/scanners.py", "scripts/lib/ts_scan.py",
+              "scripts/lib/pytest_scan.py")
 
 
 class Branch(unittest.TestCase):

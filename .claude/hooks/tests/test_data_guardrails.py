@@ -2,6 +2,8 @@
 
 The sandbox's main checkout `repo` is on main, with a worktree `SW-12` at
 repo/.claude/worktrees/SW-12."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -12,8 +14,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from gitsandbox import HERE, GitSandbox
+from gitsandbox import HERE, GitSandbox, HookCase
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
@@ -23,34 +26,15 @@ HOOK = HERE.parent / "data_guardrails.py"
 CONFIG = ".claude/data-guardrails.json"
 
 
-class DataGuardrails(unittest.TestCase):
+class DataGuardrails(HookCase):
+    HOOK = HOOK
+
     def setUp(self):
         self.s = GitSandbox()
         self.addCleanup(self.s.close)
 
     def worktree(self):
         return self.s.worktree("SW-12", start="main")
-
-    def hook(self, command=None, cwd=None, tool="Bash", tool_input=None, env=None):
-        payload = json.dumps({"tool_name": tool,
-                              "tool_input": tool_input or {"command": command},
-                              "cwd": str(cwd or self.s.repo)})
-        return self.s.run([HOOK], input=payload, timeout=20, env=env)
-
-    def blocked(self, command, *words, cwd=None, tool="Bash", tool_input=None, env=None):
-        out = self.hook(command, cwd, tool, tool_input, env)
-        call = tool_input or command
-        self.assertEqual(out.returncode, 2, f"{call!r} was allowed: {out.stdout}")
-        self.assertTrue(out.stderr.startswith("BLOCKED"), out.stderr)
-        for word in words:
-            self.assertIn(word, out.stderr)
-        return out
-
-    def allowed(self, command, cwd=None, tool="Bash", tool_input=None, env=None):
-        out = self.hook(command, cwd, tool, tool_input, env)
-        call = tool_input or command
-        self.assertEqual(out.returncode, 0, f"{call!r} was blocked: {out.stderr}")
-        return out
 
 
 class CopiesIntoAWorktree(DataGuardrails):
@@ -408,8 +392,9 @@ class ProjectOperations(DataGuardrails):
 class DestructiveSpeed(DataGuardrails):
     def test_a_long_command_line_reads_in_linear_time(self):
         """Each call reads the whole command line, so a long one stays fast. (A
-        megabyte takes seconds in commands()' shlex, shared with git_guardrails.)"""
-        big = 30000
+        megabyte takes seconds in commands()' shlex, shared with git_guardrails,
+        so a line over shell_commands.LONGEST is refused unread.)"""
+        big = 25000
         for command in ("psql -h localhost -c '" + "DROP " * big + "'",
                         "psql -h localhost <<SQL\n" + "x://" * big + "\nSQL",
                         "npx prisma " + "-x " * big + "migrate",
@@ -465,8 +450,8 @@ class DestructiveFixRound1(DataGuardrails):
                 self.blocked(command, "prod")
 
     def test_many_clients_and_bodies_read_in_linear_time(self):
-        for command in ("psql -h localhost <<E\nDROP TABLE t\nE\n" * 4000,
-                        "export A=1;" * 4000 + "psql -h localhost -c 'DROP TABLE t';" * 4000):
+        for command in ("psql -h localhost <<E\nDROP TABLE t\nE\n" * 2500,
+                        "export A=1;" * 2500 + "psql -h localhost -c 'DROP TABLE t';" * 2500):
             with self.subTest(command[:20]):
                 start = time.monotonic()
                 self.allowed(command)
@@ -505,6 +490,216 @@ class DestructiveDocstring(unittest.TestCase):
                     'cat <<EOF | psql "$DATABASE_URL"',
                     "an env var other than DATABASE_URL"):
             self.assertIn(gap, doc)
+
+
+class WorktreeSetup(DataGuardrails):
+    """#172 review item 12 (spec story 4): a worktree's env written by the
+    project's own setup passes."""
+
+    def test_the_projects_setup_and_its_typical_write_pass(self):
+        wt = self.worktree()
+        for command in ("scripts/setup", "cp .env.example .env", "cp -n .env.example .env",
+                        "scripts/setup && cp .env.example .env.local"):
+            with self.subTest(command):
+                self.allowed(command, cwd=wt)
+        self.allowed("cd .claude/worktrees/SW-12 && scripts/setup && cp .env.example .env")
+
+
+class ConfigReads(DataGuardrails):
+    """#172 review item 6: the config is read exactly when the docstring says."""
+
+    def broken_config(self):
+        (self.s.repo / CONFIG).parent.mkdir(exist_ok=True)
+        (self.s.repo / CONFIG).write_text("{not json")
+
+    def test_an_h_inside_a_long_option_reads_no_config(self):
+        self.broken_config()
+        for command in ("git reset --hard", "ls --help", "git log --graph"):
+            with self.subTest(command):
+                self.assertEqual(self.allowed(command).stdout, "")
+
+    def test_an_h_option_letter_reads_it(self):
+        self.broken_config()
+        for command in ("psql -h localhost -c 'select 1'", "psql -Xh localhost"):
+            with self.subTest(command):
+                self.assertIn("data-guardrails.json",
+                              json.loads(self.allowed(command).stdout)["systemMessage"])
+
+    def test_a_write_of_an_env_file_in_a_worktree_reads_it(self):
+        self.broken_config()
+        path = f"{self.s.repo.as_posix()}/.claude/worktrees/SW-12/.env"
+        out = self.blocked(None, "local-only", tool="Write", tool_input={"file_path": path})
+        self.assertNotIn("Traceback", out.stderr)
+        out = self.allowed(None, tool="Write",
+                           tool_input={"file_path": f"{self.s.repo}/notes.md"})
+        self.assertEqual(out.stdout, "")
+
+
+class HostOptions(DataGuardrails):
+    """#172 review item 13: a client's -h and --host read from its options."""
+
+    def test_a_host_in_a_cluster_or_by_prefix_is_read(self):
+        for command in ("psql -Xh prod -c 'DROP TABLE t'", "psql -Xhprod -c 'DROP TABLE t'",
+                        "psql --ho prod -c 'DROP TABLE t'", "dropdb -eh prod app",
+                        "mysql -uroot -hprod -e 'DROP TABLE t'",
+                        "psql -c 'DROP TABLE t' -h prod"):
+            with self.subTest(command):
+                self.blocked(command, "prod")
+
+    def test_a_host_in_a_digit_or_quoted_cluster_is_read(self):
+        """#172 re-review, 1: the gate before the scan is never narrower than what
+        read_options() reads."""
+        for command in ("psql -1h prod -c 'DROP TABLE t'",
+                        "psql -X'h' prod -c 'DROP TABLE t'",
+                        "psql -X\"h\"prod -c 'DROP TABLE t'"):
+            with self.subTest(command):
+                self.blocked(command, "prod")
+        for command in ("psql -1h localhost -c 'DROP TABLE t'", "sqlite3 -header x 'DROP TABLE t'",
+                        "mysql -psecreth -e 'DROP TABLE t' app"):
+            with self.subTest(command):
+                self.allowed(command)
+
+    def test_an_options_value_is_no_host(self):
+        for command in ("mysql -psecreth -e 'DROP TABLE t' app",
+                        "psql -h localhost -c '-h prod' -c 'DROP TABLE t'",
+                        "sqlite3 -header dev.db 'DROP TABLE t'"):
+            with self.subTest(command):
+                self.allowed(command)
+
+
+class MissedOperations(DataGuardrails):
+    """#172 review item 16: forms the spec tip let through, each blocked against a
+    remote host or DATABASE_URL, and each local form passing."""
+
+    def test_each_is_blocked_against_a_remote_target(self):
+        for command in (f"DATABASE_URL={REMOTE} rails db:drop:all",
+                        f"DATABASE_URL={REMOTE} npx prisma@5 migrate reset",
+                        'psql -h prod -c "DROP\nTABLE t"',
+                        "psql -h prod -c $'DROP TABLE t'",
+                        "psql -h prod -c $'DROP\\nTABLE t'",
+                        "psql -h prod <<< DROP\\ TABLE\\ t"):
+            with self.subTest(command):
+                self.blocked(command, "could reach")
+
+    def test_each_local_form_passes(self):
+        for command in ("rails db:drop:all",
+                        "TEST_URL=postgres://localhost/app_test rails db:drop:all",
+                        "npx prisma@5 migrate reset",
+                        'psql -h localhost -c "DROP\nTABLE t"',
+                        "psql -h localhost -c $'DROP TABLE t'",
+                        "psql -h localhost <<< DROP\\ TABLE\\ t"):
+            with self.subTest(command):
+                self.allowed(command)
+
+
+class FalseBlocks(DataGuardrails):
+    """#172 review item 17."""
+
+    def test_a_local_host_in_capitals_is_local(self):
+        for command in ("psql -h LOCALHOST -c 'DROP TABLE t'",
+                        "psql postgres://u@LOCALHOST/app -c 'DROP TABLE t'"):
+            with self.subTest(command):
+                self.allowed(command)
+
+    def test_an_sql_operation_does_not_match_across_option_words(self):
+        self.allowed("psql -h prod -d drop -c 'TABLE users'")
+        self.blocked("psql -h prod -c 'DROP TABLE users'", "DROP TABLE")
+
+    def test_the_documented_costs_of_the_conservative_scan_still_block(self):
+        """The docstring's two harmless lines, blocked so that a body paired with
+        the wrong command is still read."""
+        for command in ("psql -h localhost -c 'select 1' && cat > notes.md <<EOF\n"
+                        "Never DROP TABLE on DATABASE_URL\nEOF",
+                        "psql -h localhost <<SQL && psql -h prod -c 'select 1'\n"
+                        "DROP TABLE t;\nSQL"):
+            with self.subTest(command):
+                self.blocked(command, "DROP TABLE")
+        doc = HOOK.read_text()
+        for cost in ("cat > notes.md <<EOF", "psql -h prod -c 'select 1'"):
+            self.assertIn(cost, doc)
+
+
+class EnvFileEdges(DataGuardrails):
+    """#172 review item 19."""
+
+    def test_a_symbolic_link_is_read_from_the_links_directory(self):
+        self.worktree()
+        for command in ("ln -s .env .claude/worktrees/SW-12/.env",
+                        "ln -s .env -t .claude/worktrees/SW-12/sub",
+                        "ln -s .env.local .claude/worktrees/SW-12/"):
+            with self.subTest(command):
+                self.allowed(command)
+        for command in ("ln -sr .env .claude/worktrees/SW-12/.env",
+                        "ln .env .claude/worktrees/SW-12/.env",
+                        "ln -s ../../../.env .claude/worktrees/SW-12/.env",
+                        f"ln -s {self.s.repo.as_posix()}/.env .claude/worktrees/SW-12/.env"):
+            with self.subTest(command):
+                self.blocked(command, "SW-12")
+
+    def test_install_d_makes_directories_only(self):
+        wt = self.worktree()
+        self.allowed("install -d ../../../.envs b", cwd=wt)
+        self.blocked("install -D ../../../.env b/.env", "local-only", cwd=wt)
+
+    def test_forms_the_spec_tip_let_through_are_blocked(self):
+        wt = self.worktree()
+        for command in ("rsync -a .env .claude/worktrees/SW-12/ --time-limit 5",
+                        "rsync -a .env .claude/worktrees/SW-12/ --log-format %n"):
+            with self.subTest(command):
+                self.blocked(command, "SW-12")
+        for command in ("env - cp ../../../.env .", "sudo -h cp ../../../.env ."):
+            with self.subTest(command):
+                self.blocked(command, "local-only", cwd=wt)
+
+
+class HookInput(DataGuardrails):
+    """#172 review items 2 and 3: a call the hook can't read in time is refused, a
+    malformed one is nothing to check, and an error in the check is reported."""
+
+    def test_a_command_line_over_the_limit_is_refused_fast_naming_the_fix(self):
+        start = time.monotonic()
+        out = self.blocked("psql -h prod -c '" + "x" * 1000000 + "'", "1,000,018 characters",
+                           "--body-file")
+        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_the_refusals_fix_as_worded_passes(self):
+        self.allowed("gh issue comment 1 --body-file body.md")
+
+    def test_malformed_input_is_nothing_to_check(self):
+        for payload in ("not json", "[]", '{"tool_name": "Bash", "tool_input": "cp a b"}',
+                        '{"tool_name": "Bash", "tool_input": {"command": ["cp"]}}',
+                        '{"tool_name": "Write", "tool_input": {"file_path": 5}}',
+                        '{"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": 5}'):
+            with self.subTest(payload):
+                out = self.s.run([HOOK], input=payload, timeout=20)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_a_cwd_that_cant_be_read_is_reported_and_lets_the_call_through(self):
+        """#172 re-review, 2: no cwd in the call and the process's own directory
+        gone."""
+        stdout = io.StringIO()
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        with mock.patch("os.getcwd", side_effect=FileNotFoundError("gone")), \
+                mock.patch("sys.stdin", io.StringIO(payload)), \
+                contextlib.redirect_stdout(stdout):
+            data_guardrails.main()
+        note = json.loads(stdout.getvalue())["systemMessage"]
+        self.assertIn("data_guardrails", note)
+        self.assertIn("FileNotFoundError", note)
+
+    def test_an_error_in_the_check_is_reported_and_lets_the_call_through(self):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"},
+                              "cwd": str(self.s.repo)})
+        stdout = io.StringIO()
+        with mock.patch.object(data_guardrails, "check_command",
+                               side_effect=RuntimeError("boom")), \
+                mock.patch("sys.stdin", io.StringIO(payload)), \
+                contextlib.redirect_stdout(stdout):
+            data_guardrails.main()
+        note = json.loads(stdout.getvalue())["systemMessage"]
+        self.assertIn("data_guardrails", note)
+        self.assertIn("RuntimeError: boom", note)
 
 
 # `-S, --suffix=SUFFIX` (GNU) or `--block-size=SIZE, -B` (rsync): a long option that

@@ -12,6 +12,10 @@ processes. Not a test module; the hook and script tests import it.
 inside it hit the sandbox, never a real repo or GitHub. HOME and git's global and
 system config are isolated too.
 
+`HookCase` is the base of a hook's tests: `hook()` runs the hook named by its HOOK on
+one tool call in the sandbox `self.s` (its subclass's setUp builds it), and
+`blocked()` and `allowed()` assert its exit.
+
 Windows
 -------
 Windows cannot start a script by its `#!` line (WinError 193), so there `run` (and
@@ -110,6 +114,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 import zipfile
 from pathlib import Path
 
@@ -676,3 +681,31 @@ class GitSandbox:
                                 capture_output=True, text=True, timeout=timeout)
         result.seconds = time.monotonic() - start
         return result
+
+
+class HookCase(unittest.TestCase):
+    """Tests of the hook at HOOK, run as Claude Code runs it: tool-call JSON on
+    stdin, in the GitSandbox self.s, which the subclass's setUp builds."""
+    HOOK = None
+
+    def hook(self, command=None, cwd=None, tool="Bash", tool_input=None, env=None):
+        """Run the hook on a `tool` call: a Bash command, or another tool's tool_input."""
+        payload = json.dumps({"tool_name": tool,
+                              "tool_input": tool_input or {"command": command},
+                              "cwd": str(cwd or self.s.repo)})
+        return self.s.run([self.HOOK], input=payload, timeout=20, env=env)
+
+    def blocked(self, command, *words, cwd=None, tool="Bash", tool_input=None, env=None):
+        out = self.hook(command, cwd, tool, tool_input, env)
+        call = tool_input or command
+        self.assertEqual(out.returncode, 2, f"{call!r} was allowed: {out.stdout}")
+        self.assertTrue(out.stderr.startswith("BLOCKED"), out.stderr)
+        for word in words:
+            self.assertIn(word, out.stderr)
+        return out
+
+    def allowed(self, command, cwd=None, tool="Bash", tool_input=None, env=None):
+        out = self.hook(command, cwd, tool, tool_input, env)
+        call = tool_input or command
+        self.assertEqual(out.returncode, 0, f"{call!r} was blocked: {out.stderr}")
+        return out

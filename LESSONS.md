@@ -753,7 +753,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 
 ### Production data is untouchable; destructive tooling reads its own env var and refuses non-local hosts
 - **Origin:** swantisserie triage memory `never-wipe-prod-data.md` (#307, 2026-11-04); `local-dev-database.md`.
-- **Enforced:** code `data_guardrails.py` (blocks a listed destructive operation, run by a database client or in a heredoc on its command line, when the call also mentions `DATABASE_URL` or names a host that isn't local); user `CLAUDE.md` › Data and publishing for what its docstring says it can't see (a script that reads the host or the operation itself, a host in another env var).
+- **Enforced:** code `data_guardrails.py` (blocks a listed destructive operation, run by a database client or in a heredoc on its command line, when the call also mentions `DATABASE_URL` or names a host that isn't local), tested in `.claude/hooks/tests/test_data_guardrails.py`; user `CLAUDE.md` › Data and publishing for what its docstring says it can't see.
 
 ### A development run uses a fake and its own data folder by default; only the packaged or production build reaches the user's real account
 - **Why:** In bean-gpt spec #84 a development run could reach the user's real Google calendar: the fake was an opt-in switch, and only the whole-spec review caught it.
@@ -767,7 +767,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
 - **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
 - **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
-- **Enforced:** code `data_guardrails.py` (blocks a `cp`, `mv`, `ln`, `install` or `rsync` of an env file from outside a worktree into it, and a Write or Edit of one inside it); user `CLAUDE.md` › Data and publishing for what its docstring says it can't see (a copy by a script, a rename after copying, a redirection).
+- **Enforced:** code `data_guardrails.py` (blocks a `cp`, `mv`, `ln`, `install` or `rsync` of an env file from outside a worktree into it, and a Write or Edit of one inside it), tested in `.claude/hooks/tests/test_data_guardrails.py`; user `CLAUDE.md` › Data and publishing for what its docstring says it can't see.
 
 ### Check a third-party content source before scaffolding a project around it
 - **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.

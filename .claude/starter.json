@@ -137,6 +137,7 @@
     "scripts/ci-run",
     "scripts/lib/check_step.py",
     "scripts/lib/pytest_scan.py",
+    "scripts/lib/scanners.py",
     "scripts/lib/ts_scan.py",
     "scripts/merge-pr",
     "scripts/migrate-issues-to-github",

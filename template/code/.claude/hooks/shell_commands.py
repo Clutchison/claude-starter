@@ -1,10 +1,18 @@
-"""A Bash command line read as the simple commands it runs. Not a hook: no setting
-runs it. git_guardrails.py and data_guardrails.py import it, beside it in this
-folder.
+"""A Bash command line read as the shell reads it, for the hooks that check Bash
+calls. Not a hook: no setting runs it. git_guardrails.py and data_guardrails.py
+import it, beside it in this folder. It holds two readers of a command line:
+commands(), and scan() with heredocs() and simple_commands() built on it; two
+readers of one command's words, read_options() and unwrapped(); and too_long(), the
+size past which both hooks refuse a line.
+
+too_long(command) is the refusal, naming the size, for a command line longer than
+LONGEST characters, or None. Reading one takes time that grows faster than its
+length (shlex is quadratic in a token's length), and a hook that runs out of time
+lets the call through, so both hooks refuse such a line before reading it.
 
 commands(command, directory) yields one Command per simple command, with:
-- env: its leading NAME=value assignments, as a dict;
-- argv: the rest, as shlex gives it, redirections included;
+- argv: its words as shlex gives them, less its leading NAME=value assignments
+  (any x=y word not starting with `-`), redirections included;
 - words: argv with every redirection removed. A redirection is one of the
   _REDIRECTIONS tokens, with a bare file-descriptor number token just before it and
   its target just after it; for `<<` the target is the delimiter, with a separate
@@ -17,31 +25,40 @@ Before it is split, the command line loses the lines _HEREDOC finds to be heredo
 bodies; each newline left becomes `;`. A command of only assignments yields nothing,
 and so does a command line whose quoting can't be parsed.
 
-unwrapped(words) is a command's words less the sudo, env, exec or command
-before the program they run, with those wrappers' options and, after sudo and env,
-the leading assignments (read by the rule a Command's env is: any x=y word not
-starting with `-`); [] for `command -v`/`-V`, which runs nothing. Its fields are
-commands()' own, unchanged: a caller applies it to `words`.
+unwrapped(words) is a list of words (a Command's `words`, say) less the sudo, env,
+exec or command before the program they run (_WRAPPERS), with those wrappers'
+options, env's lone `-` and, after sudo and env, the leading assignments (read by
+the rule argv's are: any x=y word not starting with `-`); [] for `command -v`/`-V`,
+which runs nothing. It returns a new list and leaves the Command as it was.
 
 read_options(words, options, permute) is (operands, [(option, value)]) of a
 program's words after its name, read as getopt reads them from an Options table
 (longs() builds its long part): a short-option cluster ends at a letter that takes
-a value, which is the rest of the cluster or else the next word; a long option is
+a value, which is the rest of the cluster or else the next word (or only the rest
+of the cluster, for a letter whose value is optional); a long option is
 `--name=value`, or `--name value` when it requires one, and with abbreviations any
 unambiguous prefix names it; `--` ends the options. With permute (GNU) options may
-follow operands; without, the first operand ends them.
+follow operands; without, the first operand ends them. A long option that names no
+option in the table, or more than one, is (None, its value after `=` or None); an
+option that takes no value is (name, None) even when given `=value` (getopt
+refuses that); and an option needing a value that is the last word is (letter, "")
+for a short one and (name, None) for a long one.
+
+scan(command) is one pass over the command line, in time linear in its length,
+apart from commands(): a Scanned of the heredocs heredocs() yields and the simple
+commands simple_commands() yields.
 
 heredocs(command) yields (words, body) for each heredoc bash would open, in order:
 words are those of the simple command whose `<<` opened it, and body is the text
-bash feeds it. It is a scan of its own, apart from commands(), in time linear in
-the command's length. It follows bash's quoting: single and double quotes,
+bash feeds it. It follows bash's quoting: single and double quotes,
 backslashes, `#` comments that start a word, `$( … )` and backticks (inside double
 quotes too, so the body of `"$(cat <<'EOF' … EOF )"` goes to `cat`), `$(( … ))`
-arithmetic, `$'…'` quoting, `<<<` here-strings, the `&` of a redirection (`2>&1`,
-`&>`, `0<&-`), which ends no command, and an unquoted `${…}`, inside which quotes
-and substitutions nest. A substitution, subshell or arithmetic is one word of the
-command holding it, shown as a placeholder (`$(…)`, `` `…` ``, `$((…))`, `(…)`),
-and so is `$'…'`; a `${…}` is one word as written, or `${…}` when it holds another.
+arithmetic, `$'…'` quoting (and `$$`, which starts none), `<<<` here-strings, the
+`&` of a redirection (`2>&1`, `&>`, `0<&-`), which ends no command, and an unquoted
+`${…}`, inside which quotes and substitutions nest. A substitution, subshell or
+arithmetic is one word of the command holding it, shown as a placeholder (`$(…)`,
+`` `…` ``, `$((…))`, `(…)`); a `$'…'` is the word it decodes to, as bash passes it;
+a `${…}` is one word as written, or `${…}` when it holds another.
 A leading reserved word (`{`, `if`) is not a word. A delimiter is the word after
 `<<` or `<<-` unquoted (`<<\\EOF`, `<<'END SQL'`, `<< -x`). A `<<-` body loses its
 leading tabs. A body with no closing delimiter runs to the end and is still
@@ -51,8 +68,12 @@ its words are its text split on whitespace, so its body is still yielded.
 simple_commands(command) yields a SimpleCommand for each simple command that same
 scan reads, nested ones too, each before the command holding it: words as
 heredocs() gives them (none: not yielded); text, its own text as written, less
-its heredoc bodies and with each substitution in it a placeholder; inside, the
-indices, in the order yielded, of the commands inside its substitutions.
+its heredoc bodies, with each substitution in it a placeholder and each `$'…'` its
+decoded word, quoted; inside, the indices, in the order yielded, of the commands
+inside its substitutions.
+
+here_strings(text) is the word after each `<<<` in a SimpleCommand's text, as the
+shell passes it (`<<< DROP\\ TABLE` gives `DROP TABLE`).
 
 Forms not read:
 - by commands(), what _HEREDOC misses: a delimiter not starting with a letter or `_`
@@ -81,10 +102,25 @@ _SEPARATORS = set(";&|\n")
 _WORD_END = set(" \t\n;&|<>()")
 _COMMAND_FRAMES = {"cmd", "$(", "(", "`"}
 _RESERVED = {"{", "!", "if", "then", "elif", "else", "do", "while", "until", "time"}
+# The longest command line the hooks read, in characters: twice GitHub's
+# 65,536-character body limit. Measured (#172's review-fix hand-back), the slowest
+# line data_guardrails.py reads, one long quoted word beside `psql -h`, takes about
+# 0.4 s at 128 KiB and 1.2 s at 256 KiB.
+LONGEST = 128 * 1024
+
+
+def too_long(command):
+    """The refusal for a command line over LONGEST characters, or None (module
+    docstring)."""
+    if len(command) <= LONGEST:
+        return None
+    return (f"this command line is {len(command):,} characters, over the {LONGEST:,} "
+            "the guardrails read in time. Put the long text in a file (the Write "
+            "tool) and pass the file instead: `--body-file <file>`, `git commit -F "
+            "<file>`, `psql -f <file>`.")
 
 
 class Command(NamedTuple):
-    env: dict
     argv: list
     words: list
     dirs: frozenset
@@ -94,6 +130,11 @@ class SimpleCommand(NamedTuple):
     words: list
     text: str
     inside: tuple
+
+
+class Scanned(NamedTuple):
+    heredocs: list  # (words, body) per heredoc, as heredocs() yields them
+    commands: list  # SimpleCommand per simple command, as simple_commands() yields them
 
 
 # --- commands() ------------------------------------------------------------------
@@ -150,14 +191,17 @@ def _parse(command):
         return []  # unparseable quoting; let it through
 
 
-def _split_env(argv):
-    """(its leading NAME=value assignments as a dict, the rest of argv)."""
-    env = {}
-    while argv and "=" in argv[0] and not argv[0].startswith("-"):
-        name, _, value = argv[0].partition("=")
-        env[name] = value
-        argv = argv[1:]
-    return env, argv
+def _assignments(words):
+    """How many of words' leading words are NAME=value assignments: any x=y word not
+    starting with `-`."""
+    n = 0
+    while n < len(words) and "=" in words[n] and not words[n].startswith("-"):
+        n += 1
+    return n
+
+
+def _without_assignments(words):
+    return words[_assignments(words):]
 
 
 def _without_redirections(argv):
@@ -191,10 +235,10 @@ def commands(command, directory):
             if groups:
                 dirs = groups.pop()
         elif isinstance(item, list):
-            env, argv = _split_env(item)
+            argv = _without_assignments(item)
             if not argv:
                 continue
-            yield Command(env, argv, _without_redirections(argv), dirs)
+            yield Command(argv, _without_redirections(argv), dirs)
             if argv[0] == "cd" and len(argv) > 1:
                 target = os.path.expanduser(argv[1])
                 moved = frozenset(os.path.join(d, target) for d in dirs)
@@ -209,9 +253,10 @@ def commands(command, directory):
 
 class Options(NamedTuple):
     """How a program reads its options, for read_options()."""
-    short_value: str  # the short option letters that take a value
+    short_value: str  # the short letters that take a value: the cluster's rest or the next word
     long: dict  # each long option's name: "required", "optional" (only after =), "none"
     abbreviations: bool = True  # getopt_long: an unambiguous prefix names an option
+    short_optional: str = ""  # the short letters whose value is only the cluster's rest
 
 
 def longs(required=(), optional=(), none=()):
@@ -220,23 +265,30 @@ def longs(required=(), optional=(), none=()):
             **{n: "required" for n in required}}
 
 
-# Commands that run the command after their options: sudo and env (each also after
-# NAME=value words), exec and command (bash builtins; `command -v`/`-V` runs nothing).
+class _Wrapper(NamedTuple):
+    """A command that runs the command after its options, for unwrapped()."""
+    options: Options
+    assignments: bool = False  # NAME=value words may come before the command
+    lone_dash: bool = False  # a `-` after the options is an option (env's -i)
+    runs_nothing: frozenset = frozenset()  # option letters with which it runs none
+
+
 _WRAPPERS = {
-    "sudo": Options("CDghpRrTUut", longs(
+    "sudo": _Wrapper(Options("CDgpRrTUut", longs(
         required=("chdir", "chroot", "close-from", "command-timeout", "group", "host",
                   "other-user", "prompt", "role", "type", "user"),
         optional=("preserve-env",),
         none=("askpass", "background", "bell", "edit", "help", "list", "login",
               "non-interactive", "preserve-groups", "remove-timestamp",
-              "reset-timestamp", "set-home", "shell", "stdin", "validate", "version"))),
-    "env": Options("uCS", longs(
+              "reset-timestamp", "set-home", "shell", "stdin", "validate", "version")),
+        short_optional="h"), assignments=True),  # `-h` alone is --help
+    "env": _Wrapper(Options("uCS", longs(
         required=("unset", "chdir", "split-string"),
         optional=("default-signal", "ignore-signal", "block-signal"),
         none=("ignore-environment", "null", "list-signal-handling", "debug", "help",
-              "version"))),
-    "exec": Options("a", {}, abbreviations=False),
-    "command": Options("", {}, abbreviations=False),
+              "version"))), assignments=True, lone_dash=True),
+    "exec": _Wrapper(Options("a", {}, abbreviations=False)),  # a bash builtin
+    "command": _Wrapper(Options("", {}, abbreviations=False), runs_nothing=frozenset("vV")),
 }
 
 
@@ -247,18 +299,15 @@ def _long_option(word, options):
     if given in options.long:
         name = given
     else:
-        found = [n for n in options.long if n.startswith(given)] \
+        matches = [n for n in options.long if n.startswith(given)] \
             if options.abbreviations else []
-        name = found[0] if len(found) == 1 else None
+        name = matches[0] if len(matches) == 1 else None
     return name, (value if equals else None)
 
 
 def read_options(words, options, permute):
     """(the operands, [(option letter or long name, its value or None)]) of words,
-    read as getopt does: a cluster of short options ends at a letter that takes a
-    value, which is the rest of the cluster or else the next word; `--` ends the
-    options. With permute (GNU) options may follow operands; else the first operand
-    ends them."""
+    read as getopt does (module docstring)."""
     operands, found, i = [], [], 0
     while i < len(words):
         word = words[i]
@@ -268,12 +317,18 @@ def read_options(words, options, permute):
             break
         if word.startswith("--"):
             name, value = _long_option(word, options)
-            if options.long.get(name) == "required" and value is None and i < len(words):
+            kind = options.long.get(name)
+            if kind == "required" and value is None and i < len(words):
                 value = words[i]
                 i += 1
+            elif kind == "none":
+                value = None
             found.append((name, value))
         elif word.startswith("-") and word != "-":
             for j, letter in enumerate(word[1:], start=2):
+                if letter in options.short_optional:
+                    found.append((letter, word[j:] or None))
+                    break
                 if letter not in options.short_value:
                     found.append((letter, None))
                     continue
@@ -292,18 +347,21 @@ def read_options(words, options, permute):
 
 
 def unwrapped(words):
-    """words without the _WRAPPERS before the command they run; [] when they run none."""
+    """words without the _WRAPPERS before the command they run; [] when they run none
+    (module docstring)."""
     while words and os.path.basename(words[0]) in _WRAPPERS:
-        name = os.path.basename(words[0])
-        words, found = read_options(words[1:], _WRAPPERS[name], permute=False)
-        if name == "command" and any(k in ("v", "V") for k, _ in found):
+        wrapper = _WRAPPERS[os.path.basename(words[0])]
+        words, found = read_options(words[1:], wrapper.options, permute=False)
+        if any(letter in wrapper.runs_nothing for letter, _ in found):
             return []
-        if name in ("sudo", "env"):
-            words = _split_env(words)[1]  # the rule a Command's env is read by
+        if wrapper.lone_dash and words[:1] == ["-"]:
+            words = words[1:]
+        if wrapper.assignments:
+            words = _without_assignments(words)
     return words
 
 
-# --- heredocs() ------------------------------------------------------------------
+# --- scan(): heredocs() and simple_commands() -------------------------------------
 
 def _words(segment):
     """The words of the simple command whose text is segment. _Scan has ended it at
@@ -317,7 +375,43 @@ def _words(segment):
         argv = segment.split()
     while argv and argv[0] in _RESERVED:
         argv = argv[1:]
-    return _without_redirections(_split_env(argv)[1])
+    return _without_redirections(_without_assignments(argv))
+
+
+def here_strings(text):
+    """The word after each `<<<` in text, as the shell passes it (module docstring)."""
+    if "<<<" not in text:
+        return []
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters = True, ""
+    try:
+        argv = list(lexer)
+    except ValueError:
+        return []
+    return [argv[k + 1] for k, token in enumerate(argv[:-1]) if token == "<<<"]
+
+
+# ANSI-C quoting's escapes (bash's manual, QUOTING)
+_ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+            "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+_ESCAPE = re.compile(r"\\(?:([0-7]{1,3})|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})"
+                     r"|U([0-9A-Fa-f]{1,8})|c(.)|(.))", re.S)
+
+
+def _decoded(body):
+    """The word a `$'…'` with body between its quotes gives, as bash decodes it."""
+    def one(m):
+        octal, hex2, u4, u8, control, other = m.groups()
+        if octal or hex2:
+            return chr(int(octal, 8) if octal else int(hex2, 16))
+        if u4 or u8:
+            code = int(u4 or u8, 16)
+            return m.group(0) if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF \
+                else chr(code)
+        if control:
+            return chr(ord(control.upper()) ^ 0x40)
+        return _ESCAPES.get(other, m.group(0))
+    return _ESCAPE.sub(one, body)
 
 
 class _Heredoc:
@@ -326,24 +420,36 @@ class _Heredoc:
         self.words, self.body = [], None
 
 
+class _Frame:
+    """What _Scan keeps for each open frame: the command line itself, a quote, a
+    substitution, a subshell, an arithmetic or a `${…}`."""
+    __slots__ = ("kind", "start", "heredocs", "parens", "opened_at", "opener",
+                 "nests", "inside", "ended")
+
+    def __init__(self, kind, start, opened_at=0, opener=""):
+        self.kind = kind  # "cmd", '"', "$(", "(", "`", "((" or "${"
+        self.start = start  # the index in kept where its current simple command starts
+        self.heredocs = []  # the heredocs that command opened
+        self.parens = 0  # the depth of `(` open inside it (arithmetic only)
+        self.opened_at = opened_at  # the index in kept where it opened
+        self.opener = opener  # its opening text
+        self.nests = False  # whether a frame opened inside it
+        self.inside = []  # indices in simple of the commands inside its current command
+        self.ended = []  # indices in simple of the commands it ended
+
+
 class _Scan:
     """One pass over a command line, as bash reads its quoting (module docstring).
 
-    kept is the text outside heredoc bodies, in pieces; each frame of stack is [kind,
-    the index in kept where its current simple command starts, the heredocs that
-    command opened, the depth of `(` open inside it (arithmetic only), the index in
-    kept where it opened, its opening text, whether a frame opened inside it, the
-    indices in simple of the commands inside its current command, and of the
-    commands it ended]. A
-    frame other than a double quote leaves one placeholder piece in kept when it
-    closes (a `${…}` that nests nothing leaves its text), so each command's own text
-    is lexed once, whatever it nests."""
+    kept is the text outside heredoc bodies, in pieces; stack holds a _Frame for
+    each frame open. A frame other than a double quote leaves one placeholder piece
+    in kept when it closes (a `${…}` that nests nothing leaves its text), so each
+    command's own text is lexed once, whatever it nests."""
 
-    def __init__(self, text, every=False):
+    def __init__(self, text):
         self.text, self.i, self.kept = text, 0, []
-        self.stack = [["cmd", 0, [], 0, 0, "", False, [], []]]
-        self.found, self.waiting = [], []
-        self.every, self.simple = every, []  # every: record each command in simple
+        self.stack = [_Frame("cmd", 0)]
+        self.found, self.waiting, self.simple = [], [], []
 
     def take(self, n=1):
         self.kept.append(self.text[self.i:self.i + n])
@@ -352,18 +458,18 @@ class _Scan:
     def end_command(self):
         """The current command of the top frame ends here; the next starts after."""
         frame = self.stack[-1]
-        listed = self.every and frame[0] in _COMMAND_FRAMES
-        if frame[2] or listed:
-            words = _words("".join(self.kept[frame[1]:]))
-            for heredoc in frame[2]:
+        listed = frame.kind in _COMMAND_FRAMES
+        if frame.heredocs or listed:
+            text = "".join(self.kept[frame.start:])
+            words = _words(text)
+            for heredoc in frame.heredocs:
                 heredoc.words = words
             if listed and words:
-                frame[8].append(len(self.simple))
-                self.simple.append(SimpleCommand(
-                    words, "".join(self.kept[frame[1]:]), tuple(frame[7])))
+                frame.ended.append(len(self.simple))
+                self.simple.append(SimpleCommand(words, text, tuple(frame.inside)))
         if listed:
-            frame[7] = []  # what an assignment held is inside no command
-        frame[1], frame[2] = len(self.kept), []
+            frame.inside = []  # what an assignment held is inside no command
+        frame.start, frame.heredocs = len(self.kept), []
 
     def read_bodies(self):
         """At the start of a line: the bodies of the heredocs waiting, in order."""
@@ -402,14 +508,14 @@ class _Scan:
         self.kept.append(self.text[start:self.i])
         if self.i > start:
             heredoc = _Heredoc(tabs, "".join(delimiter))
-            self.stack[-1][2].append(heredoc)
+            self.stack[-1].heredocs.append(heredoc)
             self.found.append(heredoc)
             self.waiting.append(heredoc)
 
     def run(self):
         text = self.text
         while self.i < len(text):
-            kind, c = self.stack[-1][0], text[self.i]
+            kind, c = self.stack[-1].kind, text[self.i]
             if text.startswith("\\\n", self.i):
                 self.i += 2  # a line continuation, which bash removes
             elif c == "\\":
@@ -427,21 +533,20 @@ class _Scan:
         self.end_command()
         if self.waiting:
             self.read_bodies()
-        return [(h.words, h.body or "") for h in self.found]
+        return Scanned([(h.words, h.body or "") for h in self.found], self.simple)
 
     def pop(self):
         """End the top frame; the commands inside it are inside its parent's."""
         self.end_command()
         frame = self.stack.pop()
-        self.stack[-1][7].extend(frame[8] + frame[7])
+        self.stack[-1].inside.extend(frame.ended + frame.inside)
         return frame
 
     def open(self, kind, n):
         opened_at, opener = len(self.kept), self.text[self.i:self.i + n]
         self.take(n)
-        self.stack[-1][6] = True
-        self.stack.append([kind, len(self.kept), [], 0, opened_at, opener, False,
-                           [], []])
+        self.stack[-1].nests = True
+        self.stack.append(_Frame(kind, len(self.kept), opened_at, opener))
 
     def close(self, n=1):
         """The top frame ends with the next n characters: a substitution, subshell or
@@ -449,16 +554,16 @@ class _Scan:
         frame = self.pop()
         closer = self.text[self.i:self.i + n]
         self.take(n)
-        if frame[0] == '"':
+        if frame.kind == '"':
             return
-        placeholder = f"{frame[5]}…{closer}"
-        if frame[0] == "${" and not frame[6]:  # nesting nothing: as written
-            placeholder = "".join(self.kept[frame[4]:])
-        del self.kept[frame[4]:]
-        if self.stack[-1][0] in ('"', "${"):
+        placeholder = f"{frame.opener}…{closer}"
+        if frame.kind == "${" and not frame.nests:  # nesting nothing: as written
+            placeholder = "".join(self.kept[frame.opened_at:])
+        del self.kept[frame.opened_at:]
+        if self.stack[-1].kind in ('"', "${"):
             self.kept.append(placeholder)
         else:
-            self.kept.append(shlex.quote(placeholder) if frame[0] == "${"
+            self.kept.append(shlex.quote(placeholder) if frame.kind == "${"
                              else f"'{placeholder}'")
 
     def in_double(self, c):
@@ -476,10 +581,10 @@ class _Scan:
     def in_arithmetic(self, c):
         frame = self.stack[-1]
         if c == "(":
-            frame[3] += 1
+            frame.parens += 1
             self.take()
-        elif c == ")" and frame[3]:
-            frame[3] -= 1
+        elif c == ")" and frame.parens:
+            frame.parens -= 1
             self.take()
         elif c == ")":
             self.close(2 if self.text.startswith("))", self.i) else 1)
@@ -501,14 +606,16 @@ class _Scan:
             self.in_double(c)
 
     def in_command(self, c):
-        text, kind = self.text, self.stack[-1][0]
+        text, kind = self.text, self.stack[-1].kind
         at_word_start = self.i == 0 or text[self.i - 1] in " \t\n;&|()"
-        if text.startswith("$'", self.i):
+        if text.startswith("$$", self.i):
+            self.take(2)  # the shell's process id, which starts no `$'…'`
+        elif text.startswith("$'", self.i):
             end = self.i + 2  # ANSI-C quoting, where \' doesn't end it
             while end < len(text) and text[end] != "'":
                 end += 2 if text[end] == "\\" else 1
+            self.kept.append(shlex.quote(_decoded(text[self.i + 2:end])))
             self.i = end + 1
-            self.kept.append("\"$'…'\"")
         elif text.startswith("${", self.i):
             self.open("${", 2)
         elif c == "'":
@@ -544,21 +651,23 @@ class _Scan:
         elif c in _SEPARATORS:
             self.end_command()
             self.take()
-            self.stack[-1][1] = len(self.kept)  # the next command starts after it
+            self.stack[-1].start = len(self.kept)  # the next command starts after it
             if c == "\n" and self.waiting:
                 self.read_bodies()
         else:
             self.take()
 
 
+def scan(command):
+    """The heredocs and simple commands of one pass over command (module docstring)."""
+    return _Scan(command).run()
+
+
 def heredocs(command):
     """(words, body) for each heredoc in command (module docstring)."""
-    yield from _Scan(command).run()
+    yield from scan(command).heredocs
 
 
 def simple_commands(command):
-    """A SimpleCommand for each simple command heredocs()' scan reads (module
-    docstring)."""
-    scan = _Scan(command, every=True)
-    scan.run()
-    yield from scan.simple
+    """A SimpleCommand for each simple command scan() reads (module docstring)."""
+    yield from scan(command).commands

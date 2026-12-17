@@ -48,8 +48,7 @@ from collections import Counter
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-import pytest_scan  # noqa: E402
-import ts_scan  # noqa: E402
+import scanners  # noqa: E402
 
 FILE_SHAPES = ("TypeScript *.test.* and *.spec.* files in .ts, .tsx, .mts and .cts, "
                "and pytest test_*.py and *_test.py files")
@@ -71,19 +70,11 @@ def path_text(raw):
     return raw.decode("utf-8", "surrogateescape")
 
 
-def scanner(path):
-    """The titles() that reads the test file at path, or None when it isn't one."""
-    if ts_scan.TEST_FILE.search(path):
-        return ts_scan.titles
-    if pytest_scan.TEST_FILE.search(path):
-        return pytest_scan.titles
-    return None
-
-
 def test_files(rev):
     """rev's test files, from the top of the tree whatever the current directory."""
     return [f for f in map(path_text, git("ls-tree", "-r", "--full-tree", "--name-only",
-                                          "-z", rev).split(b"\0")) if scanner(f)]
+                                          "-z", rev).split(b"\0"))
+            if scanners.scanner_for(f)]
 
 
 def tests_at(rev, files):
@@ -103,7 +94,7 @@ def tests_at(rev, files):
         size = int(header.split()[2])
         body = batch[header_end + 1:header_end + 1 + size].decode("utf-8", "replace")
         pos = header_end + 1 + size + 1
-        pairs += [(f, t) for t in scanner(f)(body)]
+        pairs += [(f, t) for t in scanners.scanner_for(f).titles(body)]
     return pairs
 
 

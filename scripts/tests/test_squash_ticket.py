@@ -22,6 +22,11 @@ sys.path.insert(0, str(next(p for a in _tests.parents
 from gitsandbox import FAST_GH, GhTimedOut, GitSandbox, command  # noqa: E402
 import workflow  # noqa: E402  (gitsandbox put the hooks on the path)
 
+# what squash-ticket needs in a project: its own file, the hooks' workflow.py and the
+# test scanners it reads changed tests with
+SQUASH_TICKET = (".claude/hooks/workflow.py", "scripts/squash-ticket",
+                 "scripts/lib/scanners.py", "scripts/lib/pytest_scan.py",
+                 "scripts/lib/ts_scan.py")
 CHECK = "#!/bin/sh\necho \"checking with CI=[$CI]\"\ntest ! -e FAIL\n"
 TRAILER = "Co-Authored-By: Claude <noreply@example.com>"
 
@@ -30,8 +35,7 @@ class SquashTicket(unittest.TestCase):
     def setUp(self):
         s = self.s = GitSandbox()
         self.addCleanup(s.close)
-        s.install(".claude/hooks/workflow.py", "scripts/squash-ticket",
-                  extra={"scripts/check": CHECK})
+        s.install(*SQUASH_TICKET, extra={"scripts/check": CHECK})
         s.branch("XX-17", push=True)
         self.spec_wt = s.worktree("XX-17")
         self.ticket_wt = s.worktree("XX-21", start="XX-17")
@@ -979,6 +983,347 @@ class GhTimeouts(GhTimedOut, SquashTicket):
         self.assertEqual(out.stdout.strip(), "check.yml")
 
 
+PY_TESTS = """import pytest
+
+
+class Refusals(unittest.TestCase):
+    def test_same(self):
+        assert 1 == 1
+
+
+class Other(unittest.TestCase):
+    def test_same(self):
+        assert 2 == 2
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_cases(n):
+    assert n
+
+
+def test_kept():
+    assert True
+
+
+def test_twice():
+    assert "first"
+
+
+def test_twice():
+    assert "second"
+"""
+TS_TESTS = """describe("outer", () => {
+  it("leaf", () => {
+    expect(1).toBe(1);
+  });
+});
+"""
+PY, TS = "tests/test_a.py", "src/a.test.ts"
+HEADING = "## Tests this ticket changes"
+
+
+class ExistingTests(SquashTicket):
+    """#191: a ticket that changed or removed a test that was on its merge base with
+    the spec branch squashes only when its body lists that test under HEADING."""
+
+    def setUp(self):
+        super().setUp()
+        self.on_spec({PY: PY_TESTS, TS: TS_TESTS})
+
+    def ticket(self, files, listed=None):
+        """XX-21 afresh, cut from XX-17's tip, with one pushed commit writing files
+        ({path: text}; None removes it); #21's body lists `listed` (lines) under
+        HEADING when given."""
+        self.s.git("worktree", "remove", "--force", str(self.ticket_wt))
+        self.s.run(["git", "branch", "--quiet", "-D", "XX-21"])
+        self.s.worktree("XX-21", start="XX-17")
+        for path, text in files.items():
+            if text is None:
+                (self.ticket_wt / path).unlink()
+        self.tip = self.s.commit("ticket", {p: x for p, x in files.items() if x is not None},
+                                 cwd=self.ticket_wt)
+        self.s.git("push", "--quiet", "--force", "origin", "XX-21", cwd=self.ticket_wt)
+        body = "## What to build\n\nIt.\n"
+        if listed is not None:
+            body += f"\n{HEADING}\n\n" + "".join(f"{line}\n" for line in listed)
+        self.s.set_gh(issues={"21": {"parent": 17, "body": body}}, runs=[])
+
+    def py(self, old, new):
+        return {PY: PY_TESTS.replace(old, new, 1)}
+
+    def refuses(self, *lines):
+        """Squash #21 and assert it is refused naming each line, changing nothing:
+        no branch, worktree or origin ref moved, and no gh write made."""
+        before = self.state()
+        out = self.squash("21")
+        self.refused(out, HEADING, *lines)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.origin_tip("XX-17"), self.s.git("rev-parse", "XX-17"))
+        return out
+
+    def squashes(self):
+        out = self.squash("21")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_a_changed_assertion_is_refused_naming_the_file_and_full_title(self):
+        self.ticket(self.py("assert 2 == 2", "assert 2 == 3"))
+        self.refuses(f"Changed:\n{PY}: Other::test_same\n")
+
+    def test_a_changed_parametrize_case_is_refused(self):
+        self.ticket(self.py("[1, 2]", "[1]"))
+        self.refuses(f"{PY}: test_cases")
+
+    def test_a_removed_test_is_refused(self):
+        self.ticket(self.py("def test_kept():\n    assert True\n", ""))
+        self.refuses(f"Removed:\n{PY}: test_kept\n")
+
+    def test_a_removed_test_file_is_refused_for_each_of_its_tests(self):
+        self.ticket({TS: None})
+        self.refuses(f"Removed:\n{TS}: outer > leaf\n")
+
+    def test_a_listed_change_squashes(self):
+        self.ticket(self.py("assert 2 == 2", "assert 2 == 3"),
+                    listed=[f"- {PY}: Other::test_same"])
+        self.squashes()
+
+    def test_the_refusals_lines_pasted_under_the_heading_let_it_squash(self):
+        files = {**self.py("assert True", "assert False"),
+                 TS: TS_TESTS.replace("toBe(1)", "toBe(2)")}
+        self.ticket(files)
+        out = self.refuses()
+        lines = [line for line in out.stderr.split("\n") if line.startswith((PY, TS))]
+        self.assertEqual(lines, [f"{TS}: outer > leaf", f"{PY}: test_kept"])
+        self.ticket(files, listed=lines)
+        self.squashes()
+
+    def test_new_tests_squash_beside_existing_ones(self):
+        # each case adds to the file as the squash before it left it on XX-17
+        for name, path, old, new in (
+                ("module", PY, "def test_kept", "def test_new():\n    pass\n\n\ndef test_kept"),
+                ("class", PY, "class Other(unittest.TestCase):\n",
+                 "class Other(unittest.TestCase):\n    def test_new(self):\n        pass\n\n"),
+                ("describe", TS, "});\n});", "});\n  it(\"new\", () => {});\n});")):
+            with self.subTest(name):
+                text = (self.spec_wt / path).read_text()
+                self.ticket({path: text.replace(old, new, 1)})
+                self.squashes()
+                self.s.git("pull", "--quiet", "--ff-only", "origin", "XX-17", cwd=self.spec_wt)
+                self.s.worktree("XX-21", start="XX-17")
+
+    def test_a_rename_is_a_removal_until_listed_as_moved(self):
+        renamed = self.py("def test_kept", "def test_still_kept")
+        self.ticket(renamed)
+        self.refuses(f"Removed:\n{PY}: test_kept\n")
+        self.ticket(renamed, listed=[f"{PY}: test_kept \u2192 {PY}: test_still_kept"])
+        self.squashes()
+
+    def test_a_repeated_title_names_the_occurrence_that_changed(self):
+        self.ticket(self.py('assert "second"', 'assert "third"'))
+        out = self.refuses(f"{PY}: test_twice (occurrence 2)")
+        self.assertNotIn("(occurrence 1)", out.stderr)
+        self.assertNotIn("Refusals::test_same", out.stderr)
+
+    def test_a_listed_occurrence_covers_only_that_one(self):
+        self.ticket(self.py('assert "first"', 'assert "1st"'),
+                    listed=[f"{PY}: test_twice (occurrence 2)"])
+        self.refuses(f"{PY}: test_twice (occurrence 1)")
+
+    def test_a_test_moved_to_another_class_needs_listing(self):
+        moved = PY_TESTS.replace("    def test_same(self):\n        assert 2 == 2\n", "    pass\n")
+        moved = moved.replace("class Refusals(unittest.TestCase):\n",
+                              "class Refusals(unittest.TestCase):\n"
+                              "    def test_moved(self):\n        assert 2 == 2\n\n")
+        self.ticket({PY: moved})
+        self.refuses(f"Removed:\n{PY}: Other::test_same\n")
+
+    def test_an_edited_it_inside_a_describe_is_refused(self):
+        self.ticket({TS: TS_TESTS.replace("toBe(1)", "toBe(2)")})
+        self.refuses(f"Changed:\n{TS}: outer > leaf\n")
+
+    def test_a_test_moved_within_its_file_unchanged_squashes(self):
+        kept = "def test_kept():\n    assert True\n\n\n"
+        moved = kept + PY_TESTS.replace(kept, "")
+        self.ticket({PY: moved.replace("    assert True\n", "    assert True   \n")})
+        self.squashes()
+
+    def test_review_reads_the_heading_from_the_newest_fix_list(self):
+        review = self.s.worktree("XX-17-review", start="XX-17")
+        (review / PY).write_text(PY_TESTS.replace("assert 2 == 2", "assert 2 == 3"))
+        sha = self.s.commit("fix", cwd=review)
+        self.s.git("push", "--quiet", "origin", "XX-17-review", cwd=review)
+        self.s.set_gh(runs=[{"headBranch": "XX-17-review", "headSha": sha,
+                             "status": "completed", "conclusion": "success"}])
+        stale = {"id": 1, "body": f"## Fix list\n\n{HEADING}\n\n{PY}: test_kept\n",
+                 "html_url": "u1"}
+        later = {"id": 3, "body": "A comment with no list", "html_url": "u3"}
+        self.s.set_gh(issues={"17": {"comments": [stale, later]}})
+        before = self.state()
+        out = self.squash("--review", "17")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        for words in (f"{PY}: Other::test_same", "newest comment on #17", HEADING):
+            self.assertIn(words, out.stderr)
+        self.assertEqual(self.state(), before)
+        read = ["api", "repos/{owner}/{repo}/issues/17/comments", "--paginate", "--slurp"]
+        self.assertEqual(self.writes(), [read])  # the one api call is that read
+        fixes = {"id": 2, "body": f"## Fix list\n\n{HEADING}\n\n- `{PY}: Other::test_same`\n",
+                 "html_url": "u2"}
+        self.s.set_gh(issues={"17": {"comments": [stale, fixes, later]}})
+        out = self.squash("--review", "17")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def review_changing_a_test(self):
+        """XX-17-review, pushed with green CI, changing Other::test_same."""
+        review = self.s.worktree("XX-17-review", start="XX-17")
+        (review / PY).write_text(PY_TESTS.replace("assert 2 == 2", "assert 2 == 3"))
+        sha = self.s.commit("fix", cwd=review)
+        self.s.git("push", "--quiet", "origin", "XX-17-review", cwd=review)
+        self.s.set_gh(runs=[{"headBranch": "XX-17-review", "headSha": sha,
+                             "status": "completed", "conclusion": "success"}])
+
+    # #172 review, 1: only the fix list authorises a test change
+    def test_review_reads_no_comment_but_the_fix_list(self):
+        self.review_changing_a_test()
+        fix_list = {"id": 1, "body": f"## Fix list: spec #17\n\n1. Fix it.\n",
+                    "html_url": "u1"}
+        listed = f"{HEADING}\n\n{PY}: Other::test_same\n"
+        for body in (f"Hand-back\n\n{listed}", f"Fix list\n\n{listed}",
+                     f"Not the ## Fix list\n\n{listed}", f"\n## Fix list\n\n{listed}"):
+            with self.subTest(body):
+                self.s.set_gh(issues={"17": {"comments": [
+                    fix_list, {"id": 2, "body": body, "html_url": "u2"}]}})
+                out = self.squash("--review", "17")
+                self.assertEqual(out.returncode, 1, out.stdout)
+                self.assertIn(f"{PY}: Other::test_same", out.stderr)
+                self.assertIn("## Fix list", out.stderr)
+        self.s.set_gh(issues={"17": {"comments": [
+            {"id": 1, "body": f"## Fix list: spec #17\n\n{listed}", "html_url": "u1"},
+            {"id": 2, "body": "Hand-back: nothing listed", "html_url": "u2"}]}})
+        out = self.squash("--review", "17")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    # #172 review, 20: every refusal line, pasted verbatim, clears its refusal
+    def test_an_empty_title_and_a_title_with_a_line_break_paste_back_verbatim(self):
+        odd = ('it("", () => { a(); });\n'
+               'it(`two\nlines`, () => { a(); });\n')
+        self.on_spec({"src/odd.test.ts": odd})
+        files = {"src/odd.test.ts": odd.replace("a();", "b();")}
+        self.ticket(files)
+        out = self.refuses()
+        lines = [line for line in out.stderr.split("\n") if line.startswith("src/odd")]
+        self.assertEqual(lines, ["src/odd.test.ts: ", "src/odd.test.ts: two\\nlines"])
+        self.ticket(files, listed=lines)
+        self.squashes()
+
+    def test_a_move_line_reads_an_old_title_ending_in_an_arrow_and_an_empty_new_one(self):
+        old = 'it("ends in ->", () => {});\nit("x", () => {});\n'
+        self.on_spec({"src/odd.test.ts": old})
+        self.ticket({"src/odd.test.ts": 'it("renamed", () => {});\nit("", () => {});\n'},
+                    listed=["src/odd.test.ts: ends in -> \u2192 src/odd.test.ts: renamed",
+                            "src/odd.test.ts: x -> src/odd.test.ts: "])
+        self.squashes()
+
+    def on_spec(self, files):
+        """Commit files ({path: text}) on XX-17 and push it."""
+        self.s.commit("more tests", files, cwd=self.spec_wt)
+        self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+
+    # a describe-shaped call (Playwright's test.describe) is a group, never a leaf
+    def test_a_test_added_inside_a_playwright_describe_squashes(self):
+        group = 'test.describe("grp", () => {\n  test("one", () => {});\n});\n'
+        self.on_spec({"e2e/p.spec.ts": group})
+        self.ticket({"e2e/p.spec.ts": group.replace(
+            "});\n});", "});\n  test(\"two\", () => {});\n});")})
+        self.squashes()
+
+    # each refusal line, pasted verbatim, clears it, whatever its title holds
+    def test_titles_with_arrows_backticks_and_end_spaces_paste_back_verbatim(self):
+        odd = ('it("maps a -> b", () => { a(); });\n'
+               'it("maps c \u2192 d", () => { a(); });\n'
+               'it("`quoted`", () => { a(); });\n'
+               'it("ends in a space ", () => { a(); });\n')
+        self.on_spec({"src/odd.test.ts": odd})
+        files = {"src/odd.test.ts": odd.replace("a();", "b();")}
+        self.ticket(files)
+        out = self.refuses()
+        lines = [line for line in out.stderr.split("\n") if line.startswith("src/odd")]
+        self.assertEqual(lines, ["src/odd.test.ts: maps a -> b",
+                                 "src/odd.test.ts: maps c \u2192 d",
+                                 "src/odd.test.ts: `quoted`",
+                                 "src/odd.test.ts: ends in a space "])
+        self.ticket(files, listed=lines)
+        self.squashes()
+
+    def test_titles_shaped_like_a_move_paste_back_verbatim(self):
+        odd = ('it("draft -> published: notifies", () => { a(); });\n'
+               'it("x \u2192 y: z", () => { a(); });\n')
+        self.on_spec({"src/odd.test.ts": odd})
+        files = {"src/odd.test.ts": odd.replace("a();", "b();")}
+        self.ticket(files)
+        out = self.refuses()
+        lines = [line for line in out.stderr.split("\n") if line.startswith("src/odd")]
+        self.assertEqual(lines, ["src/odd.test.ts: draft -> published: notifies",
+                                 "src/odd.test.ts: x \u2192 y: z"])
+        self.ticket(files, listed=lines)
+        self.squashes()
+
+    def test_a_move_line_still_names_the_old_test_when_the_title_has_an_arrow(self):
+        old = 'it("maps a -> b", () => {});\n'
+        self.on_spec({"src/odd.test.ts": old})
+        self.ticket({"src/odd.test.ts": 'it("maps a to b", () => {});\n'},
+                    listed=["src/odd.test.ts: maps a -> b \u2192 src/odd.test.ts: maps a to b"])
+        self.squashes()
+
+    def test_a_move_out_to_any_path_clears_the_old_test(self):
+        for line in (f"{TS}: outer > leaf \u2192 src/helpers.ts: leaf",
+                     f"{TS}: outer > leaf -> e2e/flow.e2e.ts: leaf"):
+            with self.subTest(line):
+                self.ticket({TS: None}, listed=[line])
+                self.squashes()
+                self.s.git("pull", "--quiet", "--ff-only", "origin", "XX-17",
+                           cwd=self.spec_wt)
+                self.s.git("revert", "--quiet", "--no-edit", "HEAD", cwd=self.spec_wt)
+                self.s.git("push", "--quiet", "origin", "XX-17", cwd=self.spec_wt)
+                self.s.worktree("XX-21", start="XX-17")
+        self.ticket(self.py("def test_kept():\n    assert True\n", ""),
+                    listed=[f"{PY}: test_kept \u2192 tests/checks.py: kept"])
+        self.squashes()
+
+    # the review path reads the heading as the ticket path does
+    def test_review_accepts_a_heading_with_crlf_and_trailing_spaces(self):
+        review = self.s.worktree("XX-17-review", start="XX-17")
+        (review / PY).write_text(PY_TESTS.replace("assert 2 == 2", "assert 2 == 3"))
+        sha = self.s.commit("fix", cwd=review)
+        self.s.git("push", "--quiet", "origin", "XX-17-review", cwd=review)
+        self.s.set_gh(runs=[{"headBranch": "XX-17-review", "headSha": sha,
+                             "status": "completed", "conclusion": "success"}])
+        body = f"## Fix list\r\n\r\n{HEADING}  \r\n\r\n{PY}: Other::test_same\r\n"
+        self.s.set_gh(issues={"17": {"comments": [{"id": 2, "body": body,
+                                                   "html_url": "u2"}]}})
+        out = self.squash("--review", "17")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    # a pure addition never refuses, even with a title the file already has
+    def test_a_new_test_with_an_existing_title_above_it_squashes(self):
+        self.ticket(self.py("def test_kept():", "def test_kept():\n    assert \"new\"\n\n\n"
+                                                "def test_kept():"))
+        self.squashes()
+
+    def test_an_edit_among_same_titled_tests_after_an_addition_names_its_occurrence(self):
+        text = PY_TESTS.replace('assert "second"', 'assert "third"')
+        text = text.replace("def test_twice():", 'def test_twice():\n    assert "new"\n\n\n'
+                                                 "def test_twice():", 1)
+        self.ticket({PY: text})
+        out = self.refuses(f"Changed:\n{PY}: test_twice (occurrence 2)\n")
+        self.assertNotIn("(occurrence 1)", out.stderr)
+
+    def test_a_ticket_with_no_test_change_reads_no_listing(self):
+        self.ticket({"feature.txt": "x\n"})
+        self.s.clear_gh_calls()
+        self.squashes()
+        self.assertFalse(any(c[0] == "api" and c[1].endswith("/comments")
+                             for c in self.s.gh_calls()))
+
+
 # scripts/setup "installs" deps.txt as the ignored .installed; scripts/check fails
 # unless what is installed matches deps.txt, as tsc fails on a stale node_modules.
 SETUP = ("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\n"
@@ -996,8 +1341,7 @@ class Setup(unittest.TestCase):
     def setUp(self):
         s = self.s = GitSandbox()
         self.addCleanup(s.close)
-        s.install(".claude/hooks/workflow.py", "scripts/squash-ticket",
-                  extra={"scripts/check": DEPS_CHECK, "scripts/setup": SETUP})
+        s.install(*SQUASH_TICKET, extra={"scripts/check": DEPS_CHECK, "scripts/setup": SETUP})
         s.commit("deps", {"deps.txt": "a 1\n", ".gitignore": IGNORE})
         s.git("push", "--quiet", "origin", "main")
         s.branch("XX-17", push=True)

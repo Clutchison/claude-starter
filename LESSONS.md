@@ -526,7 +526,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### Move or change an earlier ticket's test only when your ticket names it; the hand-back maps each removed test
 - **Why:** An earlier ticket's assertion is its evidence; one implementer rewrote another ticket's assertions, removing protection the user had accepted while the check stayed green. The bare "stop and report" rule that followed blocked every deepening spec, since moving behaviour behind a new interface means moving its tests, and reviewers ruled differently on whether that was allowed. Meanwhile moved tests lost assertions, and one ticket deleted an invariant test with no successor and no mention. A list of removed titles makes each loss a line someone must account for. Later a ticket dropped a case from an earlier test's inputs because the spec reversed that behaviour, and the rule didn't say whether inputs count as the assertion; now the ticket names each test it moves or changes, and inputs count.
 - **Origin:** bean-gpt spec #1 retro, bean-gpt#16 (claude-starter #33); Clutchison/bean-gpt#31 review item 4, tickets #10, #16, #34, #37, through Clutchison/bean-gpt#40 and #50; a reversal and a test's inputs: retro of Clutchison/bean-gpt#59, recorded in Clutchison/bean-gpt#63 (#53 dropped a case from #47's test inputs) (claude-starter #67).
-- **Enforced:** code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/writing-tickets.md` › Writing tickets and `docs/agents/building-a-ticket.md` › Building a ticket, which `implementer-brief.md` steps 6 and 11 point to. Whether each removed title is mapped: doc and review only.
+- **Enforced:** full `scripts/squash-ticket` refuses a ticket that changed or removed an existing test (a leaf at its merge base, read by `leaves()` in `scripts/lib/ts_scan.py` and `pytest_scan.py`) not listed under `## Tests this ticket changes` in its body, or with `--review` in the fix list, tested in `scripts/tests/test_squash_ticket.py` (`ExistingTests`); code `scripts/removed-tests` (TS and pytest titles, scanners in `scripts/lib/ts_scan.py` and `pytest_scan.py`), tested in `scripts/tests/test_removed_tests.py`; core skill patch 0019 (`code-review`: the Standards reviewer gets its output); full `docs/agents/writing-tickets.md` › Writing tickets and `docs/agents/building-a-ticket.md` › Building a ticket, which `implementer-brief.md` steps 6 and 11 point to. Whether each removed title is mapped: doc and review only.
 
 ### A removed test's mapping names the survivor with the same input and expected value
 - **Why:** In swantisserie spec #999 a removed test was accepted as a "repeat" of one that checked the same rule with different inputs, so its case was lost. Matching by the rule's name hides that; matching by input and expected value shows it.
@@ -753,7 +753,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 
 ### Production data is untouchable; destructive tooling reads its own env var and refuses non-local hosts
 - **Origin:** swantisserie triage memory `never-wipe-prod-data.md` (#307, 2026-11-04); `local-dev-database.md`.
-- **Enforced:** user `CLAUDE.md`. Doc only.
+- **Enforced:** code `data_guardrails.py` (blocks a listed destructive operation, run by a database client or in a heredoc on its command line, when the call also mentions `DATABASE_URL` or names a host that isn't local), tested in `.claude/hooks/tests/test_data_guardrails.py`; user `CLAUDE.md` › Data and publishing for what its docstring says it can't see.
 
 ### A development run uses a fake and its own data folder by default; only the packaged or production build reaches the user's real account
 - **Why:** In bean-gpt spec #84 a development run could reach the user's real Google calendar: the fake was an opt-in switch, and only the whole-spec review caught it.
@@ -767,7 +767,7 @@ Name the existing helpers to use; state the invariant each acceptance criterion 
 ### A fresh worktree's env is local-only, written by setup; never a copy of the main checkout's
 - **Why:** A fresh worktree has no env file, and copying the main checkout's would point the worktree at production data.
 - **Origin:** retro of swantisserie spec #999 (Clutchison/swantisserie#999) → spec #104 (claude-starter#111).
-- **Enforced:** user `CLAUDE.md` › Data and publishing. Doc only.
+- **Enforced:** code `data_guardrails.py` (blocks a `cp`, `mv`, `ln`, `install` or `rsync` of an env file from outside a worktree into it, and a Write or Edit of one inside it), tested in `.claude/hooks/tests/test_data_guardrails.py`; user `CLAUDE.md` › Data and publishing for what its docstring says it can't see.
 
 ### Check a third-party content source before scaffolding a project around it
 - **Why:** horse-whisperer was scaffolded, glossaried, then found DOA: `nodownload` video, no transcripts, viewing analytics.

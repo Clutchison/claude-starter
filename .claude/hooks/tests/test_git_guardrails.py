@@ -2,43 +2,32 @@
 
 The sandbox's main checkout `repo` is on main, with local branches XX-1, XX-2 and
 other at main's root commit (prefix XX from .claude/starter.json)."""
+import contextlib
+import io
 import json
 import os
+import sys
+import time
 import unittest
+from unittest import mock
 
-from gitsandbox import HERE, GitSandbox
+from gitsandbox import HERE, GitSandbox, HookCase
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE.parent))
+import git_guardrails  # noqa: E402
 
 HOOK = HERE.parent / "git_guardrails.py"
 
 
-class Guardrails(unittest.TestCase):
+class Guardrails(HookCase):
+    HOOK = HOOK
+
     def setUp(self):
         self.s = GitSandbox()
         self.addCleanup(self.s.close)
         for b in ("XX-1", "XX-2", "other"):
             self.s.branch(b)
-
-    def hook(self, command=None, cwd=None, tool="Bash", tool_input=None):
-        """Run the hook on a `tool` call: a Bash command, or another tool's tool_input."""
-        payload = json.dumps({"tool_name": tool,
-                              "tool_input": tool_input or {"command": command},
-                              "cwd": str(cwd or self.s.repo)})
-        return self.s.run([HOOK], input=payload, timeout=20)
-
-    def blocked(self, command, *words, cwd=None, tool="Bash", tool_input=None):
-        out = self.hook(command, cwd, tool, tool_input)
-        call = tool_input or command
-        self.assertEqual(out.returncode, 2, f"{call!r} was allowed: {out.stdout}")
-        self.assertTrue(out.stderr.startswith("BLOCKED"), out.stderr)
-        for word in words:
-            self.assertIn(word, out.stderr)
-        return out
-
-    def allowed(self, command, cwd=None, tool="Bash", tool_input=None):
-        out = self.hook(command, cwd, tool, tool_input)
-        call = tool_input or command
-        self.assertEqual(out.returncode, 0, f"{call!r} was blocked: {out.stderr}")
-        return out
 
     def on(self, branch):
         self.s.git("checkout", "--quiet", branch)
@@ -285,6 +274,43 @@ class DoubledWorktreePath(Guardrails):
             for tool, tool_input in self.edits(path):
                 with self.subTest(tool=tool, path=path):
                     self.allowed(None, tool=tool, tool_input=tool_input)
+
+
+class HookInput(Guardrails):
+    """#172 review items 2 and 3: a call the hook can't read in time is refused, a
+    malformed one is nothing to check, and an error in the check is reported."""
+
+    def test_a_command_line_over_the_limit_is_refused_fast_naming_the_fix(self):
+        start = time.monotonic()
+        out = self.blocked("gh issue comment 1 --body '" + "x" * 1000000 + "'",
+                           "1,000,028 characters", "--body-file")
+        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertNotIn("Traceback", out.stderr)
+
+    def test_the_refusals_fix_as_worded_passes(self):
+        self.allowed("gh issue comment 1 --body-file body.md")
+
+    def test_malformed_input_is_nothing_to_check(self):
+        for payload in ("not json", "[]",
+                        '{"tool_name": "Bash", "tool_input": "git push --force"}',
+                        '{"tool_name": "Bash", "tool_input": {"command": ["git"]}}',
+                        '{"tool_name": "Write", "tool_input": {"file_path": 5}}'):
+            with self.subTest(payload):
+                out = self.s.run([HOOK], input=payload, timeout=20)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_an_error_in_the_check_is_reported_and_lets_the_call_through(self):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"},
+                              "cwd": str(self.s.repo)})
+        stdout = io.StringIO()
+        with mock.patch.object(git_guardrails, "check_command",
+                               side_effect=RuntimeError("boom")), \
+                mock.patch("sys.stdin", io.StringIO(payload)), \
+                contextlib.redirect_stdout(stdout):
+            git_guardrails.main()
+        note = json.loads(stdout.getvalue())["systemMessage"]
+        self.assertIn("git_guardrails", note)
+        self.assertIn("RuntimeError: boom", note)
 
 
 if __name__ == "__main__":

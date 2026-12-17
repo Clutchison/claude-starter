@@ -34,27 +34,30 @@ A Bash command is blocked (exit 2, the reason on stderr) for:
   `gh pr merge --disable-auto` passes.
 
 The target checkout of each command is the Bash call's cwd, moved by any `cd` the
-shell would still be in: a `cd` carries across `&&` and `;`, ends with its `( … )`,
-and doesn't carry across `|` or `&`. After `cd x || …` later commands are checked
-against both directories. Heredoc bodies are text, not commands.
+shell would still be in; after `cd x || …` later commands are checked against both
+directories. Heredoc bodies are text, not commands. How the command line is split
+into commands and their directories: shell_commands.py, beside this hook.
 
-Notes on an allowed call go out as a JSON systemMessage on stdout.
+A command line longer than shell_commands.LONGEST characters is blocked before it
+is read (shell_commands.too_long()), since reading it could outlast the hook's time.
+
+Notes on an allowed call go out as a JSON systemMessage on stdout. Input that isn't
+a tool call (bad JSON, a `command` or `file_path` that isn't a string) is nothing to
+check, and an error inside the check lets the call through with a systemMessage
+naming this hook (workflow.run_hook()).
 """
-import json
 import os
 import re
-import shlex
 import sys
 
 sys.dont_write_bytecode = True
 import workflow  # noqa: E402  (this directory, beside the hook)
+from shell_commands import commands, too_long  # noqa: E402
 from workflow import MAIN, RULES  # noqa: E402
 
 COMMITTING = {"commit", "merge", "pull", "cherry-pick", "revert", "am"}
 FAST_FORWARDING = {"merge", "pull"}
 FF_OPTIONS = {"--ff", "--no-ff", "--ff-only"}
-# `<<EOF`, `<<-EOF`, `<< 'EOF'`, `<<"EOF"`, but not a `<<<` here-string
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 # .claude/worktrees/ twice in one path, either separator (Windows passes backslashes)
 DOUBLED_WORKTREE = re.compile(r"\.claude[/\\]worktrees[/\\].*\.claude[/\\]worktrees[/\\]")
 GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -81,55 +84,6 @@ GH_MERGE_WITH_VALUE = {"-b", "--body", "-F", "--body-file", "-t", "--subject", "
 def block(reason):
     print(f"BLOCKED ({RULES}): {reason}", file=sys.stderr)
     sys.exit(2)
-
-
-# --- parsing the command ---------------------------------------------------------
-
-def strip_heredocs(command):
-    """command without the bodies of its heredocs."""
-    kept, waiting = [], []
-    for line in command.split("\n"):
-        if waiting:
-            tabs, delimiter = waiting[0]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                waiting.pop(0)
-            continue
-        kept.append(line)
-        waiting.extend((m.group(1) == "-", m.group(3)) for m in HEREDOC.finditer(line))
-    return "\n".join(kept)
-
-
-def operators(token):
-    i = 0
-    while i < len(token):
-        if token[i:i + 2] in ("&&", "||"):
-            yield token[i:i + 2]
-            i += 2
-        else:
-            yield token[i]
-            i += 1
-
-
-def parse(command):
-    """The command as argvs and operators, or [] when its quoting can't be parsed."""
-    lexer = shlex.shlex(strip_heredocs(command).replace("\n", " ; "), posix=True,
-                        punctuation_chars=True)
-    lexer.whitespace_split = True
-    items, current = [], []
-    try:
-        for token in lexer:
-            if set(token) <= set("&|;()"):
-                if current:
-                    items.append(current)
-                current = []
-                items.extend(operators(token))
-            else:
-                current.append(token)
-    except ValueError:
-        return []  # unparseable quoting; let it through
-    if current:
-        items.append(current)
-    return items
 
 
 # --- push ------------------------------------------------------------------------
@@ -432,34 +386,17 @@ def check_gh(argv, directory):
 # --- driver ----------------------------------------------------------------------
 
 def check_command(command, directory, notes):
-    items = parse(command)
-    dirs = {directory}
-    groups = []
-    for i, item in enumerate(items):
-        if item == "(":
-            groups.append(dirs)
-        elif item == ")":
-            if groups:
-                dirs = groups.pop()
-        elif isinstance(item, list):
-            argv = item
-            while argv and "=" in argv[0] and not argv[0].startswith("-"):
-                argv = argv[1:]  # leading env assignments, like FOO=bar git ...
-            if not argv:
-                continue
-            if argv[0] == "cd" and len(argv) > 1:
-                moved = {os.path.join(d, os.path.expanduser(argv[1])) for d in dirs}
-                after = items[i + 1] if i + 1 < len(items) else None
-                if after in (None, "&&", ";", ")"):
-                    dirs = moved
-                elif after == "||":
-                    dirs = dirs | moved
-            elif os.path.basename(argv[0]) == "git":
-                for d in sorted(dirs):
-                    check_git(argv, d, notes)
-            elif os.path.basename(argv[0]) == "gh":
-                for d in sorted(dirs):
-                    check_gh(argv, d)
+    refusal = too_long(command)
+    if refusal:
+        block(refusal)
+    for record in commands(command, directory):
+        name = os.path.basename(record.argv[0])
+        if name == "git":
+            for d in sorted(record.dirs):
+                check_git(record.argv, d, notes)
+        elif name == "gh":
+            for d in sorted(record.dirs):
+                check_gh(record.argv, d)
 
 
 def unborn(directory):
@@ -475,16 +412,20 @@ def check_file_path(path):
               "the single path")
 
 
-def main():
-    data = json.load(sys.stdin)
-    if data.get("tool_name") in ("Write", "Edit"):
-        check_file_path((data.get("tool_input") or {}).get("file_path") or "")
+def check(tool, tool_input, directory, notes):
+    """The hook's check of one tool call, for workflow.run_hook()."""
+    if tool in ("Write", "Edit"):
+        path = tool_input.get("file_path")
+        if isinstance(path, str):
+            check_file_path(path)
         return
-    command = (data.get("tool_input") or {}).get("command") or ""
-    notes = []
-    check_command(command, data.get("cwd") or os.getcwd(), notes)
-    if notes:
-        print(json.dumps({"systemMessage": " ".join(dict.fromkeys(notes))}))
+    command = tool_input.get("command")
+    if isinstance(command, str):
+        check_command(command, directory, notes)
+
+
+def main():
+    workflow.run_hook("git_guardrails", check)
 
 
 if __name__ == "__main__":

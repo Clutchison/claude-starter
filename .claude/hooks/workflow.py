@@ -1,9 +1,9 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
 Not a hook: no setting runs it. git_guardrails.py, data_guardrails.py, catch_up.py,
-scripts/merge-pr, scripts/apply-ruleset, scripts/squash-ticket, scripts/ci-run and
-scripts/spec-log import it from this directory. Rules it encodes are the Branch rules in
-docs/agents/issue-tracker.md:
+python_style.py, scripts/merge-pr, scripts/apply-ruleset, scripts/squash-ticket,
+scripts/ci-run and scripts/spec-log import it from this directory. Rules it encodes
+are the Branch rules in docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -54,10 +54,11 @@ scripts/squash-ticket both classify paths with it.
 
 git_paths() and status() read git's paths with -z, never parsing quoted output.
 
-run_hook() is the one driver of a PreToolUse hook (git_guardrails.py,
-data_guardrails.py): it reads the call, treats malformed input as nothing to
-check, and turns an error in the check into a systemMessage instead of a
-traceback.
+run_hook() is the one driver of a tool-call hook (the PreToolUse
+git_guardrails.py and data_guardrails.py, the PostToolUse python_style.py): it
+reads the call, treats malformed input as nothing to check, turns an error in the
+check into a systemMessage instead of a traceback, and with its context_event
+option passes the check's text to Claude as additionalContext.
 
 Ignored build output is regenerable (regenerable()): the names in CACHES plus those
 the project lists in its owned .claude/regenerable, one per line. Only an ignored path
@@ -138,7 +139,8 @@ def kill_tree(proc):
 def run(argv, cwd, timeout=None, encoding=None):
     """Run argv in cwd; return (returncode, stdout, stderr), decoded with encoding (the
     locale's when None). On timeout kill its whole process group and return returncode
-    None; one that can't start returns 127."""
+    None; one that can't start returns 127. On any other exception while it runs
+    (Ctrl-C's KeyboardInterrupt included) kill the group, wait for it, and re-raise."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -152,6 +154,10 @@ def run(argv, cwd, timeout=None, encoding=None):
         kill_tree(proc)
         proc.communicate()
         return None, "", ""
+    except BaseException:
+        kill_tree(proc)
+        proc.wait()
+        raise
     return proc.returncode, out, err
 
 
@@ -1096,14 +1102,19 @@ def post_check_status(main, sha, why):
     return None
 
 
-def run_hook(name, check):
-    """Run the PreToolUse hook name: check(tool_name, tool_input, cwd, notes) on the
-    tool call that is JSON on stdin. Input that isn't a call (not JSON, not an
-    object, or a tool_input that isn't an object) is nothing to check. An exception
-    from check, or from reading the cwd when the call names none, lets the call
-    through with a note naming name, so a bug in a hook never blocks all work and
-    is never silent; check blocks with sys.exit(2).
-    Notes go out as a JSON systemMessage on stdout."""
+def run_hook(name, check, context_event=None):
+    """Run the hook name, a PreToolUse or PostToolUse hook: check(tool_name,
+    tool_input, cwd, notes) on the tool call that is JSON on stdin. Input that isn't
+    a call (not JSON, not an object, or a tool_input that isn't an object) is nothing
+    to check. An exception from check, or from reading the cwd when the call names
+    none, lets the call through with a note naming name, so a bug in a hook never
+    blocks all work and is never silent; a PreToolUse check blocks with sys.exit(2).
+
+    With context_event (the hook's event, "PostToolUse"), the text check returns,
+    when it returns any, is for Claude: it goes out as hookSpecificOutput's
+    additionalContext under that hookEventName. Notes go out as a systemMessage,
+    for the user. Both share the one JSON object printed on stdout; with neither,
+    nothing is printed."""
     try:
         data = json.loads(sys.stdin.read())
     except ValueError:  # a UnicodeDecodeError too
@@ -1111,13 +1122,20 @@ def run_hook(name, check):
     if not isinstance(data, dict) or not isinstance(data.get("tool_input"), dict):
         return
     notes = []
+    context = None
     try:
         cwd = data.get("cwd")
         if not (isinstance(cwd, str) and cwd):
             cwd = os.getcwd()  # raises when the process's own directory is gone
-        check(data.get("tool_name"), data["tool_input"], cwd, notes)
+        context = check(data.get("tool_name"), data["tool_input"], cwd, notes)
     except Exception as error:  # noqa: BLE001  (any bug: report it, never block)
         notes.append(f"{name} could not check this call, so it was let through "
                      f"unchecked: {type(error).__name__}: {one_line(error)}")
+    answer = {}
+    if context_event and context:
+        answer["hookSpecificOutput"] = {"hookEventName": context_event,
+                                        "additionalContext": context}
     if notes:
-        print(json.dumps({"systemMessage": " ".join(dict.fromkeys(notes))}))
+        answer["systemMessage"] = " ".join(dict.fromkeys(notes))
+    if answer:
+        print(json.dumps(answer))

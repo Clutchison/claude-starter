@@ -12,26 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # check_d_case, from any cwd
 from check_d_case import CheckDCase, remove_tree  # noqa: E402
+from gitsandbox import FAKE_UVX  # noqa: E402
 
-# What the fake uvx does: append its arguments to `calls` as one JSON line,
-# print `output` and exit `code` (from `reply.json`, as ruff reports), or, when
-# `reply.json` names a file in `fail_on`, exit `code` only for a run given it.
-# `ruff --version` exits `version_code` instead: uv exits 1 when it can't fetch
-# ruff (offline, say), as ruff does on a finding.
-FAKE_UVX = r"""
-import json, os, sys
-here = os.environ["FAKE_UVX_DIR"]
-with open(os.path.join(here, "calls"), "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\n")
-with open(os.path.join(here, "reply.json")) as f:
-    reply = json.load(f)
-if sys.argv[-1] == "--version":
-    sys.exit(reply["version_code"])
-if reply.get("fail_on") and reply["fail_on"] not in sys.argv:
-    sys.exit(0)
-print(reply["output"], end="")
-sys.exit(reply["code"])
-"""
 
 PINNED = ["--from", "ruff==0.17.7", "ruff", "check", "--isolated", "--no-cache",
           "--output-format", "concise",
@@ -183,6 +165,83 @@ class PythonStyle(CheckDCase, unittest.TestCase):
                 self.write(SETTINGS, bad)
                 self.assertBroken(SETTINGS)
         self.assertEqual(self.calls(), [])
+
+    # #201: `16-python-style <path>...` checks only the given files the whole-tree
+    # run's rules cover, tracked or not; any other is skipped without starting uvx.
+
+    def no_uvx_path(self):
+        """A PATH with git and python but no uvx, so a step that starts uvx fails."""
+        bare = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, bare)
+        (bare / "git").symlink_to(shutil.which("git"))
+        (bare / "python3").symlink_to(sys.executable)
+        return {"PATH": str(bare)}
+
+    def test_a_given_file_with_a_finding_fails_and_only_it_is_checked(self):
+        self.write("scripts/a.py", "x = 1 \n")
+        self.write("scripts/b.py", "x = 1\n")
+        self.reply(code=1, output="scripts/a.py:1:6: trailing-whitespace: Trailing whitespace\n")
+        out = self.run_step("scripts/a.py")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("scripts/a.py:1:6: trailing-whitespace", out.stdout)
+        self.assertEqual(self.files(), ["scripts/a.py"])
+
+    def test_an_untracked_file_given_by_absolute_path_is_checked(self):
+        new = self.write("scripts/new.py", "x = 1 \n", track=False)
+        self.reply(code=1, output="scripts/new.py:1:6: trailing-whitespace\n")
+        out = self.run_step(str(new))
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(self.files(), ["scripts/new.py"])
+
+    def test_a_path_relative_to_the_current_directory_is_resolved_from_the_top(self):
+        self.write("scripts/sub/a.py", "x = 1\n")
+        self.write("scripts/b.py", "x = 1\n")
+        self.assertEqual(self.run_step("a.py", cwd=self.root / "scripts" / "sub").returncode, 0)
+        self.assertEqual(self.files(), ["scripts/sub/a.py"])
+
+    def test_a_clean_given_file_passes(self):
+        self.write("scripts/a.py", "x = 1\n")
+        self.write("scripts/b.py", "x = 1\n")
+        self.assertPasses(args=("scripts/a.py",))
+        self.assertEqual(self.files(), ["scripts/a.py"])
+
+    def test_a_shebang_python_file_given_is_checked(self):
+        self.write("scripts/check.d/10-step", "#!/usr/bin/env python3\nx = 1\n")
+        self.write("scripts/b.py", "x = 1\n")
+        self.assertPasses(args=("scripts/check.d/10-step",))
+        self.assertEqual(self.files(), ["scripts/check.d/10-step"])
+
+    def test_files_the_step_doesnt_cover_pass_without_starting_uvx(self):
+        self.write("scripts/a.py", "x = 1 \n")  # covered, but not given
+        self.write("src/b.py", "x = 1 \n")
+        self.write("scripts/run", "#!/bin/sh\nexit 0\n")
+        self.write("scripts/notes.md", "text\n")
+        self.write("scripts/.agents/skills/x.py", "x = 1 \n")
+        self.write(".agents/skills/x/y.py", "x = 1 \n")
+        self.write(SETTINGS, json.dumps({"paths": ["scripts", ".agents"]}))
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, outside)
+        (outside / "c.py").write_text("x = 1 \n")
+        for given in ("src/b.py", "scripts/run", "scripts/notes.md",
+                      "scripts/.agents/skills/x.py", ".agents/skills/x/y.py",
+                      "scripts/missing.py", str(outside / "c.py")):
+            with self.subTest(given):
+                out = self.run_step(given, env=self.no_uvx_path())
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(out.stdout + out.stderr, "")
+
+    def test_refused_settings_exit_2_whatever_the_paths(self):
+        self.write("src/b.py", "x = 1\n")
+        self.write(SETTINGS, json.dumps({"paths": "scripts"}))
+        out = self.run_step("src/b.py", env=self.no_uvx_path())
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn(SETTINGS, out.stderr)
+
+    def test_no_uvx_with_a_covered_file_given_exits_2(self):
+        self.write("scripts/a.py", "x = 1\n")
+        out = self.run_step("scripts/a.py", env=self.no_uvx_path())
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertIn("uvx is not installed", out.stderr)
 
 
 class NoUvx(CheckDCase, unittest.TestCase):

@@ -8,6 +8,15 @@ git checkout) that ends in .py or whose first line is a `#!` naming python
 tree), less any under an `.agents/` folder (the pristine vendored skills).
 None, nothing tracked yet included: exit 0.
 
+Given file paths (`16-python-style <path>...`, as the per-edit hook
+.claude/hooks/python_style.py runs it), it checks only those of them it would
+check above, tracked or not (an agent's new file is untracked until it is
+added): each is resolved from the current directory, then taken from the top
+of the checkout, and must be under "paths", be Python (check_step.python_file)
+and be under no `.agents/` folder. Any other given path is skipped silently;
+when none is left, exit 0 without starting uvx. The settings are read and
+checked first either way, so a refused settings file still exits 2.
+
 ruff is a tool, not a dependency: it runs pinned (RUFF) through uvx only,
 never from PATH, so every machine runs the same version, with `--isolated` so
 no pyproject.toml or ruff.toml changes the rules, and `--preview`, without
@@ -34,8 +43,8 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ beside scripts/lib/*.py
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from check_step import (fail_settings, git_top, python_files,  # noqa: E402
-                        read_settings)
+from check_step import (fail_settings, git_top, python_file,  # noqa: E402
+                        python_files, read_settings)
 
 STEP = "python-style"
 DEFAULTS = {"paths": ["scripts"]}
@@ -62,7 +71,31 @@ def batches(command, files):
         yield run
 
 
-def main():
+def given(root, paths, folders, skip):
+    """The files of paths (each absolute or from the current directory) that are
+    under one of folders and under no folder named skip, and are Python files,
+    as paths from root; the rest, a path outside root included, are left out."""
+    top = os.path.realpath(root)
+    under = [os.path.normpath(folder).replace(os.sep, "/") for folder in folders]
+    found = []
+    for path in paths:
+        full = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))),
+                            os.path.basename(path))
+        try:
+            rel = os.path.relpath(full, top).replace(os.sep, "/")
+        except ValueError:  # Windows: on another drive
+            continue
+        if rel == ".." or rel.startswith("../"):
+            continue
+        if not any(f in (".", rel) or rel.startswith(f + "/") for f in under):
+            continue
+        if skip in rel.split("/")[:-1] or not python_file(full):
+            continue
+        found.append(rel)
+    return found
+
+
+def main(paths):
     root = git_top()
     if root is None:
         return 2
@@ -72,7 +105,10 @@ def main():
     for entry in settings["paths"]:
         if not os.path.lexists(os.path.join(root, entry)):
             fail_settings(settings.path, f'"paths" entry "{entry}" names nothing on disk')
-    files = python_files(root, settings["paths"], exclude=(".agents",))
+    if paths:
+        files = given(root, paths, settings["paths"], ".agents")
+    else:
+        files = python_files(root, settings["paths"], exclude=(".agents",))
     if not files:
         return 0
     uvx = shutil.which("uvx")
@@ -107,4 +143,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

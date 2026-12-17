@@ -12,6 +12,9 @@ processes. Not a test module; the hook and script tests import it.
 inside it hit the sandbox, never a real repo or GitHub. HOME and git's global and
 system config are isolated too.
 
+`FAKE_UVX` is a fake uvx's script, for the style step's tests and the style hook's
+(its comment says what it does).
+
 `HookCase` is the base of a hook's tests: `hook()` runs the hook named by its HOOK on
 one tool call in the sandbox `self.s` (its subclass's setUp builds it), and
 `blocked()` and `allowed()` assert its exit.
@@ -429,6 +432,32 @@ if fail_after:
 sys.exit(code)
 '''
 
+
+# A fake uvx, for the tests of check.d/16-python-style and of the hook that runs it
+# (python_style.py). It appends its arguments to `calls` in the folder FAKE_UVX_DIR
+# names, as one JSON line, then prints `output` and exits `code` (from that folder's
+# `reply.json`, as ruff reports), or, when `fail_on` names a file, exits `code` only
+# for a run given it (0 otherwise). `ruff --version` exits `version_code` instead: uv
+# exits 1 when it can't fetch ruff (offline, say), as ruff does on a finding. With
+# `sleep`, a check run first appends its pid to `pids` and sleeps that many seconds.
+FAKE_UVX = r"""
+import json, os, sys, time
+here = os.environ["FAKE_UVX_DIR"]
+with open(os.path.join(here, "calls"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.path.join(here, "reply.json")) as f:
+    reply = json.load(f)
+if sys.argv[-1] == "--version":
+    sys.exit(reply["version_code"])
+if reply.get("sleep"):
+    with open(os.path.join(here, "pids"), "a") as f:
+        f.write(f"{os.getpid()}\n")
+    time.sleep(reply["sleep"])
+if reply.get("fail_on") and reply["fail_on"] not in sys.argv:
+    sys.exit(0)
+print(reply["output"], end="")
+sys.exit(reply["code"])
+"""
 
 FAST_GH = {workflow.GH_TIMEOUT_SETTING: "1"}
 

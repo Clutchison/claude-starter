@@ -108,6 +108,11 @@ Layers: **user** = `user/` (→ `~/.claude`), **core**, **code**, **full**, **py
 - **Origin:** retro of bean-gpt spec #59 (bean-gpt#63, filed by bean-gpt#68); claude-starter#84 (spec #88).
 - **Enforced:** code `check.d/16-python-style`, tested in `scripts/tests/test_python_style.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `check.yml` installs `astral-sh/setup-uv` with no `if:`, asserted in `tests/test_e2e.py`.
 
+### Style slips are reported per edit, in seconds, by the style check step itself
+- **Why:** In spec #172 a blank line or an over-long line showed up only at the end of a 12-minute `scripts/check`, costing 4–5 full reruns (about 40–75 minutes). A hook that runs the step on the one edited file reports the slip before the check starts. It runs the step itself, with the file's path as its argument, so the rules, the pinned ruff and the files it covers stay in one place. It never blocks (a PostToolUse hook can't undo the write; the check stays the gate), stays silent on files the step doesn't cover, and says when the step couldn't run, for Claude and for the user.
+- **Origin:** spec #199 (claude-starter#201).
+- **Enforced:** code `.claude/hooks/python_style.py`, registered on `PostToolUse` for `Write|Edit` by the settings fragment, tested in `.claude/hooks/tests/test_python_style_hook.py` (a fake `uvx`, and the real pinned ruff when `uvx` is installed); `16-python-style`'s path arguments tested in `scripts/tests/test_python_style.py`; the registration asserted in `tests/test_e2e.py`.
+
 ### A managed folder holding Python goes in the python overlay's seeded ruff exclude
 - **Why:** A fresh python-overlay build failed `50-ruff`: `ruff format --check` wanted to reformat the managed `scripts/lib` files, which joined the code layer after the seeded `pyproject.toml`'s `extend-exclude` was written (#99). Upstream lints managed Python with `16-python-style` only, never `ruff format`, so a project's own ruff must never see a file it may not edit. The list stays exact, so the project's own Python is still linted; `.agents` stays on it unjustified, as vendored skills may gain Python on any bump.
 - **Origin:** spec #88's whole-spec correctness review; claude-starter#99.

@@ -220,6 +220,16 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(any(re.fullmatch(m, tool) for m in guarded), (tool, guarded))
         self.assertTrue((proj / ".claude/hooks/data_guardrails.py").exists())
 
+    def test_a_code_project_registers_the_style_hook_after_write_and_edit(self):
+        # #201: a PostToolUse hook, so it reports a style slip after the edit
+        proj = self.new("--code")
+        settings = json.loads((proj / ".claude/settings.json").read_text())
+        styled = [e["matcher"] for e in settings["hooks"]["PostToolUse"]
+                  if any(h["command"].endswith("/python_style.py") for h in e["hooks"])]
+        for tool in ("Write", "Edit"):
+            self.assertTrue(any(re.fullmatch(m, tool) for m in styled), (tool, styled))
+        self.assertTrue((proj / ".claude/hooks/python_style.py").exists())
+
     def test_core_only_project_is_docs_and_skills(self):
         proj = self.new()
         self.assertFalse((proj / "scripts/check").exists())

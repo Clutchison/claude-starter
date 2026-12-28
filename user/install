@@ -1,5 +1,6 @@
 #!/bin/sh
-# Link the user layer into ~/.claude (CLAUDE.md, each skill, each hook). Existing real files are moved aside to *.pre-starter.
+# Link the user layer into place (CLAUDE.md, each skill, each hook, the status line) and install the
+# ccstatusline version the status line is pinned to, when it isn't there yet. Existing real files are moved aside to *.pre-starter.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 link() {
@@ -22,3 +23,13 @@ for hook in "$here"/hooks/*; do
   if [ ! -f "$hook" ] || [ -L "$hook" ]; then continue; fi
   link "$hook" "$HOME/.claude/hooks/$(basename "$hook")"
 done
+# The status line. ccstatusline is pinned: the status line runs on every message, so a new release
+# is taken on purpose, by changing this version.
+ccstatusline=2.2.34
+link "$here/statusline/ccstatusline.json" "$HOME/.config/ccstatusline/settings.json"
+link "$here/statusline/statusline-segment" "$HOME/.claude/bin/statusline-segment"
+link "$here/statusline/statusline-tee.sh" "$HOME/.claude/bin/statusline-tee.sh"
+prefix=$HOME/.local/share/ccstatusline
+if ! grep -qs "\"version\": \"$ccstatusline\"" "$prefix/node_modules/ccstatusline/package.json"; then
+  npm install --prefix "$prefix" --save-exact --no-audit --no-fund "ccstatusline@$ccstatusline"
+fi

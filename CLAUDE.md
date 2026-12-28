@@ -35,7 +35,7 @@ This repo is a Self-hosted Starter: a project built from itself (layers core and
 ## Layout
 
 ```
-user/                      user layer; user/install symlinks CLAUDE.md, each skill and each hook file into ~/.claude (hooks/ never as a folder: it holds the user's own hooks too); the user registers hooks/usage-gate in settings.json (user/README.md)
+user/                      user layer; user/install symlinks CLAUDE.md, each skill, each hook file and the status line (statusline/) into place (hooks/ never as a folder: it holds the user's own hooks too); the user registers hooks/usage-gate in settings.json (user/README.md)
 template/                  what projects are built from, one dir per layer: core, code, full, overlays/<stack> (how they stack: docs/agents/layer-contract.md)
 scripts/check.d/80-99      this repo's own check steps (the ranges: docs/agents/layer-contract.md). Each step's header says what it checks
 .claude/hooks/actions_yaml.py  lives under hooks/ but serves the check steps that read workflows (22, 24, overlay 51 and 53) (managed; from template/code/.claude/hooks/)

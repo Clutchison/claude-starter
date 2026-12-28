@@ -1,6 +1,6 @@
 # User layer
 
-What every project on this machine gets, outside any repo: `CLAUDE.md` (→ `~/.claude/CLAUDE.md`), user skills (→ `~/.claude/skills/`) and user hooks (each file of `hooks/` → `~/.claude/hooks/<name>`, beside the user's own hooks there). `./install` symlinks them, so edits here are live everywhere.
+What every project on this machine gets, outside any repo: `CLAUDE.md` (→ `~/.claude/CLAUDE.md`), user skills (→ `~/.claude/skills/`), user hooks (each file of `hooks/` → `~/.claude/hooks/<name>`, beside the user's own hooks there) and the status line (below). `./install` symlinks them, so edits here are live everywhere.
 
 `~/.claude/settings.json` is not managed here: it holds machine state Claude Code itself rewrites. Changes to it are listed in `LESSONS.md` and made by hand.
 
@@ -25,3 +25,12 @@ To install it:
    ```
 
 3. Confirm the file still parses: `python3 -m json.tool ~/.claude/settings.json >/dev/null && echo ok`.
+
+## The status line
+
+`statusline/` holds the wrapper Claude Code runs (`statusline-tee.sh` → `~/.claude/bin/`), the script behind the coloured gauges (`statusline-segment` → `~/.claude/bin/`) and the layout (`ccstatusline.json` → `~/.config/ccstatusline/settings.json`). The wrapper also writes the file the usage gate reads. What each does, and how it behaves when something fails, is in its header.
+
+- **Register it**: in `~/.claude/settings.json`, `"statusLine": { "type": "command", "command": "$HOME/.claude/bin/statusline-tee.sh", "refreshInterval": 60 }`. The timer keeps idle sessions current; a shorter one makes each idle session look up its PR and CI more often.
+- **Change a warning level**: the constants at the top of `statusline-segment`.
+- **Change the layout**: edit `ccstatusline.json`, or run `~/.local/share/ccstatusline/node_modules/.bin/ccstatusline` for its editor, which saves through the symlink.
+- **Upgrade ccstatusline**: change the version in `install` and run it.

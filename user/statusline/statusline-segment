@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# One segment of the status line, for ccstatusline's custom-command widgets (ccstatusline.json).
+#
+# Usage: statusline-segment ctx|5h|7d|cold|repo|worktree|session, Claude Code's status JSON on stdin.
+#   ctx       context tokens, with a bar and percentage of the auto-compact window; its colour goes
+#             by tokens, not by percentage
+#   5h        five-hour usage and the time to its reset
+#   7d        weekly usage, and from its yellow level the time to its reset
+#   cold      the tokens the next message re-processes, once the prompt cache has gone cold
+#   repo      the repository's folder name, the main checkout's when in a linked worktree; outside a
+#             repository, the current folder's
+#   worktree  the linked worktree's name
+#   session   the session's name, shortened
+# Prints nothing when the input has no such figure. Exits 2 on an unknown segment.
+#
+# STATUSLINE_NOW (Unix seconds) replaces the clock, for tests.
+# shellcheck disable=SC2016  # $-names in single quotes are jq's
+GREEN=114 YELLOW=221 RED=203
+CTX_YELLOW=150000 CTX_RED=250000  # tokens: green below the first, red above the second
+FIVE_YELLOW=60 FIVE_RED=80        # percent; red is the usage-gate hook's WARN_AT
+WEEK_YELLOW=70 WEEK_RED=90
+SESSION_MAX=24
+now=${STATUSLINE_NOW:-$(printf '%(%s)T' -1)}
+
+ask() { jq -r "$@" 2>/dev/null; }
+
+paint() { printf '\e[38;5;%dm%s\e[39m' "$1" "$2"; }
+
+bar() {  # bar PERCENT: five cells
+  local full=$((($1 + 10) / 20)) i out=
+  for i in 1 2 3 4 5; do if ((i <= full)); then out+=█; else out+=░; fi; done
+  printf '%s' "$out"
+}
+
+left() {  # left RESETS_AT: 2d4h, or 1h05m under a day
+  local s=$(($1 - now))
+  if ((s >= 86400)); then printf '%dd%dh' $((s / 86400)) $((s % 86400 / 3600))
+  else printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60)); fi
+}
+
+window() {  # window KEY LABEL YELLOW RED RESET_FROM
+  local pct resets color=$GREEN text
+  read -r pct resets < <(ask --arg k "$1" '.rate_limits[$k] | select(.used_percentage != null)
+    | "\(.used_percentage | floor) \(.resets_at // 0 | floor)"')
+  [ -n "$pct" ] || return 0
+  ((resets == 0 || resets > now)) || return 0
+  ((pct >= $3)) && color=$YELLOW
+  ((pct >= $4)) && color=$RED
+  text="$2 $(bar "$pct") $pct%"
+  ((resets > 0 && pct >= $5)) && text+=" $(left "$resets")"
+  paint "$color" "$text"
+}
+
+case ${1-} in
+  ctx)
+    read -r tokens pct < <(ask '.context_window | select(.used_percentage != null and .current_usage != null)
+      | "\(.current_usage | (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)) \(.used_percentage | floor)"')
+    [ -n "$tokens" ] || exit 0
+    color=$GREEN
+    ((tokens >= CTX_YELLOW)) && color=$YELLOW
+    ((tokens > CTX_RED)) && color=$RED
+    paint "$color" "$(((tokens + 500) / 1000))k $(bar "$pct") $pct%"
+    ;;
+  5h) window five_hour 5h $FIVE_YELLOW $FIVE_RED 0 ;;
+  7d) window seven_day 7d $WEEK_YELLOW $WEEK_RED $WEEK_YELLOW ;;
+  cold)
+    tokens=$(ask --argjson now "$now" '.prompt_cache | select(.caching_observed)
+      | select(.warm == false or (.expires_at != null and .expires_at <= $now))
+      | .recache_tokens_if_cold // 0 | floor')
+    [ -n "$tokens" ] || exit 0
+    if ((tokens > 0)); then printf 'cache cold %dk' $(((tokens + 500) / 1000)); else printf 'cache cold'; fi
+    ;;
+  repo)
+    dir=$(ask -j '.workspace.current_dir // .cwd // empty')
+    [ -n "$dir" ] || exit 0
+    if common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+      dir=${common%/.git}
+    fi
+    [ "$dir" = "$HOME" ] && dir='~'
+    printf '%s' "${dir##*/}"
+    ;;
+  worktree) ask -j '.worktree.name // .workspace.git_worktree // empty' ;;
+  session)
+    ask -j --argjson max $SESSION_MAX '.session_name // empty | gsub("[[:cntrl:]]"; "")
+      | if length > $max then .[:$max - 1] + "…" else . end'
+    ;;
+  *) echo "usage: statusline-segment ctx|5h|7d|cold|repo|worktree|session" >&2; exit 2 ;;
+esac
+exit 0
